@@ -3,6 +3,12 @@ name: check
 on:
   push:
   pull_request:
+  workflow_call:
+    inputs:
+      save-artifact:
+        description: Save the checked build for the deployment job
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,3 +42,12 @@ jobs:
           npm ci
           npm run check
           npm run build
+
+      - name: Save static build
+        if: inputs.save-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: klasownia-web
+          path: apps/web/dist/
+          if-no-files-found: error
+          retention-days: 14

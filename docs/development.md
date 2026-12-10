@@ -21,3 +21,13 @@ Run `npm run format` to apply the formatter.
 `npm run test:browser` builds the site and tests it under `/school/` in
 Chromium and Firefox. Run `npx playwright install chromium firefox` or set
 `KLASOWNIA_CHROMIUM` and `KLASOWNIA_FIREFOX` to compatible browser executables.
+
+## Deploy to Cytrus
+
+1. In GitHub's `production` environment, set `CYTRUS_FTPS_USERNAME` and
+   `CYTRUS_FTPS_PASSWORD` for the `/cytrus/klasownia` FTP account.
+2. Run [Deploy to Cytrus](../.github/workflows/deploy.yml) from `main`.
+3. Open [Klasownia](https://klasownia.pl/#/cyk) to check the deployment.
+
+GitHub keeps the build for 14 days. The upload replaces `index.html` last. If
+Cytrus refuses the rename, the current `index.html` stays in place.

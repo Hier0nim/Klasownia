@@ -1,0 +1,75 @@
+name: Deploy to Cytrus
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cytrus-production
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/check.yml
+    with:
+      save-artifact: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://klasownia.pl/
+    steps:
+      - name: Download checked build
+        uses: actions/download-artifact@v8
+        with:
+          name: klasownia-web
+          path: dist
+
+      - name: Install FTPS client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lftp
+
+      - name: Publish to Cytrus
+        working-directory: dist
+        env:
+          CYTRUS_FTPS_USERNAME: ${{ secrets.CYTRUS_FTPS_USERNAME }}
+          LFTP_PASSWORD: ${{ secrets.CYTRUS_FTPS_PASSWORD }}
+        run: |
+          if [[ -z "$CYTRUS_FTPS_USERNAME" ]]; then
+            echo "::error::CYTRUS_FTPS_USERNAME is missing from the production environment."
+            exit 1
+          fi
+          if [[ -z "$LFTP_PASSWORD" ]]; then
+            echo "::error::CYTRUS_FTPS_PASSWORD is missing from the production environment."
+            exit 1
+          fi
+          if [[ ! "$CYTRUS_FTPS_USERNAME" =~ ^[a-zA-Z0-9]{1,8}$ ]]; then
+            echo "::error::CYTRUS_FTPS_USERNAME must be the Cytrus FTP login: 1 to 8 letters or digits."
+            exit 1
+          fi
+          test -s index.html
+          test -d assets
+
+          # Publish the entry point last. Keep older assets for open tabs and rollback.
+          lftp <<EOF
+          set cmd:fail-exit yes
+          set net:max-retries 2
+          set net:timeout 20
+          set ftp:passive-mode yes
+          set ftp:ssl-force yes
+          set ftp:ssl-protect-data yes
+          set ssl:verify-certificate yes
+          set xfer:use-temp-file yes
+          open --user "$CYTRUS_FTPS_USERNAME" --env-password ftp://ftp.cytr.us:21
+          mirror --reverse --no-perms --no-empty-dirs --exclude '^index[.]html$' . .
+          put index.html -o .index.html.deploy
+          mv .index.html.deploy index.html
+          bye
+          EOF
