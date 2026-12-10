@@ -1,0 +1,27 @@
+{
+  "name": "klasownia",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Klasownia web client",
+  "type": "module",
+  "workspaces": [
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "start": "npm run dev -w apps/web",
+    "test": "npm run test -w apps/web",
+    "test:browser": "npm run test:browser -w apps/web",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run check -w apps/web",
+    "build": "npm run build -w apps/web",
+    "preview": "npm run preview -w apps/web"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "devDependencies": {
+    "prettier": "3.9.9"
+  }
+}

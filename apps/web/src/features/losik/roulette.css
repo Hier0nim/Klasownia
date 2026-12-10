@@ -1,0 +1,73 @@
+.picker-stage {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  width: 100%;
+}
+.picker-stage .draw-result {
+  width: 100%;
+}
+.picker-stage .draw-winner {
+  display: grid;
+  place-items: center;
+  gap: 7px;
+}
+.picker-stage .draw-name,
+.picker-stage .roulette-reel {
+  font-size: clamp(2.7rem, 8vw, 5.25rem);
+  font-weight: 760;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+}
+.picker-stage .stage-actions {
+  align-items: center;
+}
+.picker-stage .stage-actions .kl-button--text {
+  color: #30363b;
+}
+.queue-preview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 10px;
+}
+.queue-preview ol {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.queue-preview li {
+  background: rgb(255 255 255 / 55%);
+  border: 1px solid #30363b30;
+  border-radius: var(--kl-radius-control);
+  padding: 4px 10px;
+  font-weight: 580;
+}
+.draw-result {
+  position: relative;
+  overflow: hidden;
+}
+.draw-result[aria-busy] .draw-winner {
+  visibility: hidden;
+}
+.roulette-reel {
+  position: absolute;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-rows: repeat(11, 1fr);
+  height: 1100%;
+  width: 100%;
+  pointer-events: none;
+}
+.roulette-reel > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  overflow: hidden;
+}

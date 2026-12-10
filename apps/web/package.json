@@ -1,0 +1,31 @@
+{
+  "name": "@klasownia/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local-first classroom tools for teachers",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "start": "vite",
+    "test": "node --test tests/*.test.cts",
+    "test:browser": "npm run build && playwright test",
+    "check": "tsc --noEmit && npm test",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/onest": "5.3.1",
+    "@solidjs/web": "2.0.4",
+    "idb": "8.0.4",
+    "qrcode-generator": "2.0.4",
+    "solid-js": "2.0.4",
+    "valibot": "1.6.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@solidjs/vite-plugin": "3.0.1",
+    "fake-indexeddb": "6.2.9",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

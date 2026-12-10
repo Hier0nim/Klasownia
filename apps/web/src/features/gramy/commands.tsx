@@ -1,0 +1,193 @@
+import { For } from "solid-js";
+import { maxMatchScore, type Tournament } from "../../app/workspace-schema.ts";
+import type { ConfirmAction, OpenDialog } from "../../ui/controls.tsx";
+import { Field } from "../../ui/patterns.tsx";
+import { toggleClock } from "../cyk/clock.ts";
+import { makeSchedule } from "./schedule.ts";
+import {
+  availableMatches,
+  canPlayOn,
+  chooseMatch,
+  courtLineup,
+  finishMatch,
+  pauseGameClocks,
+  resumeGameClocks,
+} from "./session.ts";
+
+export type GameSetting = "courts" | "duration" | "minutes" | "change";
+
+/** Connect the tournament controls to the active saved game.
+ * @param active Read the active tournament. @param ui Save and show dialogs.
+ */
+export function createGameCommands(
+  active: () => Tournament,
+  ui: { commit: () => void; openDialog: OpenDialog; confirm: ConfirmAction },
+) {
+  /** Apply an action that starts a match on its assigned court.
+   * @param index Fixture index. @param court Court number. @param apply Score or clock change.
+   */
+  function play(
+    index: number,
+    court: number,
+    apply: (match: Tournament["matches"][number]) => void,
+  ) {
+    const game = active();
+    if (game.stage !== "live" || !canPlayOn(game.matches, index, court)) return;
+    const match = game.matches[index];
+    match.court = court;
+    match.started = true;
+    apply(match);
+    ui.commit();
+  }
+
+  return {
+    /** Save one validated setting. @param setting Field name. @param value New value. */
+    setSetting(setting: GameSetting, value: number) {
+      active()[setting] = value;
+      ui.commit();
+    },
+    /** Set whether points are recorded. @param enabled Scoring preference. */
+    setScoring(enabled: boolean) {
+      active().score = enabled;
+      ui.commit();
+    },
+    /** Start with a valid schedule. @param form Game settings form. */
+    start(form: HTMLFormElement) {
+      if (!form.reportValidity()) return;
+      const game = active();
+      game.matches = makeSchedule(game);
+      if (!game.matches.length) return;
+      game.courtChoices = {};
+      game.stage = "live";
+      ui.commit();
+    },
+    /** Start or pause one match clock. @param index Fixture index. @param court Court number. */
+    toggleClock(index: number, court: number) {
+      play(index, court, (match) => toggleClock(match.clock));
+    },
+    /** Adjust a score within the saved integer range.
+     * @param index Fixture index. @param court Court number. @param side Team side. @param delta Point change.
+     */
+    score(index: number, court: number, side: 0 | 1, delta: -1 | 1) {
+      play(index, court, (match) => {
+        match.score[side] = Math.min(maxMatchScore, Math.max(0, match.score[side] + delta));
+      });
+    },
+    /** Finish a match and update the court. @param index Fixture index. @param court Court number. */
+    completeMatch(index: number, court: number) {
+      if (!finishMatch(active(), index, court)) return false;
+      ui.commit();
+      return true;
+    },
+    /** Offer playable matches for a court. @param court Court number. @param action Label of the button that opened the dialog. */
+    chooseMatch(court: number, action: string) {
+      const game = active();
+      const current = courtLineup(game).find((entry) => entry.court === court);
+      const choices = availableMatches(game.matches, court);
+      if (game.stage !== "live" || !current || !choices.length) return;
+      ui.openDialog(
+        "Boisko " + court,
+        () => (
+          <Field id="court-match" label="Mecz">
+            <select class="kl-field" id="court-match" name="court-match" autofocus>
+              <For each={choices}>
+                {(index) => {
+                  const { a, b } = game.matches[index];
+                  return (
+                    <option value={index} selected={current.index === index}>
+                      {game.teams[a].name} – {game.teams[b].name}
+                    </option>
+                  );
+                }}
+              </For>
+            </select>
+          </Field>
+        ),
+        action,
+        (data, draft) =>
+          chooseMatch(draft.game, court, Number(data.get("court-match")))
+            ? ""
+            : "Ten mecz nie jest już dostępny.",
+      );
+    },
+    /** Edit the score of a completed match. @param index Fixture index. */
+    correctScore(index: number) {
+      const game = active();
+      const match = game.matches[index];
+      ui.openDialog(
+        "Popraw wynik",
+        () => (
+          <div class="field-pair">
+            <Field id="home-score" label={game.teams[match.a].name}>
+              <input
+                class="kl-field"
+                id="home-score"
+                name="home-score"
+                type="number"
+                value={match.score[0]}
+                required
+                min="0"
+                max={maxMatchScore}
+              />
+            </Field>
+            <Field id="away-score" label={game.teams[match.b].name}>
+              <input
+                class="kl-field"
+                id="away-score"
+                name="away-score"
+                type="number"
+                value={match.score[1]}
+                required
+                min="0"
+                max={maxMatchScore}
+              />
+            </Field>
+          </div>
+        ),
+        "Zapisz wynik",
+        (data, draft) => {
+          const score: typeof match.score = [
+            Number(data.get("home-score") || NaN),
+            Number(data.get("away-score") || NaN),
+          ];
+          if (
+            !score.every((value) => Number.isInteger(value) && value >= 0 && value <= maxMatchScore)
+          ) {
+            return (
+              "Wynik musi być liczbą całkowitą od 0 do " +
+              maxMatchScore.toLocaleString("pl-PL") +
+              "."
+            );
+          }
+          draft.game.matches[index].score = score;
+          return "";
+        },
+      );
+    },
+    /** Pause or resume the tournament and its running clocks. */
+    toggleGame() {
+      const game = active();
+      if (game.stage === "paused") {
+        resumeGameClocks(game);
+        game.stage = "live";
+      } else {
+        pauseGameClocks(game, true);
+        game.stage = "paused";
+      }
+      ui.commit();
+    },
+    /** Confirm ending the tournament while retaining its schedule and results. */
+    finishGame() {
+      const game = active();
+      ui.confirm(
+        "Zakończ grę",
+        "Zapiszemy rozegrane mecze i wyniki. Pozostałe mecze zostaną w planie.",
+        "Zakończ grę",
+        (draft) => {
+          pauseGameClocks(draft.game);
+          draft.game.stage = "finished";
+        },
+      );
+    },
+  };
+}

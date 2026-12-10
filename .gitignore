@@ -1,0 +1,22 @@
+# devenv
+/.devenv/
+/devenv.local.nix
+/devenv.local.yaml
+
+# direnv
+/.direnv/
+
+# Node
+/node_modules/
+/apps/web/node_modules/
+/apps/web/dist/
+/apps/web/test-results/
+/apps/web/playwright-report/
+
+# local environment values
+/.env
+/.env.*
+!/.env.example
+/apps/web/.env
+/apps/web/.env.*
+!/apps/web/.env.example

@@ -1,0 +1,79 @@
+.timer-duration {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.timer-duration legend {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.timer-presets {
+  gap: 5px;
+}
+.timer-presets .kl-button {
+  padding-inline: 9px;
+  font-size: 0.875rem;
+}
+.cyk-stage {
+  transition: background-color 240ms ease;
+}
+.cyk-stage .big {
+  font-size: clamp(3rem, 11vw, 7rem);
+}
+.cyk-stage .track {
+  width: min(280px, 100%);
+  height: 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #30363b30;
+}
+.cyk-stage .track div {
+  height: 100%;
+  background: #30363b;
+  border-radius: 6px;
+}
+.cyk-stage .kl-button--text {
+  color: var(--kl-ink-on-paint);
+}
+.cyk-stage[data-feedback="rest"] {
+  background-color: var(--kl-paint-sky);
+}
+.cyk-stage[data-feedback="ending"] {
+  background-color: var(--kl-paint-locker);
+}
+.cyk-stage[data-feedback="ending"] .big {
+  animation: cyk-pulse 1s ease-in-out infinite;
+}
+.cyk-stage[data-feedback="finished"] {
+  background-color: var(--kl-paint-peach);
+}
+.cyk-finished {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 10px;
+}
+.cyk-stage[data-feedback="finished"] .big {
+  animation: cyk-finish 360ms ease-out;
+}
+.board .cyk-stage .big {
+  font-size: clamp(3.3rem, 16vw, 11rem);
+}
+@keyframes cyk-pulse {
+  50% {
+    transform: scale(1.055);
+  }
+}
+@keyframes cyk-finish {
+  50% {
+    transform: scale(1.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cyk-stage,
+  .cyk-stage .big {
+    animation: none !important;
+    transition: none;
+  }
+}

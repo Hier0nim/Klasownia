@@ -1,0 +1,41 @@
+.lesson-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.lesson-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--kl-divider);
+}
+.lesson-row:last-child {
+  border-bottom: 0;
+}
+.lesson-row > strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lesson-row small {
+  color: var(--kl-muted);
+  font-size: 0.875rem;
+}
+.lesson-row .lesson-rename {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+}
+.lesson-rename input {
+  flex: 1 1 10rem;
+}
+.library-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.library-tabs [aria-pressed="true"] {
+  background: var(--kl-action);
+  color: var(--kl-ink-on-paint);
+}

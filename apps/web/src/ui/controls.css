@@ -1,0 +1,307 @@
+/*
+ * Load tokens.css first. Add these classes to native HTML controls.
+ * Features own layout. Shared controls use the theme tokens.
+ */
+
+.kl-app {
+  background: var(--kl-canvas);
+  color: var(--kl-ink);
+  font: var(--kl-type-body) var(--kl-font);
+}
+
+.kl-title {
+  font: 700 var(--kl-type-title) var(--kl-font);
+}
+
+.kl-activity {
+  background: var(--kl-activity-color, var(--kl-paint-locker));
+  color: var(--kl-ink-on-paint);
+}
+
+.kl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kl-action-gap);
+}
+
+.kl-button,
+.kl-field,
+.kl-choice {
+  box-sizing: border-box;
+  min-block-size: var(--kl-target);
+  min-inline-size: var(--kl-target);
+  border: 1px solid var(--kl-control-edge);
+  border-radius: var(--kl-radius-control);
+  background: var(--kl-panel);
+  color: var(--kl-ink);
+  font: inherit;
+}
+
+.kl-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--kl-space-8);
+  max-inline-size: 100%;
+  padding: var(--kl-space-8) var(--kl-space-16);
+  font-weight: 650;
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.kl-button--primary {
+  border-color: transparent;
+  background: var(--kl-action);
+  color: var(--kl-ink-on-paint);
+}
+
+.kl-button--primary:active:not(:disabled) {
+  background: var(--kl-action-active);
+}
+
+.kl-button--danger {
+  border-color: transparent;
+  background: var(--kl-danger-fill);
+  color: var(--kl-ink-on-danger);
+}
+
+.kl-button--danger:active:not(:disabled) {
+  background: var(--kl-danger-active);
+}
+
+.kl-button--text {
+  border-color: transparent;
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.kl-activity .kl-button--text {
+  color: inherit;
+}
+
+.kl-button--icon {
+  padding: var(--kl-space-8);
+}
+
+.kl-button--icon > svg {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.kl-button:disabled,
+.kl-field:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .kl-button:hover:not(:disabled) {
+    background: var(--kl-canvas);
+  }
+
+  .kl-button--primary:hover:not(:disabled) {
+    background: var(--kl-action-active);
+  }
+
+  .kl-button--danger:hover:not(:disabled) {
+    background: var(--kl-danger-active);
+  }
+
+  .kl-button--text:hover:not(:disabled) {
+    background: transparent;
+    text-decoration-thickness: 2px;
+  }
+}
+
+.kl-label {
+  display: block;
+  margin-block-end: var(--kl-space-8);
+  font-weight: 650;
+}
+
+.kl-field {
+  display: block;
+  inline-size: 100%;
+  min-inline-size: min(100%, var(--kl-target));
+  padding: var(--kl-space-8) var(--kl-space-12);
+}
+
+textarea.kl-field {
+  min-block-size: calc(2 * var(--kl-target));
+  resize: vertical;
+}
+
+.kl-field[aria-invalid="true"] {
+  border-color: var(--kl-error);
+}
+
+.kl-hint,
+.kl-error {
+  margin-block: var(--kl-space-8) 0;
+  font: 500 var(--kl-type-supporting) var(--kl-font);
+}
+
+.kl-hint {
+  color: var(--kl-muted);
+}
+
+.kl-error {
+  color: var(--kl-error);
+}
+
+.kl-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--kl-space-8);
+  padding: var(--kl-space-8) var(--kl-space-12);
+  cursor: pointer;
+}
+
+.kl-choice input {
+  flex: none;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  margin: 0;
+  accent-color: var(--kl-focus);
+}
+
+.kl-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--kl-action-gap);
+  padding: var(--kl-space-16);
+  overflow-wrap: anywhere;
+  border-block-end: 1px solid var(--kl-divider);
+  background: var(--kl-panel);
+}
+
+.kl-dialog {
+  box-sizing: border-box;
+  inline-size: min(30rem, calc(100% - 2 * var(--kl-space-16)));
+  max-block-size: calc(100% - 2 * var(--kl-space-16));
+  max-block-size: calc(100dvb - 2 * var(--kl-space-16));
+  padding: var(--kl-space-24);
+  overflow: auto;
+  border: 1px solid var(--kl-control-edge);
+  border-radius: var(--kl-radius-panel);
+  background: var(--kl-raised);
+  color: var(--kl-ink);
+  font: var(--kl-type-body) var(--kl-font);
+}
+
+.kl-dialog::backdrop {
+  background: rgb(23 27 31 / 55%);
+}
+
+.kl-button:focus-visible,
+.kl-field:focus-visible,
+.kl-choice input:focus-visible,
+.kl-focus:focus-visible {
+  outline: 3px solid var(--kl-focus);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--kl-canvas);
+}
+
+.action-hint {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0.4rem 0.65rem;
+  max-width: min(24rem, calc(100vw - 16px));
+  border: 0;
+  border-radius: var(--kl-radius-control);
+  background: var(--kl-ink);
+  color: var(--kl-panel);
+  font: var(--kl-type-supporting) var(--kl-font);
+}
+
+.field-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.select-wrap {
+  display: block;
+  position: relative;
+}
+.select-wrap select {
+  appearance: none;
+  padding-right: 36px;
+}
+.select-wrap::after {
+  content: "";
+  position: absolute;
+  right: 16px;
+  top: calc(50% - 5px);
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  pointer-events: none;
+}
+@media (max-width: 350px) {
+  .field-pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+.lesson-open {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 0.2rem;
+  padding: 0.75rem 0.25rem;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.lesson-open span {
+  color: var(--kl-muted);
+  font-size: 0.875rem;
+}
+.lesson-open:hover strong {
+  text-decoration: underline;
+}
+.lesson-switch.kl-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  max-width: 100%;
+  margin-top: 0.2rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.9rem;
+  text-align: start;
+}
+.lesson-switch strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lesson-switch span {
+  color: var(--kl-muted);
+  font-weight: 500;
+}
+.lesson-switch::after {
+  content: "";
+  flex: none;
+  width: 0.44rem;
+  height: 0.44rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.kl-form-message.kl-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+}

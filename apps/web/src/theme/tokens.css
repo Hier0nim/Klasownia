@@ -1,0 +1,73 @@
+/*
+ * Klasownia visual tokens.
+ * data-theme on the root element selects light or dark. If absent, use the device theme.
+ * data-kl-mode="board" on an app or view increases its control sizes and gaps.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* CSS fonts and type sizes. Onest may be loaded by the app. */
+  --kl-font: "Onest Variable", system-ui, sans-serif;
+  --kl-type-body: 1rem / 1.5;
+  --kl-type-supporting: 0.875rem / 1.25rem;
+  --kl-type-title: 2rem / 2.375rem;
+
+  /* Shared spacing scale in pixels. */
+  --kl-space-8: 8px;
+  --kl-space-12: 12px;
+  --kl-space-16: 16px;
+  --kl-space-24: 24px;
+
+  /* Minimum touch area, spacing between controls, and corner radii. */
+  --kl-target: 48px;
+  --kl-target-compact: 44px;
+  --kl-action-gap: var(--kl-space-8);
+  --kl-radius-control: 8px;
+  --kl-radius-panel: 12px;
+
+  /* Activity paint. Set --kl-activity-color on the element that carries the paint or its parent. */
+  --kl-paint-locker: #f8ce56;
+  --kl-paint-sage: #a9cdb4;
+  --kl-paint-lilac: #bbb5df;
+  --kl-paint-peach: #e8ac94;
+  --kl-paint-rose: #e6afc3;
+  --kl-paint-mint: #a4d5cc;
+  --kl-paint-blue: #abbff0;
+  --kl-paint-sky: #9ec4dc;
+  --kl-ink-on-paint: #30363b;
+
+  /* Page, panel, and dialog colors. */
+  --kl-canvas: light-dark(#f3f5f7, #171b1f);
+  --kl-panel: light-dark(#ffffff, #20252a);
+  --kl-raised: light-dark(#ffffff, #292f35);
+
+  /* Text, separators, and meaningful boundaries. */
+  --kl-ink: light-dark(#30363b, #f1f3f2);
+  --kl-muted: light-dark(#626c75, #b6bdc3);
+  --kl-divider: light-dark(#dce1e5, #414950);
+  --kl-control-edge: light-dark(#798690, #77848f);
+
+  /* Primary action, interaction, and focus. */
+  --kl-action: light-dark(#f5c844, #f7d365);
+  --kl-action-active: light-dark(#ebbd32, #e8bd47);
+  --kl-danger-fill: #ad4036;
+  --kl-danger-active: #8d3029;
+  --kl-ink-on-danger: #fff;
+  --kl-focus: light-dark(#235c9a, #a1ceff);
+
+  /* Error text and icons. */
+  --kl-error: light-dark(#a33a32, #ffaaa0);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+[data-kl-mode="board"] {
+  --kl-target: 64px;
+  --kl-action-gap: var(--kl-space-12);
+}

@@ -1,0 +1,566 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+require("fake-indexeddb/auto");
+
+/** Simulate a quota failure when storing the snapshot or its revision. */
+function failWrite(key = "teaching") {
+  const put = IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put = function (value, recordKey) {
+    if (recordKey === key) throw new DOMException("Quota", "QuotaExceededError");
+    return put.call(this, value, recordKey);
+  };
+  return () => {
+    IDBObjectStore.prototype.put = put;
+  };
+}
+
+/** Open isolated storage and optionally restore a populated save. */
+async function browser({ workspace, ocenomat = cabinets } = {}) {
+  const { openPersistence } = await import("../src/app/indexed-storage.ts");
+  const name = crypto.randomUUID();
+  const open = () => openPersistence({ name });
+  if (workspace) {
+    const session = await open();
+    assert.equal(await session.restore({ workspace, ocenomat, savedAt: Date.now() }), "saved");
+  }
+  return { name, open };
+}
+
+/** Build a valid workspace with archived snapshots and locker turns. */
+async function fixture() {
+  const { initialWorkspace } = await import("../src/app/storage.ts");
+  const state = initialWorkspace(true);
+  const entry = state.classes[0];
+  const roster = { classId: entry.id, label: entry.name, students: entry.students, excluded: [] };
+  state.sources.losik = roster;
+  state.lockerSessions = {
+    cabinet: {
+      ...state.picker,
+      roundId: "box",
+      rosterKey: "losik",
+      students: entry.students,
+      served: [],
+    },
+  };
+  state.activities = {
+    gramy: {
+      active: { id: "now", name: "" },
+      saved: [
+        {
+          id: "previous",
+          name: "Siatkówka",
+          roster,
+          archived: true,
+          data: structuredClone(state.game),
+        },
+      ],
+    },
+  };
+  return state;
+}
+
+/** Empty Ocenomat library, distinct from an uninitialized sample. */
+const cabinets = { activeId: null, machines: [] };
+
+/** Build a cabinet library by ID. @param {string[]} ids Set IDs. */
+function cabinetLibrary(...ids) {
+  return {
+    ...cabinets,
+    activeId: ids[0] ?? null,
+    machines: ids.map((id) => ({
+      id,
+      name: id,
+      color: 2,
+      demo: false,
+      tasks: [],
+      round: null,
+    })),
+  };
+}
+
+test("full backup restores teaching data, participant IDs, and team indices", async () => {
+  const { parseBackup } = await import("../src/app/backup.ts");
+  const state = await fixture();
+  const [first, second] = state.classes[0].students;
+  state.game.teams = [
+    { name: "Sowy", members: [first] },
+    { name: "Pusta", members: [] },
+    { name: "Lisy", members: [second] },
+  ];
+  state.game.matches = [
+    {
+      a: 2,
+      b: 0,
+      slot: 1,
+      court: 1,
+      score: [3, 2],
+      started: true,
+      done: false,
+      clock: { seconds: 240, left: 190, ends: 0 },
+    },
+  ];
+  state.game.stage = "paused";
+  const source = await browser({
+    workspace: state,
+    ocenomat: cabinetLibrary("cabinet"),
+  });
+  const file = await (await source.open()).exportBackup();
+  assert.equal(Object.hasOwn(file, "theme"), false);
+  assert.equal(Object.hasOwn(file.workspace, "theme"), false);
+  const parsed = parseBackup(JSON.stringify(file));
+  const destination = await browser();
+  const restoreTab = await destination.open();
+  assert.equal(await restoreTab.restore(parsed), "saved");
+  const restored = await destination.open();
+  assert.deepEqual(restored.workspace.state, state);
+  assert.deepEqual(restored.cabinet.state, cabinetLibrary("cabinet"));
+});
+
+test("deleting an Ocenomat set removes only its turns and leaves both intact on failure", async () => {
+  const state = await fixture();
+  state.lockerSessions.kept = structuredClone(state.lockerSessions.cabinet);
+  const library = cabinetLibrary("cabinet", "kept");
+  const [removed] = library.machines;
+  const replacement = cabinetLibrary("kept");
+  const storage = await browser({ workspace: state, ocenomat: library });
+  const deletionTab = await storage.open();
+  const reset = failWrite();
+  try {
+    assert.equal(await deletionTab.cabinet.saveSet(removed.id, removed), "unavailable");
+  } finally {
+    reset();
+  }
+  const other = await storage.open();
+  assert.deepEqual(other.cabinet.state, library);
+  assert.deepEqual(other.workspace.state, state);
+  assert.deepEqual(deletionTab.workspace.state, state);
+  other.workspace.state.classes[0].name = "Nowsza klasa";
+  assert.equal(await other.workspace.save(), "saved");
+  assert.equal(await deletionTab.cabinet.saveSet(removed.id, removed), "saved");
+
+  const fresh = await storage.open();
+  assert.deepEqual(fresh.workspace.state.lockerSessions, { kept: state.lockerSessions.kept });
+  const exported = await fresh.exportBackup();
+  assert.deepEqual(exported.ocenomat, replacement);
+  assert.deepEqual(exported.workspace, {
+    ...other.workspace.state,
+    lockerSessions: { kept: state.lockerSessions.kept },
+  });
+});
+
+test("a stale tab cannot save turns that first existed only in its draft", async () => {
+  const state = await fixture();
+  const storage = await browser({
+    workspace: { ...state, lockerSessions: {} },
+    ocenomat: cabinetLibrary("cabinet"),
+  });
+  const stale = await storage.open();
+  stale.workspace.state.lockerSessions = state.lockerSessions;
+  stale.workspace.state.classes[0].name = "Robocza klasa";
+  const fresh = await storage.open();
+  assert.equal(await fresh.cabinet.saveSet("cabinet", fresh.cabinet.state.machines[0]), "saved");
+  assert.equal(await stale.workspace.save(), "stale");
+  const draft = await stale.exportBackup();
+  assert.deepEqual(draft.ocenomat, cabinets);
+  assert.deepEqual(draft.workspace.lockerSessions, {});
+  assert.equal(draft.workspace.classes[0].name, "Robocza klasa");
+  assert.deepEqual((await (await storage.open()).exportBackup()).workspace.lockerSessions, {});
+});
+
+test("wrong fixture references, damaged locker queues and unknown backup versions are rejected", async () => {
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  const { makeSchedule } = await import("../src/features/gramy/schedule.ts");
+  const game = createBackup(await fixture(), cabinets);
+  game.workspace.game.teams = [
+    { name: "Sowy", members: [] },
+    { name: "Lisy", members: [] },
+  ];
+  game.workspace.game.matches = makeSchedule(game.workspace.game);
+  game.workspace.game.matches[0].a = game.workspace.game.teams.length;
+  assert.throws(
+    () => parseBackup(JSON.stringify(game)),
+    /nieprawidłowe dane lekcji/,
+    "match points to a nonexistent team",
+  );
+  const invalidQueue = createBackup(await fixture(), cabinets);
+  invalidQueue.workspace.lockerSessions.cabinet.queue = {};
+  assert.throws(() => parseBackup(JSON.stringify(invalidQueue)), /nieprawidłowe dane lekcji/);
+  const unsupported = { ...createBackup(await fixture(), cabinets), version: 2 };
+  assert.throws(() => parseBackup(JSON.stringify(unsupported)), /Nieobsługiwana wersja kopii/);
+});
+
+test("a full restore rolls back on quota failure and can safely retry", async () => {
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  const destination = await browser();
+  const first = await destination.open();
+  const state = await fixture();
+  state.classes[0].name = "Odzyskana klasa";
+  const parsed = parseBackup(JSON.stringify(createBackup(state, cabinets)));
+  const reset = failWrite("revision");
+  try {
+    assert.equal(await first.restore(parsed), "unavailable");
+  } finally {
+    reset();
+  }
+  const unchanged = await destination.open();
+  assert.deepEqual(unchanged.workspace.state, first.workspace.state);
+  assert.deepEqual(unchanged.cabinet.state, first.cabinet.state);
+  assert.equal(await first.restore(parsed), "saved");
+  const restored = await destination.open();
+  assert.deepEqual(restored.workspace.state, parsed.workspace);
+  assert.equal(restored.damaged, null);
+  assert.deepEqual(restored.cabinet.state, parsed.ocenomat);
+});
+
+test("running clocks resume from the backup instant", async () => {
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  const data = createBackup(await fixture(), cabinets);
+  data.savedAt = "2024-01-01T10:00:00Z";
+  data.workspace.timer.clock.ends = Date.parse(data.savedAt) + 60_000;
+  const destination = await browser();
+  const session = await destination.open();
+  const start = Date.now();
+  assert.equal(await session.restore(parseBackup(JSON.stringify(data))), "saved");
+  const end = (await destination.open()).workspace.state.timer.clock.ends;
+  assert.ok(end >= start + 60_000 && end <= Date.now() + 60_000);
+});
+
+test("restore leaves the current save intact if a rebased deadline is invalid", async () => {
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  const destination = await browser({ workspace: await fixture() });
+  const session = await destination.open();
+  const incoming = await fixture();
+  incoming.classes[0].name = "Nieprawidłowa kopia";
+  incoming.timer.clock.ends = Number.MAX_SAFE_INTEGER;
+  const data = createBackup(incoming, cabinets);
+  data.savedAt = new Date(0).toISOString();
+
+  assert.equal(await session.restore(parseBackup(JSON.stringify(data))), "invalid");
+  const reopened = await destination.open();
+  assert.equal(reopened.damaged, null);
+  assert.deepEqual(reopened.workspace.state, session.workspace.state);
+  assert.deepEqual(reopened.cabinet.state, session.cabinet.state);
+});
+
+test("a damaged snapshot can be downloaded and restored without overwriting a newer recovery", async () => {
+  const { openDB } = await import("idb");
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  const state = await fixture();
+  const storage = await browser({ workspace: state });
+  const database = await openDB(storage.name);
+  const badSnapshot = "{damaged teaching snapshot";
+  await database.put("snapshots", badSnapshot, "teaching");
+  database.close();
+
+  const first = await storage.open();
+  const second = await storage.open();
+  assert.ok(first.readable);
+  assert.equal(first.damaged, badSnapshot);
+  assert.equal(await first.workspace.save(), "damaged");
+  assert.equal(
+    await first.cabinet.saveSet("new", undefined, cabinetLibrary("new").machines[0]),
+    "damaged",
+  );
+  await assert.rejects(first.exportBackup());
+
+  const backup = parseBackup(JSON.stringify(createBackup(state, cabinets)));
+  const reset = failWrite();
+  try {
+    assert.equal(await first.restore(backup), "unavailable");
+  } finally {
+    reset();
+  }
+  assert.equal((await storage.open()).damaged, badSnapshot);
+  const library = cabinetLibrary("newer");
+  assert.equal(await second.restore({ ...backup, ocenomat: library }), "saved");
+  assert.equal(await first.restore(backup), "stale");
+  const current = await storage.open();
+  assert.equal(current.damaged, null);
+  assert.deepEqual((await current.exportBackup()).workspace, state);
+  assert.deepEqual(current.cabinet.state, library);
+});
+
+test("a stale workspace cannot replace the last successful save from another tab", async () => {
+  const storage = await browser();
+  const first = await storage.open();
+  const second = await storage.open();
+  assert.equal(first.workspace.state.classes[0].id, "demo");
+  second.workspace.state.classes[0].name = "Nowa klasa";
+  first.workspace.state.timer.clock.left = 0;
+  assert.deepEqual(await Promise.all([second.workspace.save(), first.workspace.save()]), [
+    "saved",
+    "stale",
+  ]);
+  assert.equal((await first.exportBackup()).workspace.timer.clock.left, 0);
+  const saved = (await storage.open()).workspace.state;
+  const reset = failWrite();
+  second.workspace.state.classes[0].name = "Robocza klasa";
+  try {
+    assert.equal(await second.workspace.save(), "unavailable");
+    assert.deepEqual((await storage.open()).workspace.state, saved);
+  } finally {
+    reset();
+  }
+  assert.equal(await second.workspace.save(), "saved");
+  assert.equal((await storage.open()).workspace.state.classes[0].name, "Robocza klasa");
+});
+
+test("a form proposal loses a revision race without altering the open workspace", async () => {
+  const storage = await browser();
+  const editor = await storage.open();
+  const writer = await storage.open();
+  const before = structuredClone(editor.workspace.state);
+  const proposal = structuredClone(before);
+  proposal.classes[0].name = "Robocza klasa";
+  assert.equal(await editor.hasNewerSave(), false);
+  writer.workspace.state.classes[0].name = "Nowszy zapis";
+  assert.equal(await writer.workspace.save(), "saved");
+
+  assert.equal(await editor.workspace.saveProposal(proposal), "stale");
+  assert.deepEqual(editor.workspace.state, before);
+  assert.equal(editor.hasUnsavedWorkspace(), false);
+  assert.equal(proposal.classes[0].name, "Robocza klasa");
+  assert.equal(
+    await editor.adoptNewerSave(
+      () => true,
+      () => {},
+    ),
+    true,
+  );
+  assert.equal(editor.workspace.state.classes[0].name, "Nowszy zapis");
+});
+
+test("clock settlement can follow a newer write without saving the old workspace", async () => {
+  const state = await fixture();
+  state.timer.clock.ends = Date.now() + 30_000;
+  const storage = await browser({ workspace: state });
+  const clockTab = await storage.open();
+  const writer = await storage.open();
+  writer.workspace.state.classes[0].name = "Nowsza klasa";
+  assert.equal(await writer.workspace.save(), "saved");
+  assert.equal(
+    await clockTab.workspace.settleClocks(writer.workspace.state.timer.clock.ends),
+    "saved",
+  );
+  assert.equal(clockTab.hasUnsavedWorkspace(), false);
+  assert.equal(
+    await clockTab.adoptNewerSave(
+      () => true,
+      () => {},
+    ),
+    true,
+  );
+  assert.equal(clockTab.workspace.state.timer.finished, true);
+  assert.equal(clockTab.workspace.state.classes[0].name, "Nowsza klasa");
+});
+
+test("startup and backup reject started fixtures that compete for a team or court", async () => {
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  for (const [a, court] of [
+    [2, 1],
+    [0, 2],
+  ]) {
+    const state = await fixture();
+    const game = state.game;
+    game.stage = "live";
+    game.teams = ["A", "B", "C", "D"].map((name) => ({ name, members: [] }));
+    game.courts = 2;
+    const match = {
+      a: 0,
+      b: 1,
+      slot: 1,
+      court: 1,
+      score: [0, 0],
+      done: false,
+      started: true,
+      clock: { seconds: 240, left: 190, ends: 0 },
+    };
+    game.matches = [match, { ...match, a, b: 3, court }];
+    const storage = await browser({ workspace: state });
+    assert.ok((await storage.open()).damaged);
+    assert.throws(
+      () => parseBackup(JSON.stringify(createBackup(state, cabinets))),
+      /sprzeczne przydziały/,
+    );
+    state.activities.gramy.saved[0].data = game;
+    state.game = { ...game, stage: "setup", matches: [] };
+    assert.throws(
+      () => parseBackup(JSON.stringify(createBackup(state, cabinets))),
+      /sprzeczne przydziały/,
+    );
+  }
+});
+
+test("a failed first-run write retries both sample data sets together", async () => {
+  const storage = await browser();
+  const reset = failWrite();
+  try {
+    assert.equal((await storage.open()).readable, false);
+  } finally {
+    reset();
+  }
+  const resumed = await storage.open();
+  assert.equal(resumed.workspace.state.classes[0].id, "demo");
+  assert.ok(resumed.cabinet.state.machines[0].demo);
+});
+
+test("class and Ocenomat item changes coexist, but a full restore cannot overwrite them", async () => {
+  const { createBackup, parseBackup } = await import("../src/app/backup.ts");
+  const set = { id: "saved-set", name: "Saved set", color: 2, demo: false, tasks: [], round: null };
+  const library = { ...cabinets, activeId: set.id, machines: [set] };
+  const storage = await browser({ workspace: await fixture(), ocenomat: library });
+  const first = await storage.open();
+  const second = await storage.open();
+  assert.deepEqual(first.cabinet.state, library);
+  const entry = first.workspace.state.classes[0];
+  assert.equal(
+    await first.workspace.saveClass(entry.id, entry, { ...entry, name: "Updated class" }),
+    "saved",
+  );
+  assert.equal(await second.hasNewerSave(), true);
+  const updatedSet = { ...set, name: "Updated set" };
+  assert.equal(await second.cabinet.saveSet(set.id, set, updatedSet), "saved");
+  assert.equal(await second.workspace.save(), "stale");
+  const backup = parseBackup(JSON.stringify(createBackup(await fixture(), cabinets)));
+  assert.equal(await second.restore(backup), "stale");
+  const current = await (await storage.open()).exportBackup();
+  assert.equal(current.workspace.classes[0].name, "Updated class");
+  assert.deepEqual(current.ocenomat, { ...library, machines: [updatedSet] });
+});
+
+test("saving unchanged snapshots leaves another tab's changes saveable", async () => {
+  const library = cabinetLibrary("cabinet");
+  const storage = await browser({ workspace: await fixture(), ocenomat: library });
+  const first = await storage.open();
+  const second = await storage.open();
+  assert.equal(await first.workspace.save(), "saved");
+  const [set] = first.cabinet.state.machines;
+  assert.equal(await first.cabinet.saveSet(set.id, set, set), "saved");
+  second.workspace.state.classes[0].name = "Druga klasa";
+  assert.equal(await second.workspace.save(), "saved");
+  assert.equal(
+    await second.cabinet.saveSet("new", undefined, cabinetLibrary("new").machines[0]),
+    "saved",
+  );
+  const reopened = await storage.open();
+  assert.equal(reopened.workspace.state.classes[0].name, "Druga klasa");
+  assert.deepEqual(reopened.cabinet.state, cabinetLibrary("cabinet", "new"));
+});
+
+test("adopting a newer revision rechecks the view and cannot advance a queued stale draft", async () => {
+  const storage = await browser({ workspace: await fixture() });
+  const reader = await storage.open();
+  const writer = await storage.open();
+  const library = cabinetLibrary("newer");
+  assert.equal(await writer.cabinet.saveSet("newer", undefined, library.machines[0]), "saved");
+
+  const unexpected = () => assert.fail("Published into a blocked tab");
+  assert.equal(await reader.adoptNewerSave(() => false, unexpected), false);
+  let published;
+  assert.equal(
+    await reader.adoptNewerSave(
+      () => true,
+      (next) => (published = next),
+    ),
+    true,
+  );
+  assert.deepEqual(published, library);
+  reader.workspace.state.classes[0].name = "Po odświeżeniu";
+  assert.equal(await reader.workspace.save(), "saved");
+  const reopened = await storage.open();
+  assert.deepEqual(reopened.cabinet.state, library);
+  assert.equal(reopened.workspace.state.classes[0].name, "Po odświeżeniu");
+
+  const get = IDBObjectStore.prototype.get;
+  let queuedSave;
+  IDBObjectStore.prototype.get = function (key) {
+    const request = get.call(this, key);
+    if (key === "teaching") {
+      request.addEventListener("success", () => {
+        writer.workspace.state.classes[0].name = "Robocza klasa";
+        queuedSave = writer.workspace.save();
+      });
+    }
+    return request;
+  };
+  try {
+    assert.equal(await writer.adoptNewerSave(() => true, unexpected), false);
+    assert.ok(queuedSave);
+    assert.equal(await queuedSave, "stale");
+  } finally {
+    IDBObjectStore.prototype.get = get;
+  }
+  assert.equal((await storage.open()).workspace.state.classes[0].name, "Po odświeżeniu");
+});
+
+test("different saved items can change concurrently; restoring even an identical backup retires drafts", async () => {
+  const state = await fixture();
+  state.classes.push({ ...state.classes[0], id: "second" });
+  const library = cabinetLibrary("first", "second");
+  const storage = await browser({ workspace: state, ocenomat: library });
+  const first = await storage.open();
+  const second = await storage.open();
+  const [setA, setB] = library.machines;
+  const [classA, classB] = first.workspace.state.classes;
+  assert.deepEqual(
+    await Promise.all([
+      first.cabinet.saveSet(setA.id, setA, { ...setA, name: "Zestaw A" }),
+      second.cabinet.saveSet(setB.id, setB, { ...setB, name: "Zestaw B" }),
+      first.workspace.saveClass(classA.id, classA, { ...classA, name: "Klasa A" }),
+      second.workspace.saveClass(classB.id, classB, { ...classB, name: "Klasa B" }),
+    ]),
+    ["saved", "saved", "saved", "saved"],
+  );
+  assert.equal(await second.cabinet.saveSet(setA.id, setA), "conflict");
+  assert.equal(
+    await second.workspace.saveClass(classA.id, classA, { ...classA, name: "Stary szkic" }),
+    "stale",
+  );
+
+  const restoreTab = await storage.open();
+  const editingTab = await storage.open();
+  const backup = await restoreTab.exportBackup();
+  assert.deepEqual(
+    backup.ocenomat.machines.map(({ name }) => name),
+    ["Zestaw A", "Zestaw B"],
+  );
+  assert.deepEqual(
+    backup.workspace.classes.map(({ name }) => name),
+    ["Klasa A", "Klasa B"],
+  );
+  assert.equal(await restoreTab.restore({ ...backup, savedAt: Date.now() }), "saved");
+  const draft = editingTab.workspace.state.classes[0];
+  assert.equal(
+    await editingTab.workspace.saveClass(draft.id, draft, { ...draft, name: "Przed kopią" }),
+    "stale",
+  );
+  const setDraft = editingTab.cabinet.state.machines[0];
+  assert.equal(
+    await editingTab.cabinet.saveSet(setDraft.id, setDraft, { ...setDraft, name: "Przed kopią" }),
+    "stale",
+  );
+});
+
+test("first snapshot startup leaves pre-release records untouched", async () => {
+  const { openDB } = await import("idb");
+  const storage = await browser();
+  const old = await openDB(storage.name, 1, {
+    upgrade(db) {
+      db.createObjectStore("records");
+    },
+  });
+  const key = ["workspace", "class:old"];
+  const row = { name: "class:old", value: "pre-release data" };
+  await old.put("records", row, key);
+  old.close();
+
+  const session = await storage.open();
+  assert.deepEqual(
+    session.workspace.state.classes.map(({ id }) => id),
+    ["demo"],
+  );
+  assert.ok(session.cabinet.state.machines[0].demo);
+  const database = await openDB(storage.name);
+  assert.deepEqual(await database.get("records", key), row);
+  database.close();
+});

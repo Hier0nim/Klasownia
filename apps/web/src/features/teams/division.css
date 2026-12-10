@@ -1,0 +1,41 @@
+.team-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.team-card {
+  background: var(--kl-panel);
+  color: var(--kl-ink);
+  border: 1px solid var(--kl-divider);
+  border-top: 5px solid var(--team-paint);
+  border-radius: var(--kl-radius-panel);
+  padding: 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.team-card h3 {
+  margin-bottom: 6px;
+}
+.team-card ul {
+  margin: 0;
+  padding-left: 20px;
+}
+.team-card li + li {
+  margin-top: 3px;
+}
+.instrument.groups-result {
+  background: transparent;
+  padding: 0;
+}
+.groups-result .kl-actions {
+  color: var(--kl-ink);
+}
+@media (max-width: 550px) {
+  .team-grid {
+    gap: 8px;
+  }
+  .team-card {
+    padding: 10px;
+  }
+}

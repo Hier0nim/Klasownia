@@ -1,0 +1,227 @@
+import { omit } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import type { Workspace } from "../app/workspace-schema.ts";
+
+/** Return the action that replaces the draft once the dialog is interactive again. */
+export type DialogProblem = { message: string; reload: () => Promise<false | (() => void)> };
+/** Apply form data to a disposable workspace proposal, or return a validation message. */
+export type DialogAction = (
+  data: FormData,
+  draft: Workspace,
+) => string | null | Promise<string | DialogProblem>;
+export type OpenDialog = (
+  title: string,
+  content: () => JSX.Element,
+  submit?: string,
+  action?: DialogAction,
+) => void;
+/** Confirm a workspace change. Reset its source form after saving or loading a newer save. */
+export type ConfirmAction = (
+  title: string,
+  message: string,
+  label: string,
+  apply: (draft: Workspace) => void,
+  resetForm?: () => void,
+) => void;
+
+type ButtonProps = JSX.IntrinsicElements["button"] & {
+  variant?: "primary" | "text" | "icon" | "danger";
+  "data-hint"?: string;
+  "data-action"?: string;
+};
+
+/** Use native button attributes. `title` supplies the shared pointer and keyboard hint. */
+export function Button(props: ButtonProps) {
+  return (
+    <button
+      type={props.type || "button"}
+      class={["kl-button", props.variant && "kl-button--" + props.variant, props.class]}
+      {...omit(props, "type", "variant", "class", "children", "title")}
+      data-hint={props.title || props["data-hint"]}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+function BoardIcon(props: { exit?: boolean }) {
+  return (
+    <svg
+      class="icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.65"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      {props.exit ? (
+        <path d="m6 6 12 12M18 6 6 18" />
+      ) : (
+        <>
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M8 21h8m-4-4v4" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Enter or leave board view. @param props Exit flag, CSS class and action. */
+export function BoardButton(
+  props: Pick<ButtonProps, "class" | "data-action"> & { exit?: boolean },
+) {
+  return (
+    <Button
+      variant="text"
+      class={["board-control", props.class]}
+      data-action={props["data-action"]}
+      title={props.exit ? "Wróć do widoku nauczyciela" : "Pokaż na pełnym ekranie"}
+    >
+      <BoardIcon exit={props.exit} />
+      {props.exit ? "Wróć z tablicy" : "Na tablicę"}
+    </Button>
+  );
+}
+
+/** Use native radio controls so arrow keys change the selected option. */
+export function Segmented<T extends string>(props: {
+  name: string;
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset class="segments-field">
+      <legend>{props.label}</legend>
+      <div class="segments">
+        {props.options.map((option) => (
+          <label>
+            <input
+              id={props.name + "-" + option.value}
+              type="radio"
+              name={props.name}
+              value={option.value}
+              checked={props.value === option.value}
+              onChange={() => props.onChange(option.value)}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+/** Keep actions outside the scrolling body. The caller opens the dialog and restores focus. */
+export function DialogFrame(props: {
+  id: string;
+  title: string;
+  children?: JSX.Element;
+  actions?: JSX.Element;
+}) {
+  return (
+    <>
+      <div class="dialog-body">
+        <h2 id={props.id} tabindex="-1">
+          {props.title}
+        </h2>
+        {props.children}
+      </div>
+      {props.actions && <div class="dialog-actions">{props.actions}</div>}
+    </>
+  );
+}
+
+/** Keep form feedback beside its actions with a stable live region. */
+export function FormMessage(props: { id: string; message: string }) {
+  return (
+    <p id={props.id} class="kl-form-message kl-error" role="status" hidden={!props.message}>
+      {props.message}
+    </p>
+  );
+}
+
+export interface OptionAction {
+  id?: string;
+  label: string;
+  onClick: () => void;
+}
+
+/** Use a native popover and return focus to its trigger before applying an action. */
+export function Options(props: { id: string; label: string; actions: OptionAction[] }) {
+  let panel!: HTMLDivElement;
+  let trigger!: HTMLButtonElement;
+
+  /** Focus the first action once the popover is visible. */
+  function opened(event: Event) {
+    if (
+      !(event instanceof ToggleEvent) ||
+      event.newState !== "open" ||
+      !panel.matches(":popover-open")
+    )
+      return;
+    panel.querySelector("button")?.focus({ preventScroll: true });
+  }
+
+  function moveFocus(event: KeyboardEvent) {
+    const buttons = Array.from(panel.querySelectorAll("button"));
+    const at = buttons.findIndex((button) => button === document.activeElement);
+    const positions: Record<string, number> = {
+      ArrowDown: (at + 1) % buttons.length,
+      ArrowUp: (at + buttons.length - 1) % buttons.length,
+      Home: 0,
+      End: buttons.length - 1,
+    };
+    if (!Object.hasOwn(positions, event.key)) return;
+    event.preventDefault();
+    buttons[positions[event.key]]?.focus();
+  }
+
+  return (
+    <span class="options">
+      <button
+        ref={trigger}
+        type="button"
+        class="kl-button kl-button--icon options-trigger"
+        id={props.id + "-trigger"}
+        aria-label={props.label}
+        data-hint={props.label}
+        popovertarget={props.id}
+      >
+        <svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="5" cy="12" r="1.7" />
+          <circle cx="12" cy="12" r="1.7" />
+          <circle cx="19" cy="12" r="1.7" />
+        </svg>
+      </button>
+      <div
+        ref={(element) => {
+          panel = element;
+          element.addEventListener("toggle", opened);
+        }}
+        id={props.id}
+        class="options-panel"
+        popover="auto"
+        onKeyDown={moveFocus}
+      >
+        {props.actions.map((action) => (
+          <button
+            type="button"
+            class="options-item kl-focus"
+            id={action.id}
+            onClick={() => {
+              if (panel.matches(":popover-open")) panel.hidePopover();
+              trigger.focus({ preventScroll: true });
+              action.onClick();
+            }}
+          >
+            {action.label}
+          </button>
+        ))}
+      </div>
+    </span>
+  );
+}

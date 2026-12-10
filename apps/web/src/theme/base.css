@@ -1,0 +1,391 @@
+@import "@fontsource-variable/onest";
+@import "./tokens.css";
+@import "../ui/controls.css";
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+
+.top {
+  border-bottom: 1px solid var(--kl-divider);
+  background: var(--kl-panel);
+}
+.top .shell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 74px;
+}
+.top .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--kl-ink);
+  min-height: 48px;
+  font-size: 1.28rem;
+  font-weight: 780;
+  letter-spacing: -0.05em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.top .brand svg {
+  width: 34px;
+  height: 34px;
+}
+.top nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.top nav a,
+.top nav .theme-toggle {
+  text-decoration: none;
+  border-color: transparent;
+  background: transparent;
+}
+.top nav a[aria-current],
+.top nav .theme-toggle:hover {
+  background: var(--kl-canvas);
+}
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  vertical-align: middle;
+}
+
+.board-control.kl-button {
+  min-height: var(--kl-target-compact);
+  padding: 6px 10px;
+  font-size: 0.875rem;
+  gap: 7px;
+  color: var(--kl-muted);
+  border: 0;
+  background: transparent;
+  text-decoration: none;
+}
+.board-control.kl-button:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.board-control .icon {
+  width: 18px;
+  height: 18px;
+}
+.kl-button.board-exit {
+  color: var(--kl-muted);
+  background: var(--kl-canvas);
+}
+.kl-button.board-exit:hover {
+  background: var(--kl-raised);
+  color: var(--kl-ink);
+}
+.segments-field {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.segments-field legend {
+  margin-bottom: 8px;
+  color: var(--kl-muted);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+.segments {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 4px;
+  background: var(--kl-canvas);
+  border: 1px solid var(--kl-divider);
+  border-radius: 10px;
+}
+.segments label {
+  position: relative;
+  cursor: pointer;
+}
+.segments input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.segments label span {
+  min-height: var(--kl-target-compact);
+  display: grid;
+  place-items: center;
+  padding: 4px 6px;
+  text-align: center;
+  color: var(--kl-muted);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.segments label:hover span {
+  color: var(--kl-ink);
+}
+.segments input:checked + span {
+  background: var(--kl-panel);
+  border-color: var(--kl-divider);
+  color: var(--kl-ink);
+  box-shadow: 0 1px 2px #151b2220;
+}
+.segments input:focus-visible + span {
+  outline: 2px solid var(--kl-focus);
+  outline-offset: -2px;
+}
+
+dialog.kl-dialog {
+  --dialog-pad: 24px;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--kl-divider);
+  max-height: calc(100dvh - 24px);
+}
+dialog.kl-dialog > form,
+dialog.kl-dialog > .dialog-layout {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0;
+  max-height: calc(100dvh - 26px);
+}
+.dialog-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+  padding: var(--dialog-pad);
+}
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px var(--dialog-pad);
+  border-top: 1px solid var(--kl-divider);
+  background: var(--kl-raised);
+}
+.dialog-actions > :is(button, a) {
+  min-width: 0;
+}
+.dialog-actions > .kl-button {
+  white-space: normal;
+}
+
+@media (max-width: 600px) {
+  .top .shell {
+    height: 62px;
+    gap: 4px;
+  }
+  .top nav {
+    gap: 0;
+  }
+  .top nav .home-link {
+    display: none;
+  }
+  .top nav .kl-button {
+    padding-inline: 8px;
+    font-size: 0.9rem;
+  }
+  dialog.kl-dialog {
+    --dialog-pad: 16px;
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    border: 0;
+    border-top: 1px solid var(--kl-divider);
+    border-radius: 16px 16px 0 0;
+  }
+  .dialog-actions {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .dialog-actions > :is(button, a) {
+    flex: 1 1 min(130px, 100%);
+  }
+  dialog input:not([type="checkbox"], [type="radio"]),
+  dialog textarea,
+  dialog select {
+    font-size: 1rem;
+  }
+}
+@media (max-width: 350px) {
+  .top .brand {
+    font-size: 1.08rem;
+  }
+  .top .brand svg {
+    width: 29px;
+    height: 29px;
+  }
+}
+
+.options {
+  display: inline-flex;
+}
+.options-trigger.kl-button {
+  min-width: var(--kl-target-compact);
+  width: var(--kl-target-compact);
+  padding-inline: var(--kl-space-8);
+}
+.options-trigger.kl-button:hover {
+  background: var(--kl-canvas);
+}
+.options-panel {
+  position: fixed;
+  inset: 0;
+  width: max-content;
+  min-width: min(174px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  margin: auto;
+  padding: 4px;
+  color: var(--kl-ink);
+  background: var(--kl-raised);
+  border: 1px solid var(--kl-divider);
+  border-radius: var(--kl-radius-panel);
+  box-shadow: 0 8px 26px rgb(15 22 29 / 18%);
+}
+/* Use the popover's invoker as its anchor when the browser supports fallback placement. */
+@supports (position-area: bottom span-left) and (position-try-fallbacks: flip-block) {
+  .options-panel {
+    inset: auto;
+    margin: 5px 0 0;
+    position-area: bottom span-left;
+    position-try-fallbacks:
+      flip-inline,
+      flip-block,
+      flip-block flip-inline,
+      --options-viewport;
+  }
+}
+/* A short viewport may have too little room on either side of the trigger. */
+@position-try --options-viewport {
+  position-area: none;
+  inset: 0;
+  margin: auto;
+}
+.options-item {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--kl-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: start;
+  cursor: pointer;
+}
+.options-item:hover,
+.options-item:focus-visible {
+  background: var(--kl-canvas);
+}
+
+.options-trigger.kl-button {
+  border-color: transparent;
+  background: transparent;
+}
+.back-button.kl-button {
+  margin-bottom: 8px;
+  color: var(--kl-muted);
+  text-decoration: none;
+}
+.back-button.kl-button:hover {
+  color: var(--kl-ink);
+  background: var(--kl-panel);
+}
+.back-arrow {
+  font-size: 1.15em;
+  line-height: 1;
+}
+@media (max-width: 600px) {
+  .top nav .home-link {
+    display: inline-flex;
+  }
+  .top .brand span {
+    display: none;
+  }
+  .top .brand {
+    min-width: 44px;
+    justify-content: center;
+  }
+}
+
+.kl-button--text:not(a) {
+  text-decoration: none;
+}
+.kl-button--text:not(a):hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.stage-actions .kl-button--primary {
+  background: var(--kl-ink-on-paint);
+  color: #fff;
+  border-color: transparent;
+}
+.stage-actions .kl-button--primary:hover:not(:disabled) {
+  background: #454c54;
+}
+
+.queue-modal-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  display: grid;
+  gap: 5px;
+}
+.queue-modal-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--kl-radius-control);
+  overflow-wrap: anywhere;
+}
+.queue-modal-row .queue-number {
+  margin: 0;
+}
+.queue-modal-row[aria-current] {
+  color: var(--kl-ink-on-paint);
+  background: var(--kl-paint-lilac);
+  font-weight: 720;
+}
+.queue-current-label {
+  font-size: 0.8125rem;
+}
+@media (min-width: 820px) {
+  .board dialog.kl-dialog:has([data-queue-columns]) {
+    width: min(720px, calc(100vw - 32px));
+  }
+  .board [data-queue-columns] {
+    grid-auto-flow: column;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(var(--queue-column-rows), max-content);
+    column-gap: 24px;
+    font-size: 1.125rem;
+  }
+}
