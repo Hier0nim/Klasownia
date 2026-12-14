@@ -40,3 +40,10 @@ export function classBackup(name: string) {
   replacement.classes = [{ id: "restored", name, students: [{ id: "ala", name: "Ala" }] }];
   return JSON.stringify(createBackup(replacement, cabinet));
 }
+
+/** A tournament draft with named teams and no players. */
+export function gameBackup(names: string[]) {
+  return lessonBackup((state) => {
+    state.game.teams = names.map((name) => ({ name, members: [] }));
+  });
+}

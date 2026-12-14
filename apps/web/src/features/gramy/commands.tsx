@@ -89,7 +89,13 @@ export function createGameCommands(
         "Boisko " + court,
         () => (
           <Field id="court-match" label="Mecz">
-            <select class="kl-field" id="court-match" name="court-match" autofocus>
+            <select
+              class="kl-field"
+              data-testid="court-match"
+              id="court-match"
+              name="court-match"
+              autofocus
+            >
               <For each={choices}>
                 {(index) => {
                   const { a, b } = game.matches[index];
@@ -122,6 +128,7 @@ export function createGameCommands(
               <input
                 class="kl-field"
                 id="home-score"
+                data-testid="match-home-score"
                 name="home-score"
                 type="number"
                 value={match.score[0]}

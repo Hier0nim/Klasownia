@@ -1,4 +1,7 @@
 import { expect, type Page } from "@playwright/test";
+import { GameCourt } from "../components/game-court.ts";
+import { GamePlan } from "../components/game-plan.ts";
+import { TeamEditor } from "../components/team-editor.ts";
 import { LessonLibrary } from "../components/lesson-library.ts";
 
 export class GramyPage {
@@ -50,15 +53,41 @@ export class GramyPage {
   async expectDraftTeams(teams: string[][]) {
     await expect(this.page).toHaveURL(/#\/gramy$/);
     await expect(this.page.getByTestId("game-team")).toHaveCount(teams.length);
+    const editor = await this.editTeams();
+    await editor.expectMembers(teams);
+    await editor.cancel();
+  }
+
+  async editTeams() {
     await this.page.getByTestId("game-edit-teams").click();
-    const dialog = this.page.getByTestId("workspace-dialog");
-    const cards = dialog.getByTestId("team-editor-card");
-    await expect(cards).toHaveCount(teams.length);
-    for (const [index, card] of (await cards.all()).entries()) {
-      await expect(card.getByTestId("team-editor-member")).toHaveText(teams[index]);
-    }
-    await dialog.getByTestId("dialog-cancel").click();
-    await expect(dialog).toBeHidden();
+    return new TeamEditor(this.page.getByTestId("workspace-dialog"));
+  }
+
+  async startGame() {
+    await this.page.getByTestId("game-start").click();
+    return this.followFirstCourt();
+  }
+
+  async pauseByKeyboard() {
+    await this.page.getByTestId("game-pause").press("Enter");
+  }
+
+  async expectPaused() {
+    await expect(this.page.getByTestId("game-resume")).toBeVisible();
+  }
+
+  async resumeByKeyboard() {
+    await this.page.getByTestId("game-resume").press("Enter");
+  }
+
+  followFirstCourt() {
+    return new GameCourt(this.page.getByTestId("game-court").first());
+  }
+
+  async openPlan() {
+    const plan = new GamePlan(this.page.getByTestId("game-plan"));
+    await plan.open();
+    return plan;
   }
 
   async openLibrary() {

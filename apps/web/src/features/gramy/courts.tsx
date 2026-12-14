@@ -23,7 +23,9 @@ function ScoreTile(props: {
       <strong>{props.team.name}</strong>
       {props.scored && (
         <>
-          <span class="court-tally">{props.score}</span>
+          <span class="court-tally" data-testid="court-tally">
+            {props.score}
+          </span>
           <div class="court-score-actions" hidden={props.paused}>
             <Button
               onClick={() => props.adjust(-1)}
@@ -34,6 +36,7 @@ function ScoreTile(props: {
               −
             </Button>
             <Button
+              data-testid="court-add-point"
               onClick={() => props.adjust(1)}
               aria-label={"Dodaj punkt: " + props.team.name}
               title="Dodaj punkt"
@@ -90,6 +93,7 @@ function Court(props: CourtProps & { position: CourtPosition }) {
     <article
       ref={card}
       class="court-card"
+      data-testid="game-court"
       tabindex="-1"
       id={"court-" + court}
       data-court-card={court}
@@ -146,6 +150,7 @@ function Court(props: CourtProps & { position: CourtPosition }) {
                 {timeLeft() ? (
                   <Button
                     id={"court-clock-" + court}
+                    data-testid={match.clock.ends ? "court-pause-clock" : "court-start-clock"}
                     variant="primary"
                     onClick={() => props.commands.toggleClock(index(), court)}
                     title={
@@ -164,9 +169,12 @@ function Court(props: CourtProps & { position: CourtPosition }) {
                         : "Wznów"}
                   </Button>
                 ) : (
-                  <strong role="status">Czas minął</strong>
+                  <strong role="status" data-testid="court-expired">
+                    Czas minął
+                  </strong>
                 )}
                 <Button
+                  data-testid="court-finish-match"
                   onClick={complete}
                   title={props.scored ? "Zapisz wynik i zwolnij boisko" : "Zwolnij boisko"}
                   disabled={props.paused}
@@ -182,6 +190,7 @@ function Court(props: CourtProps & { position: CourtPosition }) {
         <Button
           id={"court-match-picker-" + court}
           class="court-match-picker"
+          data-testid="court-pick-match"
           variant="text"
           onClick={() => props.commands.chooseMatch(court, choiceAction())}
           title="Pokaż mecze, które mogą się teraz odbyć"

@@ -11,6 +11,7 @@ export const test = base.extend<{
   classes: ClassesPage;
   otherClasses: ClassesPage;
   gramy: GramyPage;
+  otherGramy: GramyPage;
   drawFollower: { losik: LosikPage; sklady: SkladyPage; workspace: WorkspacePage };
   losik: LosikPage;
   sklady: SkladyPage;
@@ -21,6 +22,7 @@ export const test = base.extend<{
   classes: async ({ page }, use) => use(new ClassesPage(page)),
   otherClasses: async ({ context }, use) => use(new ClassesPage(await context.newPage())),
   gramy: async ({ page }, use) => use(new GramyPage(page)),
+  otherGramy: async ({ context }, use) => use(new GramyPage(await context.newPage())),
   drawFollower: async ({ context }, use) => {
     const tab = await context.newPage();
     await use({

@@ -268,7 +268,7 @@ function TeamEditor(props: TeamEditorProps) {
                     when={rename() === index()}
                     fallback={
                       <>
-                        <h3>{team.name}</h3>
+                        <h3 data-testid="team-editor-name">{team.name}</h3>
                         <button
                           type="button"
                           class="team-icon-action kl-focus"
@@ -288,6 +288,7 @@ function TeamEditor(props: TeamEditorProps) {
                     <input
                       class="kl-field team-name-field"
                       id={"team-name-" + index()}
+                      data-testid="team-editor-name-input"
                       maxlength="60"
                       value={nameDraft}
                       onInput={(event) => {
@@ -382,6 +383,7 @@ function TeamEditor(props: TeamEditorProps) {
                           class="team-add-pill kl-focus"
                           type="button"
                           id={"add-guest-" + index()}
+                          data-testid="team-editor-add-guest"
                           data-hint={session ? "Dodaj na te rozgrywki" : "Dodaj do tego podziału"}
                           aria-label={"Dodaj osobę do drużyny: " + team.name}
                           onClick={() => openField(index(), true)}
@@ -397,6 +399,7 @@ function TeamEditor(props: TeamEditorProps) {
                         <input
                           class="kl-field team-name-field"
                           id={"guest-" + index()}
+                          data-testid="team-editor-guest-input"
                           maxlength="80"
                           placeholder="Imię"
                           value={guestDraft}
@@ -422,6 +425,7 @@ function TeamEditor(props: TeamEditorProps) {
                   <Button
                     variant="text"
                     data-hint="Usuń pustą drużynę"
+                    data-testid="team-editor-remove"
                     onClick={() => removeTeam(index())}
                   >
                     Usuń drużynę
@@ -433,7 +437,11 @@ function TeamEditor(props: TeamEditorProps) {
         </div>
         {props.structure && (
           <div>
-            <Button onClick={appendTeam} disabled={teams().length >= 40}>
+            <Button
+              data-testid="team-editor-add"
+              onClick={appendTeam}
+              disabled={teams().length >= 40}
+            >
               Dodaj drużynę
             </Button>
           </div>

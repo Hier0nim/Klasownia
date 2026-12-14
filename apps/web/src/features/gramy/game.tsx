@@ -50,8 +50,8 @@ export function Fixtures(props: {
   correctScore?: (index: number) => void;
 }) {
   return (
-    <details class="panel details-only fixture-list" id="game-plan">
-      <summary>
+    <details class="panel details-only fixture-list" id="game-plan" data-testid="game-plan">
+      <summary data-testid="game-plan-toggle">
         Plan meczów <span class="muted">({props.matches.length})</span>
       </summary>
       <ul class="rows">
@@ -75,11 +75,15 @@ export function Fixtures(props: {
               </div>
               {(match.done || (props.game.score && match.started)) && (
                 <div class="kl-actions">
-                  <span class="chip">
+                  <span class="chip" data-testid="match-result">
                     {props.game.score ? match.score.join(" : ") : "Rozegrany"}
                   </span>
                   {match.done && props.game.score && props.correctScore && (
-                    <Button variant="text" onClick={() => props.correctScore?.(index())}>
+                    <Button
+                      variant="text"
+                      data-testid="match-correct-score"
+                      onClick={() => props.correctScore?.(index())}
+                    >
                       Popraw wynik
                     </Button>
                   )}
@@ -247,7 +251,11 @@ function Setup(props: GameProps) {
             <>
               <h2>{title()}</h2>
               <p>{scheduleSummary(matches(), game)}</p>
-              <Button variant="primary" onClick={() => props.commands.start(settingsForm)}>
+              <Button
+                variant="primary"
+                data-testid="game-start"
+                onClick={() => props.commands.start(settingsForm)}
+              >
                 Rozpocznij grę
               </Button>
             </>
@@ -312,6 +320,7 @@ function LiveGame(props: GameProps) {
               <>
                 <Button
                   id="game-pause-toggle"
+                  data-testid={paused() ? "game-resume" : "game-pause"}
                   variant={paused() ? "primary" : "text"}
                   onClick={props.commands.toggleGame}
                   title={paused() ? undefined : "Wstrzymaj zegary na wszystkich boiskach"}
