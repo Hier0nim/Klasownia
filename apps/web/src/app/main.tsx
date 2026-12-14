@@ -19,7 +19,7 @@ function App() {
       <Header />
       <SaveNotice />
       <BoardButton exit class="board-exit" data-action="board" />
-      <main class="shell" id="main" tabindex="-1">
+      <main class="shell" data-testid="workspace-main" id="main" tabindex="-1">
         <div id="activity-view"></div>
         <Ocenomat />
       </main>
@@ -43,7 +43,12 @@ function App() {
           </div>
         </div>
       </footer>
-      <dialog id="dialog" class="kl-dialog dialog" aria-labelledby="dialog-title"></dialog>
+      <dialog
+        id="dialog"
+        data-testid="workspace-dialog"
+        class="kl-dialog dialog"
+        aria-labelledby="dialog-title"
+      ></dialog>
       <div id="status" class="alert" role="status" hidden></div>
     </>
   );

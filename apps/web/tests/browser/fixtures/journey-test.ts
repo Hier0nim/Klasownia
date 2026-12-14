@@ -1,16 +1,24 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { ClassesPage } from "../pages/classes-page.ts";
+import { LosikPage } from "../pages/losik-page.ts";
+import { SkladyPage } from "../pages/sklady-page.ts";
 import { OcenomatPage } from "../pages/ocenomat-page.ts";
 import { WorkspacePage } from "../pages/workspace-page.ts";
 
 export const test = base.extend<{
   workspace: WorkspacePage;
   classes: ClassesPage;
+  otherClasses: ClassesPage;
+  losik: LosikPage;
+  sklady: SkladyPage;
   ocenomat: OcenomatPage;
   checkPageErrors: void;
 }>({
   workspace: async ({ page }, use) => use(new WorkspacePage(page)),
   classes: async ({ page }, use) => use(new ClassesPage(page)),
+  otherClasses: async ({ context }, use) => use(new ClassesPage(await context.newPage())),
+  losik: async ({ page }, use) => use(new LosikPage(page)),
+  sklady: async ({ page }, use) => use(new SkladyPage(page)),
   ocenomat: async ({ page }, use) => use(new OcenomatPage(page)),
   checkPageErrors: [
     async ({ page, context }, use) => {

@@ -1,4 +1,7 @@
+/// <reference lib="es2025.regexp" />
 import { expect, type Page } from "@playwright/test";
+import { ClassOptions } from "../components/class-options.ts";
+import { RosterDialog } from "../components/roster-dialog.ts";
 
 export class ClassesPage {
   private readonly page: Page;
@@ -7,15 +10,117 @@ export class ClassesPage {
     this.page = page;
   }
 
-  async open() {
+  private get addButton() {
+    return this.page.getByTestId("class-add");
+  }
+
+  private get dialog() {
+    return this.page.getByTestId("workspace-dialog");
+  }
+
+  private row(name: string) {
+    const title = this.page
+      .getByTestId("class-name")
+      .filter({ hasText: new RegExp(`^${RegExp.escape(name)}$`) });
+    return this.page.getByTestId("class-row").filter({ has: title });
+  }
+
+  private options(name: string) {
+    return new ClassOptions(this.row(name).getByTestId("options-menu"));
+  }
+
+  async open(viewport?: { width: number; height: number }) {
+    if (viewport) await this.page.setViewportSize(viewport);
     await this.page.goto("/school/#/klasy");
   }
 
+  async add(name: string, students: string[]) {
+    await this.addButton.click();
+    await new RosterDialog(this.dialog).saveClass(name, students);
+  }
+
   async expectClassVisible(name: string) {
-    await expect(this.page.getByText(name, { exact: true })).toBeVisible();
+    const title = this.row(name).getByTestId("class-name");
+    await expect(title).toBeVisible();
   }
 
   async expectClassAbsent(name: string) {
-    await expect(this.page.getByText(name, { exact: true })).toHaveCount(0);
+    await expect(this.row(name)).toHaveCount(0);
+  }
+
+  async expectAddFocused() {
+    await expect(this.addButton).toBeFocused();
+  }
+
+  async focusOptions(name: string) {
+    await this.row(name).getByTestId("options-trigger").focus();
+  }
+
+  async expectOptionsFocused(name: string) {
+    await expect(this.row(name).getByTestId("options-trigger")).toBeFocused();
+  }
+
+  async openOptionsAtViewportEdge(name: string) {
+    const options = this.options(name);
+    await options.openAtViewportEdge();
+    return options;
+  }
+
+  async editByKeyboard(name: string) {
+    await this.options(name).editByKeyboard();
+    return new RosterDialog(this.dialog);
+  }
+
+  async draftRename(name: string, draft: string) {
+    await this.options(name).edit();
+    const editor = new RosterDialog(this.dialog);
+    await editor.draftName(draft);
+    return editor;
+  }
+
+  async rename(name: string, replacement: string) {
+    const editor = await this.draftRename(name, replacement);
+    await editor.submitDraft();
+  }
+
+  async launchLosikByKeyboard(name: string) {
+    await this.row(name).getByTestId("class-launch-losik").press("Enter");
+  }
+
+  async archiveByKeyboard(name: string) {
+    await this.options(name).archiveByKeyboard();
+  }
+
+  async inspectArchiveByKeyboard(name: string) {
+    await this.row(name).getByTestId("class-details").press("Enter");
+  }
+
+  async expectArchivedRoster(names: string[]) {
+    const students = this.dialog.getByTestId("class-student");
+    await expect(students).toHaveText(names);
+    for (const student of await students.all()) await expect(student).toBeVisible();
+  }
+
+  async dismissDetailsByEscape() {
+    await this.page.keyboard.press("Escape");
+  }
+
+  async expectDetailsFocused(name: string) {
+    await expect(this.row(name).getByTestId("class-details")).toBeFocused();
+  }
+
+  async restoreByKeyboard(name: string) {
+    await this.row(name).getByTestId("class-restore").press("Enter");
+  }
+
+  async deleteByKeyboard(name: string) {
+    await this.archiveByKeyboard(name);
+    await this.row(name).getByTestId("class-delete").press("Enter");
+    await this.dialog.getByTestId("dialog-submit").press("Enter");
+  }
+
+  async expectDeleted(name: string) {
+    await this.expectClassAbsent(name);
+    await expect(this.page.getByTestId("workspace-main")).toBeFocused();
   }
 }

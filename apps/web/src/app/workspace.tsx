@@ -401,7 +401,11 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
           <>
             <Button onClick={props.cancel}>{props.submit ? "Anuluj" : "Zamknij"}</Button>
             <Show when={dialogProblem()}>
-              <Button id="dialog-load-save" onClick={confirmDialogReload}>
+              <Button
+                id="dialog-load-save"
+                data-testid="dialog-reload"
+                onClick={confirmDialogReload}
+              >
                 Wczytaj nowszy zapis
               </Button>
             </Show>
@@ -410,6 +414,7 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
                 variant="primary"
                 type="submit"
                 aria-disabled={dialogProblem() ? "true" : undefined}
+                data-testid="dialog-submit"
                 aria-describedby={dialogMessage() ? "dialog-save-message" : undefined}
               >
                 {props.submit}
@@ -418,10 +423,15 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
           </>
         }
       >
-        <Button id="dialog-keep-draft" variant="text" onClick={keepDialogDraft}>
+        <Button
+          id="dialog-keep-draft"
+          data-testid="dialog-keep-draft"
+          variant="text"
+          onClick={keepDialogDraft}
+        >
           Wróć do zmian
         </Button>
-        <Button variant="danger" onClick={reloadDialog}>
+        <Button variant="danger" onClick={reloadDialog} data-testid="dialog-discard-draft">
           Odrzuć zmiany i wczytaj
         </Button>
       </Show>
@@ -488,6 +498,7 @@ function editClass(key?: string, tool?: ActivityTool) {
             class="kl-field"
             id="class-name"
             name="class-name"
+            data-testid="class-name-input"
             value={entry?.name || ""}
             required
             maxlength="60"
@@ -569,7 +580,9 @@ function inspectClass(key: string) {
   if (!entry) return;
   openDialog(entry.name, () => (
     <ul>
-      <For each={entry.students}>{(student) => <li>{student.name}</li>}</For>
+      <For each={entry.students}>
+        {(student) => <li data-testid="class-student">{student.name}</li>}
+      </For>
     </ul>
   ));
 }
@@ -636,6 +649,7 @@ function NamesField(props: { id: string; rows: number; students: Student[]; auto
     <Field id={props.id} label="Imiona">
       <textarea
         class="kl-field"
+        data-testid="roster-names"
         id={props.id}
         name={props.id}
         rows={props.rows}
@@ -657,9 +671,10 @@ function AttendanceChoices(props: { students: Student[]; present: Set<string> })
     <div class="checklist">
       <For each={props.students}>
         {(student) => (
-          <label class="kl-choice">
+          <label class="kl-choice" data-testid="attendance-student">
             <input
               type="checkbox"
+              data-testid="attendance-present"
               name="present"
               value={student.id}
               checked={props.present.has(student.id)}

@@ -115,6 +115,7 @@ export function BackupControl(props: {
     <>
       <button
         class="backup-link kl-focus"
+        data-testid="backup-open"
         type="button"
         ref={trigger}
         onClick={open}
@@ -126,6 +127,7 @@ export function BackupControl(props: {
         ref={dialog}
         class="kl-dialog dialog"
         aria-labelledby="backup-heading"
+        data-testid="backup-dialog"
         onCancel={(event) => {
           if (restoring()) event.preventDefault();
         }}
@@ -140,20 +142,34 @@ export function BackupControl(props: {
             title={backup() ? "Wczytać kopię?" : "Kopia zapasowa"}
             actions={
               <>
-                <Button variant="text" disabled={restoring()} onClick={() => dialog.close()}>
+                <Button
+                  variant="text"
+                  disabled={restoring()}
+                  data-testid="backup-close"
+                  onClick={() => dialog.close()}
+                >
                   {backup() ? "Anuluj" : "Zamknij"}
                 </Button>
                 {backup() ? (
-                  <Button variant="primary" disabled={restoring()} onClick={restore}>
+                  <Button
+                    variant="primary"
+                    disabled={restoring()}
+                    data-testid="backup-restore"
+                    onClick={restore}
+                  >
                     Wczytaj kopię
                   </Button>
                 ) : (
                   <>
-                    <Button disabled={dirty()} onClick={() => fileField.click()}>
+                    <Button
+                      disabled={dirty()}
+                      data-testid="backup-choose-file"
+                      onClick={() => fileField.click()}
+                    >
                       Wybierz plik kopii
                     </Button>
                     {!needsRecovery && (
-                      <Button variant="primary" onClick={exportFile}>
+                      <Button variant="primary" onClick={exportFile} data-testid="backup-download">
                         Pobierz kopię
                       </Button>
                     )}
@@ -175,6 +191,7 @@ export function BackupControl(props: {
                   Nie można odczytać zapisu. Pobierz oryginał, a potem wczytaj pełną kopię Klasowni.
                 </p>
                 <Button
+                  data-testid="backup-download-damaged"
                   onClick={() => {
                     if (props.damaged !== null) download(props.damaged, "klasownia-odzyskiwanie");
                   }}

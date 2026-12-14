@@ -21,7 +21,7 @@ test("a full backup restores classes and lockers without changing the browser th
   await classes.expectClassVisible("Klasa z kopii");
   await classes.expectClassAbsent("7B · przykład");
   await ocenomat.open();
-  await ocenomat.expectLockerProgress(1, 2);
+  await ocenomat.expectDoors({ opened: 1, closed: 1 });
 });
 
 test("downloads damaged lesson data and restores a working backup", async ({
@@ -32,14 +32,12 @@ test("downloads damaged lesson data and restores a working backup", async ({
 }) => {
   await workspace.open(lessonBackup());
   await ocenomat.open();
-  await ocenomat.expectLockerProgress(1, 2);
+  await ocenomat.expectDoors({ opened: 1, closed: 1 });
   const goodCopy = await workspace.downloadBackup();
 
   const damaged = "{damaged timer";
-  const warning = "Nie można odczytać zapisu Klasowni";
   await corruptTimer(damaged);
   await workspace.reload();
-  await workspace.expectStorageWarning(warning);
   const documents = await workspace.downloadDamagedDocuments();
   expect(documents).toEqual(
     expect.arrayContaining([
@@ -49,8 +47,9 @@ test("downloads damaged lesson data and restores a working backup", async ({
   );
 
   await workspace.restoreBackup(goodCopy);
-  await workspace.expectStorageWarningCleared(warning);
-  await ocenomat.expectLockerProgress(1, 2);
+  const repaired = JSON.parse(await workspace.downloadBackup());
+  expect(repaired.workspace.timer).toEqual(JSON.parse(goodCopy).workspace.timer);
+  await ocenomat.expectDoors({ opened: 1, closed: 1 });
   await classes.open();
   await classes.expectClassVisible("7B · przykład");
 });

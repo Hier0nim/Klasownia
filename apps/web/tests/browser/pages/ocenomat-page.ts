@@ -11,9 +11,10 @@ export class OcenomatPage {
     await this.page.goto("/school/#/ocenomat");
   }
 
-  async expectLockerProgress(remaining: number, total: number) {
-    const progress = this.page.getByText(/^Pozostało skrytek:/);
-    await expect(progress).toBeVisible();
-    await expect(progress).toHaveText(`Pozostało skrytek: ${remaining} z ${total}`);
+  async expectDoors({ opened, closed }: { opened: number; closed: number }) {
+    const doors = this.page.getByTestId("locker-door").filter({ visible: true });
+    const check = this.page.getByTestId("locker-opened");
+    await expect(doors.filter({ has: check.filter({ visible: true }) })).toHaveCount(opened);
+    await expect(doors.filter({ hasNot: check })).toHaveCount(closed);
   }
 }

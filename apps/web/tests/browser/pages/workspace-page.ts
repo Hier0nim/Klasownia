@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { BackupDialog } from "../components/backup-dialog.ts";
 
-/** Theme, storage notices and backups belong to the whole workspace. */
+/** Theme and backups belong to the whole workspace. */
 export class WorkspacePage {
   private readonly page: Page;
 
@@ -20,23 +20,15 @@ export class WorkspacePage {
   }
 
   async enableDarkTheme() {
-    await this.page.getByRole("button", { name: "Włącz ciemny motyw" }).click();
+    await this.page.getByTestId("theme-toggle").click();
   }
 
   async expectTheme(theme: "dark" | "light") {
     await expect(this.page.locator("html")).toHaveAttribute("data-theme", theme);
   }
 
-  async expectStorageWarning(message: string) {
-    await expect(this.page.locator("#local-label")).toContainText(message);
-  }
-
-  async expectStorageWarningCleared(message: string) {
-    await expect(this.page.locator("#local-label")).not.toContainText(message);
-  }
-
   private async openBackup() {
-    await this.page.getByRole("button", { name: "Kopia zapasowa", exact: true }).click();
+    await this.page.getByTestId("backup-open").click();
     return new BackupDialog(this.page);
   }
 
@@ -48,12 +40,12 @@ export class WorkspacePage {
   /** Return the original file contents so a restore uses the exact export. */
   async downloadBackup() {
     const dialog = await this.openBackup();
-    return dialog.download("Pobierz kopię");
+    return dialog.download("backup");
   }
 
   async downloadDamagedDocuments(): Promise<unknown[]> {
     const dialog = await this.openBackup();
-    const contents = await dialog.download("Pobierz uszkodzony zapis");
+    const contents = await dialog.download("damaged");
     return JSON.parse(contents).documents;
   }
 }

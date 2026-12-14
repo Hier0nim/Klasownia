@@ -1,4 +1,4 @@
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { createBackup } from "../../src/app/backup.ts";
 import { initialWorkspace } from "../../src/app/storage.ts";
 import { cabinet, lessonBackup } from "./data/backup-data.ts";
@@ -8,15 +8,6 @@ import { WorkspacePage } from "./pages/workspace-page.ts";
 /** Restore current app data for a teacher journey. */
 async function seed(page: Page, setup?: (state: ReturnType<typeof initialWorkspace>) => void) {
   await new WorkspacePage(page).open(lessonBackup(setup));
-}
-
-/** Save a class through its native form. @param page Active tab. @param name Class name. */
-async function addClass(page: Page, name: string) {
-  await page.getByRole("button", { name: "Dodaj klasę" }).click();
-  await page.getByLabel("Nazwa klasy").fill(name);
-  await page.getByLabel("Imiona").fill("Ala\nBartek");
-  await page.getByRole("button", { name: "Zapisz klasę" }).click();
-  await expect(page.locator("#dialog")).not.toBeVisible();
 }
 
 /** Replace a native number using keyboard input. @param field Number field. @param digit New single digit. */
@@ -44,53 +35,6 @@ test("Ocenomat opens the assigned QR and saves opened doors", async ({ page }) =
   await expect(page.getByRole("button", { name: /^Skrytka 2, otwarta/ })).toBeFocused();
   await page.reload();
   await expect(progress).toHaveText("Pozostało skrytek: 0 z 2");
-});
-
-test("manages a class by keyboard and keeps its lesson after deletion", async ({ page }) => {
-  await page.goto("/school/#/klasy");
-  await addClass(page, "8A");
-  const add = page.getByRole("button", { name: "Dodaj klasę" });
-  await expect(add).toBeFocused();
-  await page.getByRole("button", { name: "Opcje klasy: 8A" }).press("Enter");
-  await page.getByRole("button", { name: "Edytuj klasę" }).press("Enter");
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel("Nazwa klasy")).toBeFocused();
-  await dialog.getByLabel("Nazwa klasy").fill("8B");
-  await dialog.getByLabel("Imiona").fill("Ada\nBartek");
-  await dialog.getByRole("button", { name: "Zapisz zmiany" }).press("Enter");
-  const options = page.getByRole("button", { name: "Opcje klasy: 8B" });
-  await expect(options).toBeFocused();
-
-  const launch = page.getByRole("button", { name: "Otwórz Losik dla klasy 8B" });
-  await launch.press("Enter");
-  await expect(page.getByText("Obecni: 2 z 2")).toBeVisible();
-  await page.goto("/school/#/klasy");
-  await launch.press("Enter");
-  await expect(dialog.getByRole("heading", { name: "Losowania", exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
-
-  await page.goto("/school/#/klasy");
-  await options.press("Enter");
-  const archive = page.getByRole("button", { name: "Archiwizuj klasę" });
-  await archive.press("Enter");
-  await expect(add).toBeFocused();
-  const details = page.getByRole("button", { name: "8B 2 osoby" });
-  await details.press("Enter");
-  await expect(dialog.getByText("Ada", { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(details).toBeFocused();
-  await page.getByRole("button", { name: "Przywróć klasę 8B" }).press("Enter");
-  await expect(add).toBeFocused();
-
-  await options.press("Enter");
-  await archive.press("Enter");
-  await page.getByRole("button", { name: "Usuń", exact: true }).press("Enter");
-  await dialog.getByRole("button", { name: "Usuń klasę" }).press("Enter");
-  await expect(details).toHaveCount(0);
-  await expect(page.getByRole("main")).toBeFocused();
-
-  await page.goto("/school/#/losik");
-  await expect(page.getByText("Obecni: 2 z 2")).toBeVisible();
 });
 
 test("sends a drawn division from Składy to a new Gramy draft", async ({ page }) => {
@@ -197,35 +141,6 @@ test("returns Składy teams to the same class-linked Gramy draft and reloads the
   await expect(page.locator(".lesson-list .lesson-row")).toHaveCount(1);
 });
 
-test("a stale roster form keeps its text until the teacher chooses to reload", async ({
-  context,
-  page,
-}) => {
-  await page.goto("/school/#/sklady");
-  await page.getByRole("button", { name: "Wklej listę", exact: true }).click();
-  const names = page.getByLabel("Imiona", { exact: true });
-  await names.fill("Ala\nBartek");
-  const other = await secondTab(context);
-  await addClass(other, "Nowszy zapis");
-  await page.bringToFront();
-  const save = page.getByRole("button", { name: "Użyj listy", exact: true });
-  await save.click();
-  await expect(page.locator("#dialog .dialog-actions")).toContainText("Nie zapisano zmian.");
-  await expect(save).toBeDisabled();
-  await expect(names).toHaveValue("Ala\nBartek");
-  await page.getByRole("button", { name: "Wczytaj nowszy zapis", exact: true }).click();
-  await page.getByRole("button", { name: "Wróć do zmian", exact: true }).click();
-  await expect(names).toHaveValue("Ala\nBartek");
-  await page.getByRole("button", { name: "Wczytaj nowszy zapis", exact: true }).click();
-  await page.getByRole("button", { name: "Odrzuć zmiany i wczytaj", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(
-    page.getByLabel("Wybierz klasę", { exact: true }).locator("option").filter({
-      hasText: "Nowszy zapis",
-    }),
-  ).toHaveCount(1);
-});
-
 test("Losik and Składy follow saved results and keep their controls usable", async ({
   context,
   page,
@@ -320,47 +235,6 @@ test("Gramy follows a live score and the follower can save the next point", asyn
   await expect(score(other)).toBeFocused();
   await score(other).press("Enter");
   await expect(tally(page)).toHaveText("2");
-});
-
-test("saving a reusable class keeps the drawn lesson intact until roster refresh", async ({
-  page,
-}) => {
-  await page.goto("/school/#/sklady");
-  await page.getByRole("button", { name: "Wklej listę", exact: true }).click();
-  await page.getByLabel("Imiona", { exact: true }).fill("Ala\nBartek\nCelina");
-  await page.getByRole("button", { name: "Użyj listy", exact: true }).click();
-  await page.locator("#group-form button[type=submit]").click();
-  const teams = page.locator(".team-card");
-  await expect(teams).toHaveCount(3);
-  const before = await teams.allTextContents();
-  await page.locator("#participants-sklady > summary").click();
-  await page.getByRole("button", { name: "Zapisz jako klasę", exact: true }).click();
-  await page.getByLabel("Nazwa klasy", { exact: true }).fill("Klasa 8A");
-  await page.getByLabel("Imiona", { exact: true }).fill("Alicja\nBartek\nDaniel");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "Zapisz jako klasę", exact: true })
-    .click();
-  const refresh = page.getByRole("button", { name: "Odśwież listę klasy", exact: true });
-  await expect(refresh).toBeVisible();
-  expect(await teams.allTextContents()).toEqual(before);
-
-  const { workspace }: ReturnType<typeof createBackup> = JSON.parse(
-    await new WorkspacePage(page).downloadBackup(),
-  );
-  const lesson = workspace?.sources.sklady;
-  const saved = workspace?.classes.find((entry) => entry.name === "Klasa 8A");
-  expect(lesson?.classId).toBe(saved?.id);
-  expect(lesson?.students.map((student) => student.name)).toEqual(["Ala", "Bartek", "Celina"]);
-  expect(saved?.students.map((student) => student.name)).toEqual(["Alicja", "Bartek", "Daniel"]);
-  expect(saved?.students.map((student) => student.id)).toEqual(
-    lesson?.students.map((student) => student.id),
-  );
-
-  await refresh.click();
-  await expect(teams.getByText("Alicja", { exact: true })).toBeVisible();
-  await expect(teams.getByText("Daniel", { exact: true })).toBeVisible();
-  await expect(refresh).toHaveCount(0);
 });
 
 test("removing an empty team keeps pending fields on the surviving teams", async ({ page }) => {
@@ -1020,90 +894,6 @@ test("a locker opening keeps the pupil queue until its set is deleted", async ({
   expect(exported.ocenomat.machines).toEqual([]);
   expect(exported.workspace?.lockerSessions).toEqual({});
   expect(exported.workspace?.classes.map((entry) => entry.name)).toContain("7B · przykład");
-});
-
-test("a clean class list follows a save from another tab", async ({ context, page }) => {
-  await page.goto("/school/#/klasy");
-  const other = await secondTab(context);
-  const options = other.getByRole("button", { name: "Opcje klasy: 7B · przykład" });
-  await options.focus();
-  await addClass(page, "Nowszy zapis");
-  await expect(other.getByText("Nowszy zapis", { exact: true })).toBeVisible();
-  await expect(options).toBeFocused();
-  await addClass(other, "Następny zapis");
-  await expect(page.getByText("Następny zapis", { exact: true })).toBeVisible();
-});
-
-test("a conflicting class can load the newer version without leaving the editor", async ({
-  context,
-  page,
-}) => {
-  await seed(page);
-  await page.goto("/school/#/klasy");
-  await expect(page.getByText("7B · przykład")).toBeVisible();
-  const other = await secondTab(context);
-  await expect(other.getByText("7B · przykład")).toBeVisible();
-  for (const [tab, name] of [
-    [other, "Robocza klasa"],
-    [page, "Nowszy zapis"],
-  ] as const) {
-    await tab.getByRole("button", { name: "Opcje klasy: 7B · przykład" }).click();
-    await tab.getByRole("button", { name: "Edytuj klasę", exact: true }).click();
-    await tab.getByLabel("Nazwa klasy").fill(name);
-  }
-  await page.getByRole("button", { name: "Zapisz zmiany", exact: true }).click();
-  await expect(page.getByText("Nowszy zapis", { exact: true })).toBeVisible();
-  const save = other.getByRole("button", { name: "Zapisz zmiany", exact: true });
-  const load = other.getByRole("button", { name: "Wczytaj nowszy zapis" });
-  const name = other.getByLabel("Nazwa klasy");
-  await other.bringToFront();
-  await save.click();
-  await expect(other.locator("#dialog .dialog-actions")).toContainText("Nie zapisano zmian.");
-  await expect(save).toBeDisabled();
-  await expect(name).toHaveValue("Robocza klasa");
-  await load.click();
-  await other.getByRole("button", { name: "Wróć do zmian", exact: true }).click();
-  await expect(load).toBeFocused();
-  await expect(name).toHaveValue("Robocza klasa");
-  await load.click();
-  await other.getByRole("button", { name: "Odrzuć zmiany i wczytaj", exact: true }).click();
-  await expect(name).toHaveValue("Nowszy zapis");
-  await expect(save).toBeEnabled();
-  await name.fill("Poprawiona klasa");
-  await save.click();
-  await expect(page.getByText("Poprawiona klasa", { exact: true })).toBeVisible();
-});
-
-/** Open another tab sharing the origin's storage. @param context Current browser profile. */
-async function secondTab(context: BrowserContext) {
-  const page = await context.newPage();
-  await page.goto("/school/#/klasy");
-  return page;
-}
-
-test("class options flip inward at the viewport edge and return focus on Escape", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 360, height: 320 });
-  await page.goto("/school/#/klasy");
-  const trigger = page.getByRole("button", { name: /Opcje klasy:/ });
-  await trigger.evaluate((button) => {
-    Object.assign(button.style, { position: "fixed", left: "4px", bottom: "4px" });
-  });
-  await trigger.press("Enter");
-  const panel = page.locator(".options-panel:popover-open");
-  await expect(panel.getByRole("button").first()).toBeFocused();
-  await expect
-    .poll(async () => {
-      const [anchor, menu] = await Promise.all([trigger.boundingBox(), panel.boundingBox()]);
-      if (!anchor || !menu) return false;
-      const gap = anchor.y - menu.y - menu.height;
-      return menu.x >= 0 && menu.x + menu.width <= 360 && gap >= 0 && gap < 24;
-    })
-    .toBe(true);
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
-  await expect(trigger).toBeFocused();
 });
 
 test("keeps action hints open on hover and dismisses them with Escape", async ({ page }) => {

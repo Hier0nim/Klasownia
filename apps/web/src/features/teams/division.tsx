@@ -60,7 +60,12 @@ export function Division(
                 {props.count % count() ? "–" + (size() + 1) : ""}
               </p>
             )}
-            <Button type="submit" variant={ready() ? undefined : "primary"} disabled={!props.count}>
+            <Button
+              type="submit"
+              data-testid="teams-draw"
+              variant={ready() ? undefined : "primary"}
+              disabled={!props.count}
+            >
               {ready() ? "Losuj ponownie" : "Losuj składy"}
             </Button>
           </form>
@@ -74,12 +79,15 @@ export function Division(
                 {(team, index) => (
                   <article
                     class="team-card"
+                    data-testid="team-card"
                     style={{ "--team-paint": teamPaint(team.color ?? index()) }}
                   >
                     <h3>{team.name}</h3>
                     {team.members.length ? (
                       <ul>
-                        <For each={team.members}>{(person) => <li>{person.name}</li>}</For>
+                        <For each={team.members}>
+                          {(person) => <li data-testid="team-member">{person.name}</li>}
+                        </For>
                       </ul>
                     ) : (
                       <p class="muted">Pusta drużyna</p>

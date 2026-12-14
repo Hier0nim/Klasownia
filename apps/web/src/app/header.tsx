@@ -79,6 +79,7 @@ function ThemeToggle() {
     <Button
       variant="icon"
       class="theme-toggle"
+      data-testid="theme-toggle"
       aria-label={label()}
       title={label()}
       onClick={toggle}

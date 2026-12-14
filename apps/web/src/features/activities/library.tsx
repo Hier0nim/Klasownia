@@ -216,7 +216,7 @@ function ActivityLibrary(props: LibraryProps) {
   }
 
   return (
-    <div class="dialog-layout" ref={layout}>
+    <div class="dialog-layout" ref={layout} data-testid="lesson-library">
       <Show
         when={detail()}
         fallback={

@@ -26,6 +26,7 @@ export type ConfirmAction = (
 
 type ButtonProps = JSX.IntrinsicElements["button"] & {
   variant?: "primary" | "text" | "icon" | "danger";
+  "data-testid"?: string;
   "data-hint"?: string;
   "data-action"?: string;
 };
@@ -130,7 +131,11 @@ export function DialogFrame(props: {
         </h2>
         {props.children}
       </div>
-      {props.actions && <div class="dialog-actions">{props.actions}</div>}
+      {props.actions && (
+        <div class="dialog-actions" data-testid="dialog-actions">
+          {props.actions}
+        </div>
+      )}
     </>
   );
 }
@@ -138,13 +143,20 @@ export function DialogFrame(props: {
 /** Keep form feedback beside its actions with a stable live region. */
 export function FormMessage(props: { id: string; message: string }) {
   return (
-    <p id={props.id} class="kl-form-message kl-error" role="status" hidden={!props.message}>
+    <p
+      id={props.id}
+      class="kl-form-message kl-error"
+      data-testid="form-message"
+      role="status"
+      hidden={!props.message}
+    >
       {props.message}
     </p>
   );
 }
 
 export interface OptionAction {
+  testId?: string;
   id?: string;
   label: string;
   onClick: () => void;
@@ -181,11 +193,12 @@ export function Options(props: { id: string; label: string; actions: OptionActio
   }
 
   return (
-    <span class="options">
+    <span class="options" data-testid="options-menu">
       <button
         ref={trigger}
         type="button"
         class="kl-button kl-button--icon options-trigger"
+        data-testid="options-trigger"
         id={props.id + "-trigger"}
         aria-label={props.label}
         data-hint={props.label}
@@ -204,6 +217,7 @@ export function Options(props: { id: string; label: string; actions: OptionActio
         }}
         id={props.id}
         class="options-panel"
+        data-testid="options-panel"
         popover="auto"
         onKeyDown={moveFocus}
       >
@@ -212,6 +226,7 @@ export function Options(props: { id: string; label: string; actions: OptionActio
             type="button"
             class="options-item kl-focus"
             id={action.id}
+            data-testid={action.testId}
             onClick={() => {
               if (panel.matches(":popover-open")) panel.hidePopover();
               trigger.focus({ preventScroll: true });

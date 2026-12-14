@@ -60,6 +60,7 @@ export function Lockers(props: {
         <button
           type="button"
           class={["locker", { opened: box().opened }]}
+          data-testid="locker-door"
           data-box={box().id}
           data-hint={box().opened ? "Pokaż kod ponownie" : "Otwórz skrytkę"}
           aria-label={
@@ -78,7 +79,7 @@ export function Lockers(props: {
             </span>
           </span>
           {box().opened && (
-            <span class="locker-check" aria-hidden="true">
+            <span class="locker-check" data-testid="locker-opened" aria-hidden="true">
               <svg
                 viewBox="0 0 24 24"
                 fill="none"
