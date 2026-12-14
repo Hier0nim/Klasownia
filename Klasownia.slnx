@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="apps/api/src/Klasownia.Api.csproj" />
+  <Project Path="apps/api/tests/Klasownia.Api.Tests.csproj" />
+</Solution>
