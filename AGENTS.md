@@ -18,3 +18,15 @@ Use the [repo map](docs/development.md#repo-map) to find the code.
   out of Git. Make a ZIP from it only when requested.
 - Update [third-party notices](apps/web/public/THIRD-PARTY-NOTICES.txt) when
   bundled code or fonts change.
+
+## Review and approval
+
+- Follow the [commit and PR conventions](docs/development.md#commits-and-pull-requests).
+- Before every agent-made commit, including fixes, amendments, and merges,
+  get explicit user approval for the exact diff and commit subject. Ask again
+  if either changes. Approval of a plan or earlier commit never counts.
+- Get separate user permission before pushing or publishing a PR.
+- During orchestration, only the main manager talks to the user, records
+  approval and verification evidence on the Progress ticket, and integrates
+  changes. Task leads never commit. Assign one writer per file and start
+  parallel worktrees only from approved commits.

@@ -22,6 +22,36 @@ Run `npm run format` to apply the formatter.
 Chromium and Firefox. Run `npx playwright install chromium firefox` or set
 `KLASOWNIA_CHROMIUM` and `KLASOWNIA_FIREFOX` to compatible browser executables.
 
+## Commits and pull requests
+
+Keep each commit and PR focused. Separate formatting from behavior changes.
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
+for commit subjects and PR titles: `type(scope): imperative summary`. Omit the
+scope if it adds no detail. Mark breaking changes with `!` before the colon
+and explain the migration in a `BREAKING CHANGE:` footer.
+
+Example commit: `fix(backup): exclude the local theme from exports`
+
+Use these PR headings. Link the issue when available and report actual check
+results and gaps. For example:
+
+```markdown
+fix(backup): preserve the browser theme on restore
+
+## Why
+
+Restoring a class backup changes the teacher's theme on another computer.
+
+## What changed
+
+Exports omit the theme. Restore ignores it in older backups.
+
+## Verification
+
+`npm test` passed. I restored a populated backup in Chromium and the theme
+stayed unchanged. I did not test Firefox.
+```
+
 ## Deploy to Cytrus
 
 1. In GitHub's `production` environment, set `CYTRUS_FTPS_USERNAME` and
