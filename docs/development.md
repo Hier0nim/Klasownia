@@ -22,6 +22,14 @@ Run `npm run format` to apply the formatter.
 Chromium and Firefox. Run `npx playwright install chromium firefox` or set
 `KLASOWNIA_CHROMIUM` and `KLASOWNIA_FIREFOX` to compatible browser executables.
 
+If you have no active Git hooks and `core.hooksPath` is unset, you can opt in
+with `git config --local core.hooksPath .githooks`. Linked worktrees share
+this setting.
+
+The pre-commit hook checks staged changes for whitespace and formatting errors.
+The pre-push hook runs `npm run check` and `npm run build` in the current
+worktree. CI remains authoritative.
+
 ## Commits and pull requests
 
 Keep each commit and PR focused. Separate formatting from behavior changes.

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -eu
+
+git diff --cached --check
+
+# Read both the files and Prettier's configuration from the index.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git diff --cached --name-only --diff-filter=ACMRT -z > "$tmp/paths"
+[[ -s $tmp/paths ]] || exit 0
+git checkout-index --all --prefix="$tmp/index/"
+
+files=()
+while IFS= read -r -d '' path; do
+  if [[ -f $tmp/index/$path && ! -L $tmp/index/$path ]]; then
+    files+=("./$path")
+  fi
+done < "$tmp/paths"
+
+if (( ${#files[@]} )); then
+  prettier="$PWD/node_modules/.bin/prettier"
+  (cd "$tmp/index" && "$prettier" --check --ignore-unknown -- "${files[@]}")
+fi
