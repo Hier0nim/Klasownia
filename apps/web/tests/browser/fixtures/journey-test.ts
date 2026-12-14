@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { ClassesPage } from "../pages/classes-page.ts";
+import { GramyPage } from "../pages/gramy-page.ts";
 import { LosikPage } from "../pages/losik-page.ts";
 import { SkladyPage } from "../pages/sklady-page.ts";
 import { OcenomatPage } from "../pages/ocenomat-page.ts";
@@ -9,6 +10,8 @@ export const test = base.extend<{
   workspace: WorkspacePage;
   classes: ClassesPage;
   otherClasses: ClassesPage;
+  gramy: GramyPage;
+  drawFollower: { losik: LosikPage; sklady: SkladyPage; workspace: WorkspacePage };
   losik: LosikPage;
   sklady: SkladyPage;
   ocenomat: OcenomatPage;
@@ -17,6 +20,15 @@ export const test = base.extend<{
   workspace: async ({ page }, use) => use(new WorkspacePage(page)),
   classes: async ({ page }, use) => use(new ClassesPage(page)),
   otherClasses: async ({ context }, use) => use(new ClassesPage(await context.newPage())),
+  gramy: async ({ page }, use) => use(new GramyPage(page)),
+  drawFollower: async ({ context }, use) => {
+    const tab = await context.newPage();
+    await use({
+      losik: new LosikPage(tab),
+      sklady: new SkladyPage(tab),
+      workspace: new WorkspacePage(tab),
+    });
+  },
   losik: async ({ page }, use) => use(new LosikPage(page)),
   sklady: async ({ page }, use) => use(new SkladyPage(page)),
   ocenomat: async ({ page }, use) => use(new OcenomatPage(page)),

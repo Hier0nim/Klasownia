@@ -399,7 +399,9 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
         when={confirmingReload()}
         fallback={
           <>
-            <Button onClick={props.cancel}>{props.submit ? "Anuluj" : "Zamknij"}</Button>
+            <Button onClick={props.cancel} data-testid="dialog-cancel">
+              {props.submit ? "Anuluj" : "Zamknij"}
+            </Button>
             <Show when={dialogProblem()}>
               <Button
                 id="dialog-load-save"

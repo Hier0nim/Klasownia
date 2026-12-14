@@ -258,6 +258,7 @@ function TeamEditor(props: TeamEditorProps) {
             {(team, index) => (
               <section
                 class="team-editor-card"
+                data-testid="team-editor-card"
                 data-team-target={index()}
                 data-target={drag()?.target === index() ? "true" : undefined}
                 style={{ "--team-paint": teamPaint(team.color ?? index()) }}
@@ -344,6 +345,7 @@ function TeamEditor(props: TeamEditorProps) {
                         <button
                           type="button"
                           class="student-name kl-focus"
+                          data-testid="team-editor-member"
                           aria-pressed={selection() === student.id ? "true" : "false"}
                           data-hint="Wybierz osobę do przeniesienia"
                           onClick={() => {

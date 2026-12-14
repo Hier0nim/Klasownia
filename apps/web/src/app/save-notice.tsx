@@ -26,7 +26,7 @@ export function SaveNotice() {
   return (
     <>
       <Show when={showSaveNotice()}>
-        <aside class="alert save-notice" aria-label="Nowszy zapis">
+        <aside class="alert save-notice" data-testid="save-notice" aria-label="Nowszy zapis">
           <span role="status">Inna karta zapisała nowsze dane.</span>
           <Button ref={trigger} variant="text" onClick={load}>
             Wczytaj nowszy zapis

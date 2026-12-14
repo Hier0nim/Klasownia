@@ -43,10 +43,12 @@ export function Picker(
           style={{ "--kl-activity-color": "var(--kl-paint-lilac)" }}
         >
           <div class="picker-stage" data-draw-stage="">
-            <div class="draw-result" aria-live="polite">
+            <div class="draw-result" data-testid="draw-result" aria-live="polite">
               <div class="draw-winner">
                 {winner() ? (
-                  <div class="draw-name">{winner()}</div>
+                  <div class="draw-name" data-testid="draw-winner">
+                    {winner()}
+                  </div>
                 ) : (
                   <>
                     <ToolMark class="stage-mark" tool="losik" />
@@ -101,6 +103,7 @@ export function Picker(
                   <Button
                     variant="primary"
                     data-action="draw-person"
+                    data-testid="draw-person"
                     disabled={!props.count}
                     title={
                       remaining() ? "Losuj bez powtórek" : "Wszyscy obecni wracają do losowania"

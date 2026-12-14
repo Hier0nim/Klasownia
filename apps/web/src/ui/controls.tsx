@@ -126,7 +126,7 @@ export function DialogFrame(props: {
   return (
     <>
       <div class="dialog-body">
-        <h2 id={props.id} tabindex="-1">
+        <h2 id={props.id} data-testid="dialog-heading" tabindex="-1">
           {props.title}
         </h2>
         {props.children}

@@ -7,8 +7,66 @@ export class LosikPage {
     this.page = page;
   }
 
+  private get drawButton() {
+    return this.page.getByTestId("draw-person");
+  }
+
+  private get winner() {
+    return this.page.getByTestId("draw-winner");
+  }
+
   async open() {
     await this.page.goto("/school/#/losik");
+  }
+
+  async expectNoWinner() {
+    await expect(this.winner).toHaveCount(0);
+  }
+
+  async draw() {
+    await this.drawButton.click();
+    await expect(this.winner).not.toBeEmpty();
+    return this.winner.evaluate((element) => element.textContent);
+  }
+
+  async expectWinner(name: string) {
+    await expect(this.winner).toBeVisible();
+    await expect(this.winner).toHaveText(name);
+    await expect(this.drawButton).toBeEnabled();
+  }
+
+  async drawByTouch() {
+    await this.drawButton.tap();
+  }
+
+  async expectImmediateResult() {
+    const result = this.page.getByTestId("draw-result");
+    // Read the animation state before waiting for a visible winner could mask a reel.
+    expect(await result.evaluate((host) => host.getAnimations({ subtree: true }).length)).toBe(0);
+    await expect(this.winner).toBeVisible();
+    await expect(this.winner).not.toBeEmpty();
+  }
+
+  async expectNoTouchHint() {
+    const hint = this.page.getByTestId("action-hint");
+    await expect(this.drawButton).toBeFocused();
+    await expect(hint).toBeAttached();
+    await expect(hint).toBeHidden();
+    // Advance beyond both the focus and hover delays.
+    await this.page.clock.fastForward(500);
+    await expect(hint).toBeHidden();
+    await expect(this.drawButton).not.toHaveAttribute("aria-describedby");
+  }
+
+  async returnToDrawByKeyboard() {
+    await this.drawButton.press("Tab");
+    await this.page.keyboard.press("Shift+Tab");
+  }
+
+  async expectKeyboardHint() {
+    await expect(this.drawButton).toBeFocused();
+    await expect(this.page.getByTestId("action-hint")).toBeVisible();
+    await expect(this.drawButton).toHaveAttribute("aria-describedby", "action-hint");
   }
 
   /** Inspect the lesson roster without applying any attendance changes. */

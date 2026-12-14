@@ -45,6 +45,7 @@ export function Division(
                     id={field}
                     name={field}
                     data-change={field}
+                    data-testid="division-quantity"
                     type="number"
                     min="1"
                     max={countMode() ? 40 : 60}
@@ -55,7 +56,7 @@ export function Division(
               )}
             </Show>
             {!!count() && (
-              <p class="muted" id="group-summary">
+              <p class="muted" id="group-summary" data-testid="division-preview">
                 Grup: {count()} · Osób w grupie: {size()}
                 {props.count % count() ? "–" + (size() + 1) : ""}
               </p>
@@ -100,11 +101,14 @@ export function Division(
               <Button
                 variant="primary"
                 data-action="play-teams"
+                data-testid="division-play"
                 disabled={groups.teams.filter((team) => team.members.length).length < 2}
               >
                 {props.returnToGame ? "Użyj tych drużyn" : "Zagraj tymi składami"}
               </Button>
-              <Button data-action="edit-teams">Edytuj składy</Button>
+              <Button data-action="edit-teams" data-testid="division-edit">
+                Edytuj składy
+              </Button>
             </div>
           </section>
         ) : (

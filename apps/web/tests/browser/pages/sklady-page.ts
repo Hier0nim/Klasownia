@@ -1,5 +1,6 @@
 /// <reference lib="es2025.regexp" />
 import { expect, type Page } from "@playwright/test";
+import { LessonLibrary } from "../components/lesson-library.ts";
 import { RosterDialog } from "../components/roster-dialog.ts";
 
 export class SkladyPage {
@@ -21,6 +22,59 @@ export class SkladyPage {
     await this.page.goto("/school/#/sklady");
   }
 
+  async expectLinkedClass(classId: string) {
+    await expect(this.page).toHaveURL(/#\/sklady$/);
+    await expect(this.page.getByTestId("roster-class-select")).toHaveValue(classId);
+  }
+
+  async setTeamCount(count: number) {
+    const quantity = this.page.getByTestId("division-quantity");
+    await quantity.press("ControlOrMeta+a");
+    await quantity.pressSequentially(String(count));
+    await expect(quantity).toHaveValue(String(count));
+  }
+
+  async expectPreviewWithCountFocused() {
+    await expect(this.page.getByTestId("division-preview")).toBeVisible();
+    await expect(this.page.getByTestId("division-quantity")).toBeFocused();
+  }
+
+  async draw() {
+    await this.page.getByTestId("teams-draw").click();
+  }
+
+  async expectNoDraw() {
+    await expect(this.teams).toHaveCount(0);
+  }
+
+  async expectSavedDraw(teams: string[][]) {
+    await expect(this.teams.filter({ visible: true })).toHaveCount(teams.length);
+    await this.expectTeamsUnchanged(teams);
+    await expect(this.page.getByTestId("teams-draw")).toBeEnabled();
+  }
+
+  async cancelTeamEdit() {
+    await this.page.getByTestId("division-edit").click();
+    const dialog = this.page.getByTestId("workspace-dialog");
+    await expect(dialog).toBeVisible();
+    // The first team action has a focus hint that can consume Escape.
+    await dialog.getByTestId("dialog-cancel").press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+
+  async expectEditFocused() {
+    await expect(this.page.getByTestId("division-edit")).toBeFocused();
+  }
+
+  async sendToGramy() {
+    await this.page.getByTestId("division-play").click();
+  }
+
+  async openLibraryByKeyboard() {
+    await this.page.getByTestId("lesson-switch-sklady").press("Enter");
+    return new LessonLibrary(this.page.getByTestId("lesson-library"));
+  }
+
   async draftRoster(students: string[]) {
     await this.page.getByTestId("roster-paste").click();
     const dialog = new RosterDialog(this.page.getByTestId("workspace-dialog"));
@@ -39,7 +93,7 @@ export class SkladyPage {
   async drawFromRoster(students: string[]) {
     const dialog = await this.draftRoster(students);
     await dialog.submitDraft();
-    await this.page.getByTestId("teams-draw").click();
+    await this.draw();
   }
 
   /** Preserve team boundaries without including headings or other card text. */

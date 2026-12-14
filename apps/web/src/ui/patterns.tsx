@@ -35,6 +35,7 @@ export function PageHeading(props: {
         {props.library ? (
           <Button
             class="lesson-switch"
+            data-testid={"lesson-switch-" + props.tool}
             id={props.switchId}
             onClick={props.onLibrary}
             data-action={props.onLibrary ? undefined : "show-activities"}
@@ -42,7 +43,7 @@ export function PageHeading(props: {
             aria-haspopup="dialog"
           >
             <span>{props.library}</span>
-            {props.name && <strong>{props.name}</strong>}
+            {props.name && <strong data-testid="lesson-name">{props.name}</strong>}
           </Button>
         ) : (
           <p>{description}</p>

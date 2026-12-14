@@ -125,6 +125,7 @@ function Setup(props: GameProps) {
           <input
             ref={nameInput}
             id="tournament-name"
+            data-testid="game-name"
             class="kl-field"
             maxlength="60"
             placeholder="Np. Siatkówka 7B"
@@ -135,6 +136,7 @@ function Setup(props: GameProps) {
           </label>
           <select
             id="tournament-class"
+            data-testid="game-class"
             class="kl-field"
             onChange={(event) => props.commands.selectClass(event.currentTarget.value)}
           >
@@ -168,6 +170,7 @@ function Setup(props: GameProps) {
                   <li class="kl-row">
                     <strong
                       class="team-label"
+                      data-testid="game-team"
                       style={{ "--team-paint": teamPaint(team.color ?? index()) }}
                     >
                       {team.name}
@@ -186,11 +189,14 @@ function Setup(props: GameProps) {
             <Button
               variant={game.teams.length ? "text" : "primary"}
               onClick={props.commands.editTeams}
+              data-testid="game-edit-teams"
             >
               {game.teams.length ? "Edytuj drużyny" : "Dodaj drużyny"}
             </Button>
             {!game.teams.length && (
-              <Button onClick={props.commands.requestTeams}>Przejdź do Składów</Button>
+              <Button onClick={props.commands.requestTeams} data-testid="game-draw-teams">
+                Przejdź do Składów
+              </Button>
             )}
           </div>
         </Panel>

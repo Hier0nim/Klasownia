@@ -161,11 +161,11 @@ function ActivityLibrary(props: LibraryProps) {
     const current = record.id === props.current();
     const name = activityName(props.tool, record);
     const actions = [
-      { label: "Zmień nazwę", onClick: () => rename(record) },
-      { label: "Archiwizuj", onClick: () => archive(record) },
+      { testId: "lesson-rename", label: "Zmień nazwę", onClick: () => rename(record) },
+      { testId: "lesson-archive", label: "Archiwizuj", onClick: () => archive(record) },
     ];
     return (
-      <li class="lesson-row">
+      <li class="lesson-row" data-testid="lesson-row">
         <Show
           when={editing() === record.id}
           fallback={
@@ -173,13 +173,14 @@ function ActivityLibrary(props: LibraryProps) {
               <button
                 type="button"
                 class="lesson-open kl-focus"
+                data-testid="lesson-open"
                 onClick={() =>
                   record.archived || record.data.stage === "finished"
                     ? inspect(record)
                     : props.open(record)
                 }
               >
-                <strong>{name}</strong>
+                <strong data-testid="lesson-name">{name}</strong>
                 <span>
                   {[
                     record.roster?.label !== name && record.roster?.label,
@@ -203,6 +204,7 @@ function ActivityLibrary(props: LibraryProps) {
             <input
               ref={nameInput}
               id="lesson-name"
+              data-testid="lesson-name-input"
               class="kl-field"
               value={name}
               maxlength="60"
@@ -242,6 +244,7 @@ function ActivityLibrary(props: LibraryProps) {
               >
                 {([value, label]) => (
                   <Button
+                    data-testid={"lesson-tab-" + value}
                     aria-pressed={section() === value ? "true" : "false"}
                     onClick={() => {
                       setSection(value);
@@ -323,16 +326,28 @@ function ActivityLibrary(props: LibraryProps) {
                 {record().archived &&
                   (deleting() ? (
                     <>
-                      <Button id="cancel-delete-lesson" onClick={() => confirmDeletion(false)}>
+                      <Button
+                        id="cancel-delete-lesson"
+                        data-testid="lesson-cancel-delete"
+                        onClick={() => confirmDeletion(false)}
+                      >
                         Anuluj
                       </Button>
-                      <Button variant="danger" onClick={() => remove(record())}>
+                      <Button
+                        variant="danger"
+                        data-testid="lesson-confirm-delete"
+                        onClick={() => remove(record())}
+                      >
                         Usuń trwale
                       </Button>
                     </>
                   ) : (
                     <>
-                      <Button id="delete-lesson" onClick={() => confirmDeletion(true)}>
+                      <Button
+                        id="delete-lesson"
+                        data-testid="lesson-delete"
+                        onClick={() => confirmDeletion(true)}
+                      >
                         Usuń
                       </Button>
                       <Button

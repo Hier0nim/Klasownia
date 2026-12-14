@@ -19,6 +19,10 @@ export class WorkspacePage {
     await this.page.reload();
   }
 
+  async expectNoReloadPrompt() {
+    await expect(this.page.getByTestId("save-notice")).toHaveCount(0);
+  }
+
   async enableDarkTheme() {
     await this.page.getByTestId("theme-toggle").click();
   }

@@ -37,29 +37,6 @@ test("Ocenomat opens the assigned QR and saves opened doors", async ({ page }) =
   await expect(progress).toHaveText("Pozostało skrytek: 0 z 2");
 });
 
-test("sends a drawn division from Składy to a new Gramy draft", async ({ page }) => {
-  await seed(page);
-  await page.goto("/school/#/sklady");
-  const groupCount = page.locator("#group-count");
-  await enterDigit(groupCount, "3");
-  await expect(page.locator("#group-summary")).toHaveText("Grup: 3 · Osób w grupie: 7–8");
-  await expect(groupCount).toBeFocused();
-  await page.locator("#group-form button[type=submit]").click();
-  await expect(page.locator(".team-card")).toHaveCount(3);
-  const editor = page.getByRole("button", { name: "Edytuj składy", exact: true });
-  await editor.click();
-  await page.keyboard.press("Escape");
-  await expect(editor).toBeFocused();
-  await page.getByRole("button", { name: "Zagraj tymi składami" }).click();
-  await expect(page).toHaveURL(/#\/gramy$/);
-  await expect(page.locator(".team-label")).toHaveCount(3);
-  const name = page.getByLabel("Nazwa rozgrywek");
-  await name.fill("");
-  await name.pressSequentially(" Piłka 7B");
-  await expect(name).toHaveValue(" Piłka 7B");
-  await expect(page.getByRole("button", { name: "Rozgrywki Piłka 7B" })).toBeVisible();
-});
-
 test("keeps score controls focused at expiry and saves the corrected score", async ({ page }) => {
   await page.clock.install();
   await seed(page, (state) => {
@@ -112,53 +89,6 @@ test("keeps score controls focused at expiry and saves the corrected score", asy
   await page.reload();
   await planSummary.click();
   await expect(page.locator("#game-plan .chip").first()).toHaveText("4 : 0");
-});
-
-test("returns Składy teams to the same class-linked Gramy draft and reloads them", async ({
-  page,
-}) => {
-  await seed(page, (state) => {
-    delete state.sources.sklady;
-  });
-  await page.goto("/school/#/gramy");
-  const name = page.getByLabel("Nazwa rozgrywek", { exact: true });
-  await name.fill("Siatkówka 7B");
-  await page.getByLabel("Klasa", { exact: true }).selectOption("demo");
-  await page.getByRole("button", { name: "Przejdź do Składów", exact: true }).click();
-  await expect(page).toHaveURL(/#\/sklady$/);
-  await expect(page.getByText("Obecni: 22 z 22", { exact: true })).toBeVisible();
-  await enterDigit(page.locator("#group-count"), "3");
-  await page.locator("#group-form button[type=submit]").click();
-  await page.getByRole("button", { name: "Użyj tych drużyn", exact: true }).click();
-  await expect(page).toHaveURL(/#\/gramy$/);
-  await expect(name).toHaveValue("Siatkówka 7B");
-  await expect(page.locator(".team-label")).toHaveCount(3);
-  await page.reload();
-  await expect(name).toHaveValue("Siatkówka 7B");
-  await expect(page.getByLabel("Klasa", { exact: true })).toHaveValue("demo");
-  await expect(page.locator(".team-label")).toHaveCount(3);
-  await page.getByRole("button", { name: "Rozgrywki Siatkówka 7B", exact: true }).click();
-  await expect(page.locator(".lesson-list .lesson-row")).toHaveCount(1);
-});
-
-test("Losik and Składy follow saved results and keep their controls usable", async ({
-  context,
-  page,
-}) => {
-  await seed(page);
-  for (const [tool, action, result] of [
-    ["losik", "Losuj", ".draw-name"],
-    ["sklady", "Losuj składy", ".team-card"],
-  ] as const) {
-    await page.goto(`/school/#/${tool}`);
-    const other = await context.newPage();
-    await other.goto(`/school/#/${tool}`);
-    await expect(other.locator(result)).toHaveCount(0);
-    await page.getByRole("button", { name: action, exact: true }).click();
-    await expect(other.locator(result).first()).toBeVisible();
-    await expect(other.getByRole("button", { name: "Wczytaj nowszy zapis" })).toHaveCount(0);
-    await other.close();
-  }
 });
 
 test("Cyk follows running clocks but keeps unapplied settings until they are discarded", async ({
@@ -531,57 +461,6 @@ test("cancelling Ocenomat Back keeps the draft; accepting leaves in one step", a
   await expect(page.locator("#main")).toBeFocused();
 });
 
-test("the lesson library retains keyboard focus after rename, archive and deletion", async ({
-  page,
-}) => {
-  await seed(page, (state) => {
-    state.activities = {
-      sklady: {
-        active: { id: "first", name: "Pierwszy" },
-        saved: [
-          { id: "second", name: "Drugi", data: state.groups },
-          { id: "third", name: "Trzeci", data: state.groups },
-        ],
-      },
-    };
-  });
-  await page.goto("/school/#/sklady");
-  await page.getByRole("button", { name: "Zapisane składy Pierwszy" }).press("Enter");
-  const library = page.getByRole("dialog");
-  const secondOptions = library.getByRole("button", { name: "Opcje: Drugi" });
-  await secondOptions.press("Enter");
-  await expect(library.getByRole("button", { name: "Zmień nazwę", exact: true })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(library.getByLabel("Nazwa", { exact: true })).toBeFocused();
-  await library.getByLabel("Nazwa", { exact: true }).fill("Niezapisana nazwa");
-  await library.getByRole("button", { name: "Anuluj", exact: true }).press("Enter");
-  await expect(secondOptions).toBeFocused();
-
-  await page.keyboard.press("Enter");
-  await library.getByRole("button", { name: "Archiwizuj", exact: true }).press("Enter");
-  const third = library.getByRole("button", { name: /^Trzeci/ });
-  await expect(third).toBeFocused();
-  await library.getByRole("button", { name: "Opcje: Trzeci" }).press("Enter");
-  await library.getByRole("button", { name: "Archiwizuj", exact: true }).press("Enter");
-  await expect(library.getByRole("button", { name: /^Pierwszy/ })).toBeFocused();
-
-  await library.getByRole("button", { name: "Archiwum", exact: true }).press("Enter");
-  await library.getByRole("button", { name: /^Drugi/ }).press("Enter");
-  await library.getByRole("button", { name: "Usuń", exact: true }).press("Enter");
-  await expect(library.getByRole("button", { name: "Anuluj", exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(library.getByRole("button", { name: "Usuń trwale", exact: true })).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(third).toBeFocused();
-
-  await page.keyboard.press("Enter");
-  await library.getByRole("button", { name: "Usuń", exact: true }).press("Enter");
-  await library.getByRole("button", { name: "Usuń trwale", exact: true }).press("Enter");
-  await expect(
-    library.getByRole("heading", { name: "Zapisane składy", exact: true }),
-  ).toBeFocused();
-});
-
 test("a new locker round clears opened doors only after confirmation", async ({ page }) => {
   await seed(page);
   await page.goto("/school/#/ocenomat");
@@ -913,29 +792,4 @@ test("keeps action hints open on hover and dismisses them with Escape", async ({
   await page.keyboard.press("Escape");
   await expect(board).toBeFocused();
   await expect(board).not.toHaveAccessibleDescription("Pokaż na pełnym ekranie");
-});
-
-test("draws by touch without animating when reduced motion is enabled", async ({
-  browser,
-  browserName,
-  baseURL,
-}) => {
-  test.skip(browserName !== "chromium", "Touch emulation runs in Chromium.");
-  const context = await browser.newContext({
-    baseURL,
-    hasTouch: true,
-    reducedMotion: "reduce",
-    viewport: { width: 390, height: 844 },
-  });
-  try {
-    const page = await context.newPage();
-    await seed(page);
-    await page.goto("/school/#/losik");
-    await page.getByRole("button", { name: "Losuj", exact: true }).tap();
-    await expect(page.locator(".draw-name")).not.toBeEmpty();
-    await expect(page.locator(".roulette-reel")).toHaveCount(0);
-    await expect(page.getByRole("tooltip")).not.toBeVisible();
-  } finally {
-    await context.close();
-  }
 });
