@@ -116,6 +116,29 @@ namespace Klasownia.Api.Migrations
                     b.ToTable("Pairings");
                 });
 
+            modelBuilder.Entity("Klasownia.Api.Sync.MutationReceipt", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("MutationId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CommittedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Cursor")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("ProtectedHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("WorkspaceId", "MutationId");
+
+                    b.ToTable("MutationReceipts");
+                });
+
             modelBuilder.Entity("Klasownia.Api.Workspace", b =>
                 {
                     b.Property<Guid>("Id")
@@ -124,10 +147,16 @@ namespace Klasownia.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("Cursor")
+                        .HasColumnType("INTEGER");
+
                     b.Property<byte[]>("EmailHash")
                         .HasColumnType("BLOB");
 
                     b.Property<long>("Generation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("MinimumCursor")
                         .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("RecoveryKeyHash")
@@ -164,9 +193,15 @@ namespace Klasownia.Api.Migrations
                         .IsRequired()
                         .HasColumnType("BLOB");
 
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
                     b.Property<byte[]>("Tag")
                         .IsRequired()
                         .HasColumnType("BLOB");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
 
                     b.HasKey("WorkspaceId", "Key");
 
@@ -190,6 +225,15 @@ namespace Klasownia.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("ApprovedBy");
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Sync.MutationReceipt", b =>
+                {
+                    b.HasOne("Klasownia.Api.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Klasownia.Api.WorkspaceDocument", b =>

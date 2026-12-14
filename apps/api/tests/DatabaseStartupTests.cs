@@ -134,6 +134,29 @@ public sealed class DatabaseStartupTests : IDisposable
         await AssertReadableAsync(restarted, "class:demo", "timer");
     }
 
+    [Fact]
+    public async Task SyncUpgradeStartsPopulatedWorkspacesAtOneWithoutReencryptingDocumentsAsync()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath))
+        {
+            await SaveDocumentAsync(factory);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            db.Workspaces.Add(new Workspace(Guid.NewGuid()) { CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync(token);
+            await db.GetService<IMigrator>().MigrateAsync("20261214191607_EmailCodes", token);
+        }
+        const string query = "SELECT hex(Ciphertext) || hex(Tag) || hex(Nonce) FROM Documents;";
+        var encrypted = Assert.IsType<string>(Execute(query));
+        await using var upgraded = new ApiFactory(ConnectionString, KeysPath);
+        await AssertReadableAsync(upgraded, "gramy:initial");
+        Assert.Equal(encrypted, Execute(query));
+        Assert.Equal(1L, Execute("SELECT Cursor FROM Workspaces WHERE WrappedKey IS NOT NULL;"));
+        Assert.Equal(0L, Execute("SELECT Cursor FROM Workspaces WHERE WrappedKey IS NULL;"));
+        Assert.Equal(1L, Execute("SELECT Revision FROM Documents WHERE Version = 1;"));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

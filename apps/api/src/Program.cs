@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Klasownia.Api;
 using Klasownia.Api.Auth;
+using Klasownia.Api.Sync;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -56,6 +57,7 @@ app.MapPairingEndpoints();
 app.MapRecoveryEndpoints();
 app.MapEmailEndpoints();
 app.MapDeviceEndpoints();
+app.MapSyncEndpoints();
 app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancellationToken) =>
 {
     try

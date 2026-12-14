@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Klasownia.Api.Auth;
+using Klasownia.Api.Sync;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,6 +10,7 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
 {
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<WorkspaceDocument> Documents => Set<WorkspaceDocument>();
+    public DbSet<MutationReceipt> MutationReceipts => Set<MutationReceipt>();
     public DbSet<DeviceSession> DeviceSessions => Set<DeviceSession>();
     public DbSet<EmailLookupKey> EmailLookupKeys => Set<EmailLookupKey>();
     public DbSet<EmailChallenge> EmailChallenges => Set<EmailChallenge>();
@@ -20,6 +22,7 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
         modelBuilder.Entity<Workspace>().HasIndex(w => w.RecoveryKeyHash).IsUnique();
         modelBuilder.Entity<Pairing>().HasOne(p => p.ApprovedBy).WithMany().OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<WorkspaceDocument>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
+        modelBuilder.Entity<MutationReceipt>().HasOne<Workspace>().WithMany().HasForeignKey(r => r.WorkspaceId);
         modelBuilder.Entity<DeviceSession>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
     }
 

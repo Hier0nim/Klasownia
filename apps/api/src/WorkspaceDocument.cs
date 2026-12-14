@@ -14,17 +14,27 @@ internal sealed class WorkspaceDocument
 
     /// <summary>Opaque browser key including any namespace. Never use a teaching name or title.</summary>
     public string Key { get; private init; } = null!;
+    public int Version { get; private init; } = 1;
+    public long Revision { get; private init; }
 
     public byte[] Nonce { get; private init; } = [];
     public byte[] Tag { get; private init; } = [];
     public byte[] Ciphertext { get; private init; } = [];
 
-    /// <summary>Save the tracked workspace and its first document in the same transaction.</summary>
+    /// <summary>
+    /// Stamp the current commit, starting at one for an empty workspace. Save the tracked workspace
+    /// and its documents in the same transaction, advancing the cursor once per subsequent commit.
+    /// </summary>
     public WorkspaceDocument(Workspace workspace, IDataProtectionProvider provider,
         string key, ReadOnlySpan<byte> plaintext)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         WorkspaceId = workspace.Id;
+        if (workspace.Cursor == 0)
+        {
+            workspace.Cursor = 1;
+        }
+        Revision = workspace.Cursor;
         Key = key;
         using var cipher = workspace.OpenKey(provider, createIfMissing: true);
         Nonce = RandomNumberGenerator.GetBytes(12);
