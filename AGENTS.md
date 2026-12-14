@@ -1,12 +1,9 @@
 # Working on Klasownia
 
 Use the [repo map](docs/development.md#repo-map) to find the code.
+For changes in `apps/web`, follow the [web guide](apps/web/AGENTS.md).
 
-- Use strict TypeScript, TSX for Solid views, and CSS for layout. Reuse
-  shared controls and tokens. Keep tool-specific styles with the tool.
-- Write UI copy in Polish. Match button labels to their confirmation actions.
-  Support touch and keyboard, return focus after dialogs, and respect
-  reduced motion on the board.
+- Use strict TypeScript.
 - Document public contracts and details the types don't explain, such as
   time units, stable IDs, and save rules.
 - Keep participant IDs when copying class rosters into lessons. Keep team
@@ -14,10 +11,7 @@ Use the [repo map](docs/development.md#repo-map) to find the code.
 - Test persistence changes with a populated save. Keep local preferences such
   as theme out of backups. A restore must leave those preferences as they are
   in the receiving browser.
-- Run `npm test`, `npm run check`, and `npm run build`. Keep `apps/web/dist`
-  out of Git. Make a ZIP from it only when requested.
-- Update [third-party notices](apps/web/public/THIRD-PARTY-NOTICES.txt) when
-  bundled code or fonts change.
+- Run `npm test`, `npm run check`, and `npm run build`.
 
 ## Review and approval
 
