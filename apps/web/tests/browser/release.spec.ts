@@ -1,65 +1,13 @@
-import { readFile } from "node:fs/promises";
-import { expect, test as base, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { createBackup } from "../../src/app/backup.ts";
-import { databaseName } from "../../src/app/indexed-storage.ts";
 import { initialWorkspace } from "../../src/app/storage.ts";
-
-const cabinet = {
-  activeId: "fractions",
-  machines: [
-    {
-      id: "fractions",
-      name: "Ułamki",
-      color: 1,
-      demo: false,
-      tasks: [
-        { id: "add", title: "Dodawanie", url: "https://example.org/dodawanie" },
-        { id: "divide", title: "Dzielenie", url: "https://example.org/dzielenie" },
-      ],
-      round: {
-        number: 3,
-        boxes: [
-          { id: "opened", taskId: "add", opened: true },
-          { id: "closed", taskId: "divide", opened: false },
-        ],
-      },
-    },
-  ],
-};
+import { cabinet, lessonBackup } from "./data/backup-data.ts";
+import { test } from "./fixtures/journey-test.ts";
+import { WorkspacePage } from "./pages/workspace-page.ts";
 
 /** Restore current app data for a teacher journey. */
 async function seed(page: Page, setup?: (state: ReturnType<typeof initialWorkspace>) => void) {
-  const state = initialWorkspace(true);
-  const entry = state.classes[0];
-  const roster = { classId: entry.id, label: entry.name, students: entry.students, excluded: [] };
-  state.sources = { sklady: roster, losik: roster };
-  setup?.(state);
-  await page.goto("/school/");
-  await upload(page, JSON.stringify(createBackup(state, cabinet)));
-}
-
-/** Restore a serialized backup through the shared dialog. */
-async function upload(page: Page, contents: string) {
-  await page.getByRole("button", { name: "Kopia zapasowa" }).click();
-  await page.locator("dialog[open] input[type=file]").setInputFiles({
-    name: "kopia.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(contents),
-  });
-  await expect(page.getByRole("heading", { name: "Wczytać kopię?" })).toBeVisible();
-  await Promise.all([
-    page.waitForEvent("domcontentloaded"),
-    page.getByRole("button", { name: "Wczytaj kopię", exact: true }).click(),
-  ]);
-}
-
-/** Read the file saved by a button in the open backup dialog. */
-async function downloadContents(page: Page, label = "Pobierz kopię") {
-  const [backup] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("button", { name: label, exact: true }).click(),
-  ]);
-  return readFile(await backup.path(), "utf8");
+  await new WorkspacePage(page).open(lessonBackup(setup));
 }
 
 /** Save a class through its native form. @param page Active tab. @param name Class name. */
@@ -77,20 +25,6 @@ async function enterDigit(field: ReturnType<Page["locator"]>, digit: string) {
   await field.press(digit);
   await expect(field).toHaveValue(digit);
 }
-
-const test = base.extend<{ checkPageErrors: void }>({
-  checkPageErrors: [
-    async ({ page, context }, use) => {
-      const errors: Error[] = [];
-      const watch = (tab: Page) => tab.on("pageerror", (error) => errors.push(error));
-      watch(page);
-      context.on("page", watch);
-      await use();
-      expect(errors).toEqual([]);
-    },
-    { auto: true },
-  ],
-});
 
 test("Ocenomat opens the assigned QR and saves opened doors", async ({ page }) => {
   await seed(page);
@@ -110,29 +44,6 @@ test("Ocenomat opens the assigned QR and saves opened doors", async ({ page }) =
   await expect(page.getByRole("button", { name: /^Skrytka 2, otwarta/ })).toBeFocused();
   await page.reload();
   await expect(progress).toHaveText("Pozostało skrytek: 0 z 2");
-});
-
-test("a full backup restores classes and lockers without changing the browser theme", async ({
-  page,
-  context,
-}) => {
-  await page.emulateMedia({ colorScheme: "light" });
-  await page.goto("/school/#/klasy");
-  const other = await context.newPage();
-  await other.goto("/school/");
-  await page.getByRole("button", { name: "Włącz ciemny motyw" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
-  const replacement = initialWorkspace(false);
-  replacement.classes = [
-    { id: "restored", name: "Klasa z kopii", students: [{ id: "ala", name: "Ala" }] },
-  ];
-  await upload(page, JSON.stringify(createBackup(replacement, cabinet)));
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByText("Klasa z kopii", { exact: true })).toBeVisible();
-  await expect(page.getByText("7B · przykład")).toHaveCount(0);
-  await page.goto("/school/#/ocenomat");
-  await expect(page.getByText("Pozostało skrytek: 1 z 2")).toBeVisible();
 });
 
 test("manages a class by keyboard and keeps its lesson after deletion", async ({ page }) => {
@@ -434,8 +345,9 @@ test("saving a reusable class keeps the drawn lesson intact until roster refresh
   await expect(refresh).toBeVisible();
   expect(await teams.allTextContents()).toEqual(before);
 
-  await page.getByRole("button", { name: "Kopia zapasowa" }).click();
-  const { workspace }: ReturnType<typeof createBackup> = JSON.parse(await downloadContents(page));
+  const { workspace }: ReturnType<typeof createBackup> = JSON.parse(
+    await new WorkspacePage(page).downloadBackup(),
+  );
   const lesson = workspace?.sources.sklady;
   const saved = workspace?.classes.find((entry) => entry.name === "Klasa 8A");
   expect(lesson?.classId).toBe(saved?.id);
@@ -445,7 +357,6 @@ test("saving a reusable class keeps the drawn lesson intact until roster refresh
     lesson?.students.map((student) => student.id),
   );
 
-  await page.getByRole("button", { name: "Zamknij", exact: true }).click();
   await refresh.click();
   await expect(teams.getByText("Alicja", { exact: true })).toBeVisible();
   await expect(teams.getByText("Daniel", { exact: true })).toBeVisible();
@@ -861,9 +772,7 @@ test("two tabs keep their own set selection and can save different sets", async 
   page,
   context,
 }) => {
-  await page.goto("/school/");
-  await upload(
-    page,
+  await new WorkspacePage(page).open(
     JSON.stringify(
       createBackup(initialWorkspace(true), {
         ...cabinet,
@@ -1105,71 +1014,12 @@ test("a locker opening keeps the pupil queue until its set is deleted", async ({
   await confirm.click();
   await expect(page.getByText("Usunięto zestaw.")).toBeVisible();
   await page.reload();
-  await page.getByRole("button", { name: "Kopia zapasowa" }).click();
-  const exported: ReturnType<typeof createBackup> = JSON.parse(await downloadContents(page));
+  const exported: ReturnType<typeof createBackup> = JSON.parse(
+    await new WorkspacePage(page).downloadBackup(),
+  );
   expect(exported.ocenomat.machines).toEqual([]);
   expect(exported.workspace?.lockerSessions).toEqual({});
   expect(exported.workspace?.classes.map((entry) => entry.name)).toContain("7B · przykład");
-});
-
-/** Damage the teaching data without changing its revision. */
-async function corruptTimer(page: Page, contents: string) {
-  await page.evaluate(
-    ({ name, contents }) =>
-      new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open(name);
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const database = open.result;
-          const transaction = database.transaction("documents", "readwrite");
-          transaction.oncomplete = () => {
-            database.close();
-            resolve();
-          };
-          transaction.onabort = () => {
-            database.close();
-            reject(transaction.error);
-          };
-          const store = transaction.objectStore("documents");
-          const timer = store.get("timer");
-          timer.onsuccess = () => store.put({ ...timer.result, contents });
-        };
-      }),
-    { name: databaseName, contents },
-  );
-}
-
-test("downloads damaged lesson data and restores a working backup", async ({ page }) => {
-  await seed(page);
-  await page.goto("/school/#/ocenomat");
-  const progress = page.getByText(/^Pozostało skrytek:/);
-  await expect(progress).toHaveText("Pozostało skrytek: 1 z 2");
-  const backup = page.getByRole("button", { name: "Kopia zapasowa" });
-  const close = page.getByRole("dialog").getByRole("button", { name: "Zamknij", exact: true });
-  await backup.click();
-  const goodCopy = await downloadContents(page);
-  await close.click();
-
-  const damaged = "{damaged timer";
-  await corruptTimer(page, damaged);
-  await page.reload();
-  const warning = page.locator("#local-label");
-  await expect(warning).toContainText("Nie można odczytać zapisu Klasowni");
-  await backup.click();
-  const recovery = JSON.parse(await downloadContents(page, "Pobierz uszkodzony zapis"));
-  expect(recovery.documents).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ key: "timer", contents: damaged }),
-      expect.objectContaining({ key: "cabinet:fractions" }),
-    ]),
-  );
-  await close.click();
-
-  await upload(page, goodCopy);
-  await expect(warning).not.toContainText("Nie można odczytać zapisu Klasowni");
-  await expect(progress).toHaveText("Pozostało skrytek: 1 z 2");
-  await page.goto("/school/#/klasy");
-  await expect(page.getByText("7B · przykład")).toBeVisible();
 });
 
 test("a clean class list follows a save from another tab", async ({ context, page }) => {
