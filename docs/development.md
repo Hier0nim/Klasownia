@@ -35,8 +35,13 @@ exact HTTPS origin of the web app, such as `https://localhost:5173`. Include
 credentials on requests to the API. Fetch `GET /api/auth/csrf` before writing
 and after each identity change. Send the returned `token` in `X-CSRF-Token`.
 
+Email sign-in and linking require `Brevo__ApiKey` and `Brevo__SenderEmail`.
+Use a verified sender address. Without these settings, the API returns HTTP 503
+for code requests. The API tests replace the Brevo transport and send no email.
+
 Keep the key folder private. Back it up separately from the database, including
-old keys. If you lose a key, you lose access to the documents it protects.
+old keys. The API needs them to open encrypted documents and look up linked
+email addresses.
 
 ## Checks
 

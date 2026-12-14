@@ -35,6 +35,13 @@ internal static class BrowserAccess
                     PermitLimit = 5,
                     Window = TimeSpan.FromMinutes(2),
                 }));
+            // Each email challenge also enforces its own five-guess limit.
+            options.AddPolicy("email-verify", context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 30,
+                    Window = TimeSpan.FromMinutes(2),
+                }));
             // Five browsers behind the same NAT can each poll every five seconds.
             options.AddPolicy("pairing-completion", context => RateLimitPartition.GetFixedWindowLimiter(
                 context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions

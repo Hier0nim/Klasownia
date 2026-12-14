@@ -115,7 +115,7 @@ public sealed class DatabaseStartupTests : IDisposable
         Assert.Equal(1L, Execute("""
             SELECT COUNT(*) FROM Workspaces WHERE Id = 'F721206A-AEB7-4E16-A4FB-472CA3241FA3'
                 AND Generation = 7 AND CreatedAt = '2026-01-01 12:00:00+00:00' AND WrappedKey IS NULL
-                AND RecoveryKeyHash IS NULL;
+                AND RecoveryKeyHash IS NULL AND EmailHash IS NULL;
             """));
 
         await using (var factory = new ApiFactory(ConnectionString, KeysPath))
@@ -132,6 +132,24 @@ public sealed class DatabaseStartupTests : IDisposable
 
         await using var restarted = new ApiFactory(ConnectionString, KeysPath);
         await AssertReadableAsync(restarted, "class:demo", "timer");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissingOrDamagedEmailLookupKeyCannotBeReplacedWhenAddressesAreLinkedAsync(bool missing)
+    {
+        await StartAndCheckHealthAsync();
+        Execute("""
+            INSERT INTO Workspaces (Id, Generation, CreatedAt, EmailHash) VALUES
+                ('F721206A-AEB7-4E16-A4FB-472CA3241FA3', 7, '2026-01-01 12:00:00+00:00', randomblob(32));
+            """);
+        Execute(missing ? "DELETE FROM EmailLookupKeys;" : "UPDATE EmailLookupKeys SET WrappedKey = randomblob(48);");
+        const string query = "SELECT hex(EmailHash) || ':' || hex((SELECT WrappedKey FROM EmailLookupKeys)) FROM Workspaces;";
+        var before = Assert.IsType<string>(Execute(query));
+        await using var factory = new ApiFactory(ConnectionString, KeysPath);
+        Assert.ThrowsAny<CryptographicException>(() => factory.CreateClient());
+        Assert.Equal(before, Execute(query));
     }
 
     [Fact]

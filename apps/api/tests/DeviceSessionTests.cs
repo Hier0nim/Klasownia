@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Klasownia.Api.Auth;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Hosting;
@@ -352,7 +353,10 @@ public sealed partial class DeviceSessionTests : IAsyncDisposable
         Assert.NotEmpty(_log.Messages);
         foreach (var secret in secrets)
         {
-            var leaked = _log.Messages.Any(message => message.Contains(secret));
+            // Six digits can also occur inside timestamps and opaque request IDs.
+            var leaked = secret.Length == 6 && secret.All(char.IsAsciiDigit)
+                ? _log.Messages.Any(message => Regex.IsMatch(message, $@"\b{secret}\b"))
+                : _log.Messages.Any(message => message.Contains(secret));
             Assert.False(leaked);
         }
     }

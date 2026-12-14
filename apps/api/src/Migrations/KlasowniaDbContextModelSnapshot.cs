@@ -36,6 +36,53 @@ namespace Klasownia.Api.Migrations
                     b.ToTable("DeviceSessions");
                 });
 
+            modelBuilder.Entity("Klasownia.Api.Auth.EmailChallenge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("AttemptsLeft")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("BrowserKey")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("CodeHash")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("EmailHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime>("ExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailHash", "ExpiresUtc");
+
+                    b.ToTable("EmailChallenges");
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Auth.EmailLookupKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("WrappedKey")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("EmailLookupKeys");
+                });
+
             modelBuilder.Entity("Klasownia.Api.Auth.Pairing", b =>
                 {
                     b.Property<Guid>("Id")
@@ -77,6 +124,9 @@ namespace Klasownia.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<byte[]>("EmailHash")
+                        .HasColumnType("BLOB");
+
                     b.Property<long>("Generation")
                         .HasColumnType("INTEGER");
 
@@ -88,6 +138,9 @@ namespace Klasownia.Api.Migrations
                         .HasColumnType("BLOB");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EmailHash")
+                        .IsUnique();
 
                     b.HasIndex("RecoveryKeyHash")
                         .IsUnique();

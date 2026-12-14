@@ -22,6 +22,7 @@ internal sealed class Workspace
     public long Generation { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
+    public byte[]? EmailHash { get; set; }
     public byte[]? RecoveryKeyHash { get; set; }
 
     [ConcurrencyCheck]
