@@ -1,5 +1,7 @@
 # Testing Klasownia
 
+Run the checks from the repo root.
+
 ## Choose the smallest test that catches the defect
 
 - Use Node for web logic and xUnit for API rules. Cover edge cases here,
@@ -13,7 +15,6 @@
 For a regression, extend a relevant case when possible. Reproduce the failure
 before fixing it. After the fix, rerun the focused test, then the relevant suite.
 
-Apply these conventions to new tests and as you touch `release.spec.ts`.
 Keep cases that catch distinct failures. Checking an exported backup can't
 prove that restore preserves the receiving browser's theme. Don't set quotas.
 
@@ -36,54 +37,34 @@ Stub only external dependencies. Never use real data, accounts or live services.
 
 ## Write Playwright specs
 
-- Group specs by feature. Keep the scenario and expected outcomes in the spec.
-  Use only Playwright's `expect`. Await locator assertions in the spec. For a
-  completed API response, assert on values, such as `expect(saved.name).toBe("8A")`.
-- Put navigation and workflow actions in typed page objects. Compose them with
-  component objects for reusable widgets. Scope each component's controls to
-  its root `Locator`. Avoid shared base classes.
-- Expose locators for assertions. Keep selectors out of specs. Prefer roles
-  and accessible names or labels. Use `getByTestId()` for stable hooks.
+Under `apps/web/tests/browser/`, group files by role:
 
-For example, the classes page opens the editor. The dialog owns its fields.
-The fixture supplies the page, and the spec checks the result.
+- [specs/](../apps/web/tests/browser/specs/backup.spec.ts) groups journeys by
+  feature. Choose the actions, expected outcomes and values in the spec.
+- [pages/](../apps/web/tests/browser/pages/workspace-page.ts) contains typed
+  page objects. Give each workflow one method. Stop partway only when the
+  scenario checks an intermediate state.
+- [components/](../apps/web/tests/browser/components/backup-dialog.ts) contains
+  reusable widgets. Scope controls to the widget's root `Locator`. Compose
+  pages from widgets instead of sharing a base class.
+- [fixtures/](../apps/web/tests/browser/fixtures/backup-test.ts) supplies the
+  page objects and test setup.
+- [data/](../apps/web/tests/browser/data/backup-data.ts) builds test inputs
+  without assertions.
+
+Expose only domain actions and assertion methods. Keep locators private.
+Prefer roles and accessible names or labels. Use `getByTestId()` for stable
+hooks. Use only Playwright's `expect`. Await locator assertions inside page
+or component methods. Assert on returned values in the spec.
+
+For example, `restoreBackup` selects the file, checks the confirmation, accepts
+it and waits for the reload. The spec checks what the teacher sees:
 
 ```ts
-import { expect, test as base, type Locator, type Page } from "@playwright/test";
-
-class ClassDialog {
-  constructor(private readonly root: Locator) {}
-
-  async save(name: string, students: string[]) {
-    await this.root.getByLabel("Nazwa klasy").fill(name);
-    await this.root.getByLabel("Imiona").fill(students.join("\n"));
-    await this.root.getByRole("button", { name: "Zapisz klasę" }).click();
-  }
-}
-
-class ClassesPage {
-  constructor(private readonly page: Page) {}
-
-  async openEditor() {
-    await this.page.goto("/school/#/klasy");
-    await this.page.getByRole("button", { name: "Dodaj klasę" }).click();
-    return new ClassDialog(this.page.getByRole("dialog"));
-  }
-
-  options(name: string) {
-    return this.page.getByRole("button", { name: `Opcje klasy: ${name}`, exact: true });
-  }
-}
-
-const test = base.extend<{ classes: ClassesPage }>({
-  classes: async ({ page }, use) => use(new ClassesPage(page)),
-});
-
-test("a new class appears in the class list", async ({ classes }) => {
-  const editor = await classes.openEditor();
-  await editor.save("8A", ["Ala", "Bartek"]);
-  await expect(classes.options("8A")).toBeVisible();
-});
+await workspace.restoreBackup(classBackup("Klasa z kopii"));
+await workspace.expectTheme("dark");
+await classes.expectClassVisible("Klasa z kopii");
+await classes.expectClassAbsent("7B · przykład");
 ```
 
 ## Set up browser journeys
