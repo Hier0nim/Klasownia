@@ -28,7 +28,6 @@ builder.Services.AddDbContext<KlasowniaDbContext>(options =>
 
 var webOrigin = builder.Configuration["WebOrigin"] ?? "https://klasownia.pl";
 builder.Services.AddBrowserAccess(webOrigin);
-builder.Services.AddPairing();
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
@@ -51,6 +50,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 app.UseBrowserAccess(webOrigin);
 app.UseRateLimiter();
 app.MapPairingEndpoints();
+app.MapRecoveryEndpoints();
 app.MapDeviceEndpoints();
 app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancellationToken) =>
 {

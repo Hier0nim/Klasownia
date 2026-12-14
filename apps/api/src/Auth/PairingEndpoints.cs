@@ -1,11 +1,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace Klasownia.Api.Auth;
 
@@ -17,36 +14,12 @@ internal static class PairingEndpoints
     // A restart invalidates outstanding code lookups, not existing sessions.
     private static readonly byte[] CodeKey = RandomNumberGenerator.GetBytes(32);
 
-    public static void AddPairing(this IServiceCollection services)
-    {
-        services.AddSingleton(TimeProvider.System);
-        services.AddMemoryCache();
-        services.AddRateLimiter(options =>
-        {
-            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            // The code alone identifies a request, so a wrong guess can only be counted by source.
-            options.AddPolicy("pairing", context => RateLimitPartition.GetFixedWindowLimiter(
-                (context.Connection.RemoteIpAddress, context.GetEndpoint()), _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 5,
-                    Window = Lifetime,
-                }));
-            // Five browsers behind the same NAT can each poll every five seconds.
-            options.AddPolicy("pairing-completion", context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 120,
-                    Window = Lifetime,
-                }));
-        });
-    }
-
     public static void MapPairingEndpoints(this WebApplication app)
     {
         var pairing = app.MapGroup("/api/auth/pairing");
-        pairing.MapPost("/start", StartAsync).RequireRateLimiting("pairing");
-        pairing.MapPost("/review", ReviewAsync).RequireRateLimiting("pairing");
-        pairing.MapPost("/approve", ApproveAsync).RequireRateLimiting("pairing");
+        pairing.MapPost("/start", StartAsync).RequireRateLimiting("auth-write");
+        pairing.MapPost("/review", ReviewAsync).RequireRateLimiting("auth-write");
+        pairing.MapPost("/approve", ApproveAsync).RequireRateLimiting("auth-write");
         pairing.MapPost("/complete", CompleteAsync).RequireRateLimiting("pairing-completion");
     }
 
@@ -124,8 +97,7 @@ internal static class PairingEndpoints
     }
 
     private static async Task<IResult> ApproveAsync(ApprovalInput input, HttpContext context, KlasowniaDbContext db,
-        DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock, IMemoryCache signIns,
-        CancellationToken cancellationToken)
+        DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
     {
         if (input.ReviewToken is not { Length: > 0 and <= 512 })
         {
@@ -159,7 +131,7 @@ internal static class PairingEndpoints
             await db.SaveChangesAsync(cancellationToken);
             var teacher = new DeviceSession { WorkspaceId = workspace.Id };
             request.ApprovedById = teacher.Id;
-            return await TryPairAsync(context, sessions, teacher, transaction, signIns, cancellationToken)
+            return await sessions.TryBrowserSignInAsync(context, teacher, transaction, cancellationToken)
                 ? Results.NoContent() : Results.Conflict();
         }
 
@@ -180,8 +152,7 @@ internal static class PairingEndpoints
     }
 
     private static async Task<IResult> CompleteAsync(CompletionInput input, HttpContext context,
-        KlasowniaDbContext db, DeviceSessions sessions, TimeProvider clock, IMemoryCache signIns,
-        CancellationToken cancellationToken)
+        KlasowniaDbContext db, DeviceSessions sessions, TimeProvider clock, CancellationToken cancellationToken)
     {
         if (context.User.Identity?.IsAuthenticated == true)
         {
@@ -207,7 +178,7 @@ internal static class PairingEndpoints
         }
         db.Pairings.Remove(request);
         var device = new DeviceSession { WorkspaceId = request.ApprovedBy.WorkspaceId };
-        if (!await TryPairAsync(context, sessions, device, transaction, signIns, cancellationToken))
+        if (!await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken))
         {
             return Results.Conflict();
         }
@@ -215,41 +186,12 @@ internal static class PairingEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<bool> TryPairAsync(HttpContext context, DeviceSessions sessions, DeviceSession device,
-        IDbContextTransaction transaction, IMemoryCache signIns, CancellationToken cancellationToken)
-    {
-        // Both paths hold SQLite's write lock. Reserve the browser before the commit
-        // releases it so two anonymous tabs cannot replace each other's session.
-        var browser = BrowserKey(context);
-        if (signIns.TryGetValue(browser, out _))
-        {
-            return false;
-        }
-        signIns.Set(browser, true, Lifetime);
-        var committed = false;
-        try
-        {
-            committed = await sessions.TrySignInAndCommitAsync(context, device, transaction, cancellationToken);
-            return committed;
-        }
-        finally
-        {
-            if (!committed)
-            {
-                signIns.Remove(browser);
-            }
-        }
-    }
-
     private static IDataProtector ReviewProtector(HttpContext context, IDataProtectionProvider keys)
     {
         // Bind the review to both the browser that passed CSRF and its identity at review time.
         var identity = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "anonymous";
-        return keys.CreateProtector("PairingReview.v1", BrowserKey(context), identity);
+        return keys.CreateProtector("PairingReview.v1", BrowserAccess.BrowserKey(context), identity);
     }
-
-    private static string BrowserKey(HttpContext context) =>
-        Convert.ToHexString(Digest(context.Request.Cookies[BrowserAccess.CsrfCookie]!));
 
     private static byte[]? RequesterHash(HttpContext context) =>
         context.Request.Cookies[RequestCookie] is { } secret ? Digest(secret) : null;

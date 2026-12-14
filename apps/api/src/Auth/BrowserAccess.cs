@@ -1,4 +1,7 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -20,6 +23,26 @@ internal static class BrowserAccess
 
         services.AddCors(options => options.AddDefaultPolicy(policy => policy.WithOrigins(webOrigin)
             .AllowCredentials().WithMethods("GET", "POST", "DELETE").WithHeaders(CsrfHeader, "Content-Type")));
+        services.AddSingleton(TimeProvider.System);
+        services.AddMemoryCache();
+        services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            // The pairing code alone identifies a request, so a wrong guess can only be counted by source.
+            options.AddPolicy("auth-write", context => RateLimitPartition.GetFixedWindowLimiter(
+                (context.Connection.RemoteIpAddress, context.GetEndpoint()), _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 5,
+                    Window = TimeSpan.FromMinutes(2),
+                }));
+            // Five browsers behind the same NAT can each poll every five seconds.
+            options.AddPolicy("pairing-completion", context => RateLimitPartition.GetFixedWindowLimiter(
+                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = 120,
+                    Window = TimeSpan.FromMinutes(2),
+                }));
+        });
         services.AddScoped<DeviceSessions>();
         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
         {
@@ -41,6 +64,10 @@ internal static class BrowserAccess
             options.SuppressReadingTokenFromFormBody = true;
         });
     }
+
+    /// <summary>Bind anonymous sign-ins to the browser that passed the antiforgery check.</summary>
+    internal static string BrowserKey(HttpContext context) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context.Request.Cookies[CsrfCookie]!)));
 
     private static CookieBuilder HostCookie(string name) => new()
     {

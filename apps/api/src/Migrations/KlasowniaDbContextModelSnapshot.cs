@@ -80,11 +80,17 @@ namespace Klasownia.Api.Migrations
                     b.Property<long>("Generation")
                         .HasColumnType("INTEGER");
 
+                    b.Property<byte[]>("RecoveryKeyHash")
+                        .HasColumnType("BLOB");
+
                     b.Property<byte[]>("WrappedKey")
                         .IsConcurrencyToken()
                         .HasColumnType("BLOB");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RecoveryKeyHash")
+                        .IsUnique();
 
                     b.ToTable("Workspaces");
                 });

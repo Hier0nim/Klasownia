@@ -3,10 +3,11 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Klasownia.Api.Auth;
 
-internal sealed class DeviceSessions(KlasowniaDbContext db)
+internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns)
 {
     internal const int DeviceLimit = 20;
 
@@ -25,8 +26,34 @@ internal sealed class DeviceSessions(KlasowniaDbContext db)
             transaction, cancellationToken);
     }
 
-    /// <summary>Commit the caller's changes and the new session together, only after issuing the cookie.</summary>
-    public async Task<bool> TrySignInAndCommitAsync(HttpContext context, DeviceSession session,
+    /// <summary>Commit the caller's transaction only if this anonymous browser can receive a new session.</summary>
+    public async Task<bool> TryBrowserSignInAsync(HttpContext context, DeviceSession device,
+        IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        // The caller holds SQLite's write lock. Reserve the browser before the commit
+        // releases it so two anonymous tabs cannot replace each other's session.
+        var browser = BrowserAccess.BrowserKey(context);
+        if (signIns.TryGetValue(browser, out _))
+        {
+            return false;
+        }
+        signIns.Set(browser, true, TimeSpan.FromMinutes(2));
+        var committed = false;
+        try
+        {
+            committed = await TrySignInAndCommitAsync(context, device, transaction, cancellationToken);
+            return committed;
+        }
+        finally
+        {
+            if (!committed)
+            {
+                signIns.Remove(browser);
+            }
+        }
+    }
+
+    private async Task<bool> TrySignInAndCommitAsync(HttpContext context, DeviceSession session,
         IDbContextTransaction transaction, CancellationToken cancellationToken)
     {
         var workspaceId = session.WorkspaceId;
