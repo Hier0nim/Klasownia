@@ -2,11 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 require("fake-indexeddb/auto");
 
-/** Simulate a quota failure when storing the snapshot or its revision. */
-function failWrite(key = "teaching") {
+/** Simulate a quota failure when storing a document or its revision. */
+function failWrite(key = "revision") {
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function (value, recordKey) {
-    if (recordKey === key) throw new DOMException("Quota", "QuotaExceededError");
+    if ((recordKey ?? value.key) === key) throw new DOMException("Quota", "QuotaExceededError");
     return put.call(this, value, recordKey);
   };
   return () => {
@@ -18,7 +18,7 @@ function failWrite(key = "teaching") {
 async function browser({ workspace, ocenomat = cabinets } = {}) {
   const { openPersistence } = await import("../src/app/indexed-storage.ts");
   const name = crypto.randomUUID();
-  const open = () => openPersistence({ name });
+  const open = (onChange) => openPersistence({ name, onChange });
   if (workspace) {
     const session = await open();
     assert.equal(await session.restore({ workspace, ocenomat, savedAt: Date.now() }), "saved");
@@ -167,7 +167,7 @@ function legacySnapshot() {
 }
 
 /** Seed the released IndexedDB layout before the app opens it for the first time. */
-async function legacyBrowser(contents) {
+async function legacyBrowser(contents, revision = 12) {
   const { openDB } = await import("idb");
   const storage = await browser();
   const db = await openDB(storage.name, 2, {
@@ -176,8 +176,8 @@ async function legacyBrowser(contents) {
     },
   });
   await db.put("snapshots", contents, "teaching");
-  await db.put("snapshots", 12, "revision");
-  await db.put("snapshots", 7, "restore-revision");
+  await db.put("snapshots", revision, "revision");
+  if (revision > 7) await db.put("snapshots", 7, "restore-revision");
   db.close();
   return storage;
 }
@@ -201,6 +201,270 @@ test("a populated v1 snapshot survives startup, JSON export and restore", async 
   const restored = await destination.open();
   assert.deepEqual(restored.workspace.state, snapshot.workspace);
   assert.deepEqual(restored.cabinet.state, snapshot.ocenomat);
+});
+
+test("an open v2 connection blocks the upgrade without changing the legacy save", async () => {
+  const { openDB } = await import("idb");
+  const snapshot = legacySnapshot();
+  const contents = JSON.stringify(snapshot);
+  const storage = await legacyBrowser(contents);
+  const blocker = await openDB(storage.name, 2);
+  try {
+    assert.equal((await storage.open()).readable, false);
+    assert.equal(await blocker.get("snapshots", "teaching"), contents);
+  } finally {
+    blocker.close();
+  }
+  const retried = await storage.open();
+  assert.deepEqual(retried.workspace.state, snapshot.workspace);
+  assert.deepEqual(retried.cabinet.state, snapshot.ocenomat);
+});
+
+test("a future document version stays available for recovery until explicit restore", async () => {
+  const { openDB } = await import("idb");
+  const snapshot = legacySnapshot();
+  const storage = await legacyBrowser(JSON.stringify(snapshot));
+  await storage.open();
+  const db = await openDB(storage.name);
+  const timer = await db.get("documents", "timer");
+  await db.put("documents", { ...timer, version: 2 });
+  const rows = await db.getAll("documents");
+  const session = await storage.open();
+  assert.deepEqual(JSON.parse(session.damaged).documents, rows);
+  assert.equal(await session.workspace.save(), "damaged");
+  await assert.rejects(session.exportBackup());
+  assert.deepEqual(await db.getAll("documents"), rows);
+  assert.equal(await session.restore({ ...snapshot, savedAt: Date.now() }), "saved");
+  assert.deepEqual((await storage.open()).workspace.state, snapshot.workspace);
+  db.close();
+});
+
+test("a failed conversion leaves the original intact and concurrent retries migrate it once", async () => {
+  const { openDB } = await import("idb");
+  const snapshot = legacySnapshot();
+  const contents = JSON.stringify(snapshot);
+  const storage = await legacyBrowser(contents);
+  const reset = failWrite("gramy:previous");
+  try {
+    assert.equal((await storage.open()).readable, false);
+  } finally {
+    reset();
+  }
+  const db = await openDB(storage.name);
+  assert.equal(await db.get("snapshots", "teaching"), contents);
+  assert.equal(await db.count("documents"), 0);
+  const [first, second] = await Promise.all([storage.open(), storage.open()]);
+  assert.deepEqual(first.workspace.state, snapshot.workspace);
+  assert.deepEqual(second.cabinet.state, snapshot.ocenomat);
+  assert.equal(await db.get("snapshots", "teaching"), undefined);
+  assert.equal(await db.get("snapshots", "restore-revision"), 7);
+  assert.equal(await db.get("snapshots", "revision"), 12);
+  const rows = await db.getAll("documents");
+  assert.deepEqual(
+    rows.map(({ key }) => key),
+    [
+      "cabinet:cabinet",
+      "cabinet:other",
+      "class:demo",
+      "gramy:gramy",
+      "gramy:previous",
+      "index",
+      "locker:cabinet",
+      "losik:losik",
+      "losik:previous",
+      "sklady:previous",
+      "sklady:sklady",
+      "timer",
+    ],
+  );
+  assert.ok(rows.every(({ version, revision }) => version === 1 && revision === 12));
+  await storage.open();
+  assert.deepEqual(await db.getAll("documents"), rows);
+  db.close();
+});
+
+test("only changed documents advance together and notify after commit", async () => {
+  const { openDB } = await import("idb");
+  const storage = await legacyBrowser(JSON.stringify(legacySnapshot()));
+  let changes = 0;
+  const session = await storage.open(() => changes++);
+  const db = await openDB(storage.name);
+  const before = await db.getAll("documents");
+  session.workspace.state.classes[0].name = "8C";
+  session.workspace.state.game.matches[0].score[1]++;
+  const reset = failWrite("gramy:gramy");
+  try {
+    assert.equal(await session.workspace.save(), "unavailable");
+  } finally {
+    reset();
+  }
+  assert.equal(changes, 0);
+  assert.equal(await db.get("snapshots", "revision"), 12);
+  assert.deepEqual(await db.getAll("documents"), before);
+  assert.equal(await session.workspace.save(), "saved");
+  assert.equal(await session.workspace.save(), "saved");
+  assert.equal(changes, 1);
+  assert.equal(await db.get("snapshots", "revision"), 13);
+  const rows = await db.getAll("documents");
+  assert.deepEqual(
+    rows.filter((row) => row.revision === 13).map((row) => row.key),
+    ["class:demo", "gramy:gramy"],
+  );
+  assert.deepEqual((await storage.open()).workspace.state, session.workspace.state);
+  db.close();
+});
+
+test("invalid writes leave the first-run save, marker and notifications untouched", async () => {
+  const { openDB } = await import("idb");
+  const storage = await browser();
+  let changes = 0;
+  const session = await storage.open(() => changes++);
+  const db = await openDB(storage.name);
+  const before = await db.getAll("documents");
+  const { workspace, cabinet } = session;
+  const entry = workspace.state.classes[0];
+  const set = cabinet.state.machines[0];
+  assert.equal(
+    await workspace.saveClass(entry.id, entry, { ...entry, students: null }),
+    "unavailable",
+  );
+  assert.equal(await cabinet.saveSet(set.id, set, { ...set, color: -1 }), "unavailable");
+  workspace.state.timer.rounds = 0;
+  assert.equal(await workspace.save(), "unavailable");
+  assert.equal(
+    await session.restore({
+      workspace: workspace.state,
+      ocenomat: cabinet.state,
+      savedAt: Date.now(),
+    }),
+    "unavailable",
+  );
+  assert.equal(changes, 0);
+  assert.deepEqual(await db.getAll("documents"), before);
+  assert.equal(await db.get("snapshots", "revision"), 1);
+  assert.equal(await db.get("snapshots", "restore-revision"), undefined);
+  assert.equal(await db.get("snapshots", "untouched-demo"), 1);
+  assert.equal((await storage.open()).damaged, null);
+  db.close();
+});
+
+test("restoring from an open tab replaces missing and unreferenced documents atomically", async () => {
+  const { openDB } = await import("idb");
+  const { parseBackup } = await import("../src/app/backup.ts");
+  const storage = await legacyBrowser(JSON.stringify(legacySnapshot()));
+  const session = await storage.open();
+  const backup = parseBackup(JSON.stringify(await session.exportBackup()));
+  const db = await openDB(storage.name);
+  await db.delete("documents", "timer");
+  await db.put("documents", { key: "unexpected", contents: "broken" });
+  const damaged = await db.getAll("documents");
+  const reset = failWrite("restore-revision");
+  try {
+    assert.equal(await session.restore(backup), "unavailable");
+  } finally {
+    reset();
+  }
+  assert.deepEqual(await db.getAll("documents"), damaged);
+  assert.equal(await db.get("snapshots", "revision"), 12);
+  assert.equal(await db.get("snapshots", "restore-revision"), 7);
+  assert.equal(await session.restore(backup), "saved");
+  assert.equal(await db.get("snapshots", "restore-revision"), 13);
+  assert.equal(await db.get("documents", "unexpected"), undefined);
+  assert.deepEqual((await storage.open()).workspace.state, backup.workspace);
+  db.close();
+});
+
+test("switching unarchived lessons changes only the index", async () => {
+  const { openDB } = await import("idb");
+  const { activateActivity } = await import("../src/features/activities/model.ts");
+  const snapshot = legacySnapshot();
+  delete snapshot.workspace.activities.losik.saved[0].archived;
+  const storage = await legacyBrowser(JSON.stringify(snapshot));
+  const { workspace } = await storage.open();
+  activateActivity(workspace.state, "losik", workspace.state.activities.losik.saved[0], true);
+  assert.equal(await workspace.save(), "saved");
+  const db = await openDB(storage.name);
+  const rows = await db.getAll("documents");
+  assert.deepEqual(
+    rows.filter((row) => row.revision === 13).map((row) => row.key),
+    ["index"],
+  );
+  assert.deepEqual((await storage.open()).workspace.state, workspace.state);
+  db.close();
+});
+
+test("duplicate scoped IDs cannot overwrite a document or advance its revision", async () => {
+  const { openDB } = await import("idb");
+  const snapshot = legacySnapshot();
+  const storage = await legacyBrowser(JSON.stringify(snapshot));
+  const session = await storage.open();
+  const db = await openDB(storage.name);
+  const before = await db.getAll("documents");
+  for (const duplicate of [
+    ({ workspace }) => workspace.classes.push({ ...workspace.classes[0], name: "8C" }),
+    ({ workspace }) =>
+      (workspace.activities.gramy.saved[0].id = workspace.activities.gramy.active.id),
+    ({ ocenomat }) => (ocenomat.machines[0].id = ocenomat.machines[1].id),
+  ]) {
+    const data = structuredClone(snapshot);
+    duplicate(data);
+    assert.equal(await session.restore({ ...data, savedAt: Date.now() }), "unavailable");
+  }
+  assert.equal(await db.get("snapshots", "revision"), 12);
+  assert.deepEqual(await db.getAll("documents"), before);
+  db.close();
+});
+
+test("reusing a form proposal does not mutate the last committed document", async () => {
+  const storage = await legacyBrowser(JSON.stringify(legacySnapshot()));
+  const session = await storage.open();
+  const proposal = structuredClone(session.workspace.state);
+  proposal.timer.rounds = 4;
+  assert.equal(await session.workspace.saveProposal(proposal), "saved");
+  proposal.timer.rounds = 5;
+  assert.equal(await session.workspace.saveProposal(proposal), "saved");
+  assert.equal((await storage.open()).workspace.state.timer.rounds, 5);
+});
+
+test("only the original sample with unique generated IDs counts as untouched", async () => {
+  const { isUntouchedDemo } = await import("../src/app/teaching-documents.ts");
+  const session = await (await browser()).open();
+  const sample = { workspace: session.workspace.state, ocenomat: session.cabinet.state };
+  assert.equal(isUntouchedDemo(sample), true);
+  for (const edit of [
+    ({ workspace }) => (workspace.classes[0].students[0].name = "Ada"),
+    ({ workspace }) => (workspace.classes[0].students[0].id = workspace.classes[0].students[1].id),
+    ({ workspace }) => (workspace.classes[0].students[0].id = "custom"),
+    ({ workspace }) => (workspace.classes[0].students[0].id = "a0g43q4z5hb"),
+    ({ workspace }) => (workspace.classes[0].archived = true),
+    ({ workspace }) => workspace.timer.clock.left--,
+    ({ ocenomat }) => (ocenomat.machines[0].tasks[0].title = "Nowe zadanie"),
+    ({ ocenomat }) => (ocenomat.machines[0].round = { number: 1, boxes: [] }),
+    ({ ocenomat }) => (ocenomat.activeId = null),
+  ]) {
+    const changed = structuredClone(sample);
+    edit(changed);
+    assert.equal(isUntouchedDemo(changed), false);
+  }
+});
+
+test("an untouched legacy demo loses its local marker on the first edit", async () => {
+  const { openDB } = await import("idb");
+  const { initialWorkspace } = await import("../src/app/storage.ts");
+  const { initialState } = await import("../src/features/ocenomat/model.ts");
+  const sample = { version: 1, workspace: initialWorkspace(true), ocenomat: initialState() };
+  // HTTP origins generated the roster with Math.random().toString(36).slice(2).
+  sample.workspace.classes[0].students.forEach((student, i) => {
+    student.id = ((i + 1) / 29).toString(36).slice(2);
+  });
+  const storage = await legacyBrowser(JSON.stringify(sample), 1);
+  const session = await storage.open();
+  const db = await openDB(storage.name);
+  assert.equal(await db.get("snapshots", "untouched-demo"), 1);
+  session.workspace.state.classes[0].name = "8B";
+  assert.equal(await session.workspace.save(), "saved");
+  assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
+  db.close();
 });
 
 test("a broken box assignment keeps the whole legacy save available for recovery", async () => {
@@ -348,14 +612,10 @@ test("restore leaves the current save intact if a rebased deadline is invalid", 
 });
 
 test("a damaged snapshot can be downloaded and restored without overwriting a newer recovery", async () => {
-  const { openDB } = await import("idb");
   const { createBackup, parseBackup } = await import("../src/app/backup.ts");
   const state = await fixture();
-  const storage = await browser({ workspace: state });
-  const database = await openDB(storage.name);
   const badSnapshot = "{damaged teaching snapshot";
-  await database.put("snapshots", badSnapshot, "teaching");
-  database.close();
+  const storage = await legacyBrowser(badSnapshot);
 
   const first = await storage.open();
   const second = await storage.open();
@@ -481,7 +741,9 @@ test("startup and backup reject started fixtures that compete for a team or cour
       clock: { seconds: 240, left: 190, ends: 0 },
     };
     game.matches = [match, { ...match, a, b: 3, court }];
-    const storage = await browser({ workspace: state });
+    const storage = await legacyBrowser(
+      JSON.stringify({ version: 1, workspace: state, ocenomat: cabinets }),
+    );
     assert.ok((await storage.open()).damaged);
     assert.throws(
       () => parseBackup(JSON.stringify(createBackup(state, cabinets))),
@@ -576,11 +838,11 @@ test("adopting a newer revision rechecks the view and cannot advance a queued st
   assert.deepEqual(reopened.cabinet.state, library);
   assert.equal(reopened.workspace.state.classes[0].name, "Po odświeżeniu");
 
-  const get = IDBObjectStore.prototype.get;
+  const getAll = IDBObjectStore.prototype.getAll;
   let queuedSave;
-  IDBObjectStore.prototype.get = function (key) {
-    const request = get.call(this, key);
-    if (key === "teaching") {
+  IDBObjectStore.prototype.getAll = function (...args) {
+    const request = getAll.apply(this, args);
+    if (this.name === "documents") {
       request.addEventListener("success", () => {
         writer.workspace.state.classes[0].name = "Robocza klasa";
         queuedSave = writer.workspace.save();
@@ -593,7 +855,7 @@ test("adopting a newer revision rechecks the view and cannot advance a queued st
     assert.ok(queuedSave);
     assert.equal(await queuedSave, "stale");
   } finally {
-    IDBObjectStore.prototype.get = get;
+    IDBObjectStore.prototype.getAll = getAll;
   }
   assert.equal((await storage.open()).workspace.state.classes[0].name, "Po odświeżeniu");
 });

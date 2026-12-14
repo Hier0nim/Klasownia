@@ -1113,7 +1113,7 @@ test("a locker opening keeps the pupil queue until its set is deleted", async ({
 });
 
 /** Damage the teaching data without changing its revision. */
-async function corruptSnapshot(page: Page, contents: string) {
+async function corruptTimer(page: Page, contents: string) {
   await page.evaluate(
     ({ name, contents }) =>
       new Promise<void>((resolve, reject) => {
@@ -1121,7 +1121,7 @@ async function corruptSnapshot(page: Page, contents: string) {
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const database = open.result;
-          const transaction = database.transaction("snapshots", "readwrite");
+          const transaction = database.transaction("documents", "readwrite");
           transaction.oncomplete = () => {
             database.close();
             resolve();
@@ -1130,7 +1130,9 @@ async function corruptSnapshot(page: Page, contents: string) {
             database.close();
             reject(transaction.error);
           };
-          transaction.objectStore("snapshots").put(contents, "teaching");
+          const store = transaction.objectStore("documents");
+          const timer = store.get("timer");
+          timer.onsuccess = () => store.put({ ...timer.result, contents });
         };
       }),
     { name: databaseName, contents },
@@ -1148,13 +1150,19 @@ test("downloads damaged lesson data and restores a working backup", async ({ pag
   const goodCopy = await downloadContents(page);
   await close.click();
 
-  const damaged = "{damaged teaching snapshot";
-  await corruptSnapshot(page, damaged);
+  const damaged = "{damaged timer";
+  await corruptTimer(page, damaged);
   await page.reload();
   const warning = page.locator("#local-label");
   await expect(warning).toContainText("Nie można odczytać zapisu Klasowni");
   await backup.click();
-  expect(await downloadContents(page, "Pobierz uszkodzony zapis")).toBe(damaged);
+  const recovery = JSON.parse(await downloadContents(page, "Pobierz uszkodzony zapis"));
+  expect(recovery.documents).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ key: "timer", contents: damaged }),
+      expect.objectContaining({ key: "cabinet:fractions" }),
+    ]),
+  );
   await close.click();
 
   await upload(page, goodCopy);
