@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 namespace Klasownia.Api;
@@ -5,4 +7,24 @@ namespace Klasownia.Api;
 internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> options) : DbContext(options)
 {
     public DbSet<Workspace> Workspaces => Set<Workspace>();
+    public DbSet<WorkspaceDocument> Documents => Set<WorkspaceDocument>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<WorkspaceDocument>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
+    }
+
+    /// <summary>Verify every workspace envelope, without loading document contents.</summary>
+    public async Task VerifyKeysAsync(IDataProtectionProvider provider)
+    {
+        if (await Documents.AnyAsync(d => !Workspaces.Any(w => w.Id == d.WorkspaceId && w.WrappedKey != null)))
+        {
+            throw new CryptographicException("Missing workspace key for stored documents.");
+        }
+
+        await foreach (var workspace in Workspaces.AsNoTracking().Where(w => w.WrappedKey != null).AsAsyncEnumerable())
+        {
+            using var key = workspace.OpenKey(provider);
+        }
+    }
 }

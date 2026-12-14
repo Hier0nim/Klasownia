@@ -1,8 +1,19 @@
 using System.Data.Common;
 using Klasownia.Api;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+var keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (string.IsNullOrWhiteSpace(keysPath) || !Directory.Exists(keysPath))
+{
+    throw new InvalidOperationException("DataProtection:KeysPath must point to an existing directory.");
+}
+
+builder.Services.AddDataProtection()
+    .SetApplicationName("Klasownia")
+    .PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+
 builder.Services.AddDbContext<KlasowniaDbContext>(options =>
 {
     var connectionString = builder.Configuration.GetConnectionString("Klasownia");
@@ -27,6 +38,9 @@ await using (var scope = app.Services.CreateAsyncScope())
     {
         throw new InvalidOperationException("SQLite could not enable WAL mode.");
     }
+
+    var provider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+    await db.VerifyKeysAsync(provider);
 }
 
 app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancellationToken) =>

@@ -15,18 +15,19 @@
 
 ## Run the API
 
-Use the .NET 10 SDK from `global.json` or enter `devenv shell` for both
-.NET and Node 24. From the repo root, choose a writable SQLite file:
+From the repo root in `devenv shell`:
 
 ```sh
+export DataProtection__KeysPath="$HOME/.local/share/klasownia/keys"
+mkdir -p -m 700 "$DataProtection__KeysPath"
 export ConnectionStrings__Klasownia="Data Source=$PWD/apps/api/src/klasownia.db"
 dotnet run --project apps/api/src
 ```
 
-The API applies EF Core migrations and enables SQLite WAL mode before it
-accepts requests. Startup fails if the connection string is missing or either
-step fails. Request `/api/health` at the URL the API prints. It should return
-`Healthy` when the API can query the workspace table.
+`/api/health` should return `Healthy`.
+
+Keep the key folder private. Back it up separately from the database, including
+old keys. If you lose a key, you lose access to the documents it protects.
 
 ## Checks
 

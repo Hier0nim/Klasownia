@@ -1,14 +1,25 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Klasownia.Api.Tests;
 
 public sealed class DatabaseStartupTests : IDisposable
 {
+    private const string Secret = "Synthetic teaching payload 04c91";
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory();
+    private string KeysPath => _directory.CreateSubdirectory("keys").FullName;
     private string ConnectionString => new SqliteConnectionStringBuilder
     {
         DataSource = Path.Combine(_directory.FullName, "test.db"),
@@ -49,7 +60,7 @@ public sealed class DatabaseStartupTests : IDisposable
     public async Task ConflictingSchemaStopsStartupAndPreservesExistingDataAsync()
     {
         Execute("CREATE TABLE Workspaces (Legacy TEXT); INSERT INTO Workspaces VALUES ('keep');");
-        await using var factory = new ApiFactory(ConnectionString);
+        await using var factory = new ApiFactory(ConnectionString, KeysPath);
 
         var error = Assert.Throws<SqliteException>(() => factory.CreateClient());
 
@@ -61,7 +72,7 @@ public sealed class DatabaseStartupTests : IDisposable
     [Fact]
     public async Task MissingConfigurationStopsStartupAsync()
     {
-        await using var factory = new ApiFactory("");
+        await using var factory = new ApiFactory("", KeysPath);
         var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
         Assert.Contains("ConnectionStrings:Klasownia", error.Message);
     }
@@ -69,7 +80,7 @@ public sealed class DatabaseStartupTests : IDisposable
     [Fact]
     public async Task UnsupportedWalStopsStartupAsync()
     {
-        await using var factory = new ApiFactory("Data Source=:memory:;Pooling=False");
+        await using var factory = new ApiFactory("Data Source=:memory:;Pooling=False", KeysPath);
         var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
         Assert.Contains("WAL", error.Message);
     }
@@ -77,7 +88,7 @@ public sealed class DatabaseStartupTests : IDisposable
     [Fact]
     public async Task HealthReturnsUnavailableWithoutDatabaseDetailsAsync()
     {
-        await using var factory = new ApiFactory(ConnectionString);
+        await using var factory = new ApiFactory(ConnectionString, KeysPath);
         using var client = factory.CreateClient();
         Execute("DROP TABLE Workspaces;");
 
@@ -88,9 +99,169 @@ public sealed class DatabaseStartupTests : IDisposable
         Assert.Empty(await response.Content.ReadAsStringAsync(token));
     }
 
+    [Fact]
+    public async Task InitialMigrationWithWorkspaceUpgradesWithoutLosingMetadataAsync()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var options = new DbContextOptionsBuilder<KlasowniaDbContext>().UseSqlite(ConnectionString).Options;
+        await using (var db = new KlasowniaDbContext(options))
+        {
+            await db.GetService<IMigrator>().MigrateAsync("20261214164758_InitialWorkspace", token);
+        }
+        Execute("""
+            INSERT INTO Workspaces (Id, Generation, CreatedAt) VALUES
+                ('F721206A-AEB7-4E16-A4FB-472CA3241FA3', 7, '2026-01-01 12:00:00+00:00');
+            """);
+
+        await StartAndCheckHealthAsync();
+
+        Assert.Equal(1L, Execute("""
+            SELECT COUNT(*) FROM Workspaces WHERE Id = 'F721206A-AEB7-4E16-A4FB-472CA3241FA3'
+                AND Generation = 7 AND CreatedAt = '2026-01-01 12:00:00+00:00' AND WrappedKey IS NULL;
+            """));
+
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath))
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+            var workspace = await db.Workspaces.SingleAsync(token);
+            var payload = Encoding.UTF8.GetBytes(Secret);
+            db.Documents.Add(new WorkspaceDocument(workspace, keys, "timer", payload));
+            db.Documents.Add(new WorkspaceDocument(workspace, keys, "class:demo", payload));
+            await db.SaveChangesAsync(token);
+        }
+
+        await using var restarted = new ApiFactory(ConnectionString, KeysPath);
+        await AssertReadableAsync(restarted, "class:demo", "timer");
+    }
+
+    [Fact]
+    public async Task MissingKeyConfigurationStopsStartupAsync()
+    {
+        await using var factory = new ApiFactory(ConnectionString, "");
+        var error = Assert.Throws<InvalidOperationException>(() => factory.CreateClient());
+        Assert.Contains("DataProtection:KeysPath", error.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingOrUnrelatedRingFailsWithoutChangingDocumentsAsync(bool unrelated)
+    {
+        var log = new TestLog();
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath, log))
+        {
+            await SaveDocumentAsync(factory);
+        }
+
+        var stored = Assert.IsType<byte[]>(Execute("SELECT Ciphertext FROM Documents;"));
+        Assert.DoesNotContain(Secret, Encoding.UTF8.GetString(stored));
+        var file = await File.ReadAllBytesAsync(Path.Combine(_directory.FullName, "test.db"), TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(Secret, Encoding.UTF8.GetString(file));
+        var envelope = Assert.IsType<byte[]>(Execute("SELECT WrappedKey FROM Workspaces;"));
+        var otherKeys = _directory.CreateSubdirectory("other");
+        if (unrelated)
+        {
+            DataProtectionProvider.Create(otherKeys).CreateProtector("test").Protect("unrelated");
+        }
+
+        await using (var factory = new ApiFactory(ConnectionString, otherKeys.FullName, log))
+        {
+            Assert.ThrowsAny<CryptographicException>(() => factory.CreateClient());
+        }
+
+        Assert.Equal(envelope, Assert.IsType<byte[]>(Execute("SELECT WrappedKey FROM Workspaces;")));
+        Assert.Equal(stored, Assert.IsType<byte[]>(Execute("SELECT Ciphertext FROM Documents;")));
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath, log))
+        {
+            await AssertReadableAsync(factory, "gramy:initial");
+        }
+        Assert.NotEmpty(log.Messages);
+        Assert.DoesNotContain(log.Messages, message => message.Contains(Secret));
+    }
+
+    [Fact]
+    public async Task LosingOnlyTheNewerKeyBlocksStartupUntilRestoredAsync()
+    {
+        Guid newerKey;
+        await using (var first = new ApiFactory(ConnectionString, KeysPath))
+        {
+            await SaveDocumentAsync(first);
+            var manager = first.Services.GetRequiredService<IKeyManager>();
+            Assert.Single(manager.GetAllKeys());
+            var now = DateTimeOffset.UtcNow;
+            newerKey = manager.CreateNewKey(now, now.AddDays(90)).KeyId;
+        }
+
+        await using (var second = new ApiFactory(ConnectionString, KeysPath))
+        {
+            await SaveDocumentAsync(second);
+            await AssertReadableAsync(second, "gramy:initial", "gramy:initial");
+        }
+        const string query = """
+            SELECT group_concat(hex(WrappedKey) || hex(Nonce) || hex(Tag) || hex(Ciphertext) ORDER BY WorkspaceId)
+            FROM Workspaces JOIN Documents ON Workspaces.Id = WorkspaceId;
+            """;
+        var before = Assert.IsType<string>(Execute(query));
+        var keyFile = Path.Combine(KeysPath, $"key-{newerKey}.xml");
+        var backup = Path.Combine(_directory.FullName, "backup.xml");
+        File.Move(keyFile, backup);
+        Assert.Single(Directory.GetFiles(KeysPath, "key-*.xml"));
+        await using (var broken = new ApiFactory(ConnectionString, KeysPath))
+        {
+            Assert.ThrowsAny<CryptographicException>(() => broken.CreateClient());
+        }
+
+        File.Move(backup, keyFile);
+        await using var restored = new ApiFactory(ConnectionString, KeysPath);
+        await AssertReadableAsync(restored, "gramy:initial", "gramy:initial");
+        Assert.Equal(before, Execute(query));
+    }
+
+    [Fact]
+    public async Task MissingEnvelopeWithStoredDocumentCannotBeReplacedAsync()
+    {
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath))
+        {
+            await SaveDocumentAsync(factory);
+        }
+        Execute("UPDATE Workspaces SET WrappedKey = NULL;");
+
+        await using var broken = new ApiFactory(ConnectionString, KeysPath);
+        Assert.ThrowsAny<CryptographicException>(() => broken.CreateClient());
+        Assert.Equal(DBNull.Value, Execute("SELECT WrappedKey FROM Workspaces;"));
+    }
+
+    private static async Task SaveDocumentAsync(ApiFactory factory)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+        var workspace = new Workspace(Guid.NewGuid()) { CreatedAt = DateTimeOffset.UtcNow };
+        db.Workspaces.Add(workspace);
+        db.Documents.Add(new WorkspaceDocument(workspace, keys, "gramy:initial", Encoding.UTF8.GetBytes(Secret)));
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static async Task AssertReadableAsync(ApiFactory factory, params string[] expectedKeys)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+        var token = TestContext.Current.CancellationToken;
+        var workspaces = await db.Workspaces.ToDictionaryAsync(w => w.Id, token);
+        var documents = await db.Documents.ToListAsync(token);
+        Assert.Equal(expectedKeys, documents.Select(document => document.Key).Order(StringComparer.Ordinal));
+        foreach (var document in documents)
+        {
+            Assert.Equal(Encoding.UTF8.GetBytes(Secret), document.Read(workspaces[document.WorkspaceId], keys));
+        }
+    }
+
     private async Task StartAndCheckHealthAsync()
     {
-        await using var factory = new ApiFactory(ConnectionString);
+        await using var factory = new ApiFactory(ConnectionString, KeysPath);
         using var client = factory.CreateClient();
         var status = await client.GetStringAsync("/api/health", TestContext.Current.CancellationToken);
         Assert.Equal("Healthy", status);
@@ -105,9 +276,16 @@ public sealed class DatabaseStartupTests : IDisposable
         return command.ExecuteScalar();
     }
 
-    private sealed class ApiFactory(string connectionString) : WebApplicationFactory<Program>
+    private sealed class ApiFactory(string connectionString, string keysPath, TestLog? log = null) : WebApplicationFactory<Program>
     {
-        protected override void ConfigureWebHost(IWebHostBuilder builder) =>
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
             builder.UseSetting("ConnectionStrings:Klasownia", connectionString);
+            builder.UseSetting("DataProtection:KeysPath", keysPath);
+            if (log is not null)
+            {
+                builder.ConfigureLogging(logging => logging.AddProvider(log));
+            }
+        }
     }
 }
