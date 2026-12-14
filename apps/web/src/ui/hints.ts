@@ -5,6 +5,7 @@ export function installHints(root: Document) {
   const hint = root.createElement("div");
   hint.className = "action-hint";
   hint.id = "action-hint";
+  hint.dataset.testid = "action-hint";
   hint.setAttribute("popover", "manual");
   hint.setAttribute("role", "tooltip");
   root.body.append(hint);
@@ -55,6 +56,8 @@ export function installHints(root: Document) {
     }
     const target = event.target instanceof Element ? event.target.closest("[data-hint]") : null;
     if (!(target instanceof HTMLElement)) return;
+    // A tap can focus a button after pointerover. Only keyboard focus should arm a hint.
+    if (event instanceof FocusEvent && !target.matches(":focus-visible")) return;
     if (target === owner || target === pending) {
       clearTimeout(leaveDelay);
       return;
