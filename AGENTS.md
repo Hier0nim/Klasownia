@@ -3,6 +3,7 @@
 Use the [repo map](docs/development.md#repo-map) to find the code.
 Follow the [web guide](apps/web/AGENTS.md) or [API guide](apps/api/AGENTS.md)
 for the app you change. Both apps use the same [testing policy](docs/testing.md).
+Follow the [writing rules](docs/AGENTS.md) when editing docs.
 
 - Use strict TypeScript.
 - Document public contracts and details the types don't explain, such as
