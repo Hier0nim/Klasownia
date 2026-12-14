@@ -53,9 +53,17 @@ Under `apps/web/tests/browser/`, group files by role:
   without assertions.
 
 Expose only domain actions and assertion methods. Keep locators private.
-Prefer roles and accessible names or labels. Use `getByTestId()` for stable
-hooks. Use only Playwright's `expect`. Await locator assertions inside page
-or component methods. Assert on returned values in the spec.
+Use only Playwright's `expect`. Await locator assertions inside page or
+component methods. Assert on returned values in the spec.
+
+Give every component used in browser tests a stable kebab-case `data-testid`.
+Locate it only with `getByTestId()`, never by label, role, text or CSS. Scope
+controls to their widget root. To distinguish repeated items, filter a named
+field by fixture data, not UI copy. Keep personal data and positions out of
+test IDs. Never use them for styling.
+
+Check behavior, not wording. Assert visibility, focus, enabled state, counts
+and fixture values. Do not assert literal labels or fixed UI copy.
 
 For example, `restoreBackup` selects the file, checks the confirmation, accepts
 it and waits for the reload. The spec checks what the teacher sees:
