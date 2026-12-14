@@ -1,7 +1,8 @@
 # Working on Klasownia
 
 Use the [repo map](docs/development.md#repo-map) to find the code.
-For changes in `apps/web`, follow the [web guide](apps/web/AGENTS.md).
+Follow the [web guide](apps/web/AGENTS.md) or [API guide](apps/api/AGENTS.md)
+for the app you change. Both apps use the same [testing policy](docs/testing.md).
 
 - Use strict TypeScript.
 - Document public contracts and details the types don't explain, such as
