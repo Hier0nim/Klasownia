@@ -19,6 +19,17 @@ export class LosikPage {
     await this.page.goto("/school/#/losik");
   }
 
+  async switchToQueueByKeyboard() {
+    const single = this.page.getByTestId("picker-mode-single");
+    await expect(single).toBeChecked();
+    await single.press("ArrowRight");
+  }
+
+  async expectQueueMode() {
+    await expect(this.page.getByTestId("picker-mode-queue")).toBeChecked();
+    await expect(this.page.getByTestId("draw-queue")).toBeVisible();
+  }
+
   async expectNoWinner() {
     await expect(this.winner).toHaveCount(0);
   }

@@ -569,33 +569,6 @@ test("locker turns keep keyboard focus as queue actions change and render pupil 
   await expect(winner).toHaveText("Koniec kolejki");
 });
 
-test("shared dialogs still validate and return focus at phone width", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/school/#/gramy");
-  const teams = page.getByRole("button", { name: "Dodaj drużyny", exact: true });
-  await teams.press("Enter");
-  await expect(page.getByRole("dialog", { name: "Edytuj drużyny" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(teams).toBeFocused();
-
-  const backup = page.getByRole("button", { name: "Kopia zapasowa", exact: true });
-  await backup.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Kopia zapasowa" });
-  await dialog.locator("input[type=file]").setInputFiles({
-    name: "broken.json",
-    mimeType: "application/json",
-    buffer: Buffer.from("{"),
-  });
-  await expect(dialog.getByRole("status")).toContainText("Nie można odczytać pliku");
-  await page.keyboard.press("Escape");
-  await expect(backup).toBeFocused();
-
-  await page.goto("/school/#/losik");
-  await page.getByRole("radio", { name: "Jedna osoba" }).press("ArrowRight");
-  await expect(page.getByRole("radio", { name: "Kolejka" })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Ułóż kolejkę", exact: true })).toBeVisible();
-});
-
 test("a locker opening keeps the pupil queue until its set is deleted", async ({ page }) => {
   await seed(page);
   await page.goto("/school/#/ocenomat");
@@ -635,23 +608,4 @@ test("a locker opening keeps the pupil queue until its set is deleted", async ({
   expect(exported.ocenomat.machines).toEqual([]);
   expect(exported.workspace?.lockerSessions).toEqual({});
   expect(exported.workspace?.classes.map((entry) => entry.name)).toContain("7B · przykład");
-});
-
-test("keeps action hints open on hover and dismisses them with Escape", async ({ page }) => {
-  await page.goto("/school/#/cyk");
-  const board = page.getByRole("button", { name: "Na tablicę", exact: true });
-  const hint = page.getByRole("tooltip");
-  await board.hover();
-  await expect(hint).toBeVisible();
-  await hint.hover();
-  await expect(hint).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(hint).not.toBeVisible();
-  await page.mouse.move(1, 1);
-  await board.focus();
-  await expect(hint).toBeVisible();
-  await expect(board).toHaveAccessibleDescription("Pokaż na pełnym ekranie");
-  await page.keyboard.press("Escape");
-  await expect(board).toBeFocused();
-  await expect(board).not.toHaveAccessibleDescription("Pokaż na pełnym ekranie");
 });

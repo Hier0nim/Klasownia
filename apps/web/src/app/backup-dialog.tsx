@@ -200,7 +200,7 @@ export function BackupControl(props: {
                 </Button>
               </>
             )}
-            <p role="status" hidden={!message()}>
+            <p role="status" data-testid="backup-status" hidden={!message()}>
               {message()}
             </p>
             <input

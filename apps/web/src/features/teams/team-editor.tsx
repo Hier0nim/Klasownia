@@ -273,6 +273,7 @@ function TeamEditor(props: TeamEditorProps) {
                           type="button"
                           class="team-icon-action kl-focus"
                           id={"rename-" + index()}
+                          data-testid="team-editor-rename"
                           data-hint="Zmień nazwę drużyny"
                           aria-label={"Zmień nazwę: " + team.name}
                           onClick={() => openField(index(), false)}

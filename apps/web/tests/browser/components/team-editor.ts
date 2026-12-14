@@ -1,4 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
+import { ActionHint } from "./action-hint.ts";
 
 /** Team positions are zero-based and shift when an empty team is removed. */
 export class TeamEditor {
@@ -57,6 +58,27 @@ export class TeamEditor {
     for (const [index, members] of teams.entries()) {
       await expect(this.cards.nth(index).getByTestId("team-editor-member")).toHaveText(members);
     }
+  }
+
+  async focusRenameByKeyboard() {
+    await expect(this.root).toBeVisible();
+    await this.root.getByTestId("dialog-heading").press("Tab");
+    const rename = this.cards.first().getByTestId("team-editor-rename");
+    await expect(rename).toBeFocused();
+    const hint = new ActionHint(rename);
+    await hint.expectVisible();
+    return hint;
+  }
+
+  async expectOpen() {
+    await expect(this.root).toBeVisible();
+    await expect(this.root).toHaveJSProperty("open", true);
+  }
+
+  async closeByEscape() {
+    await this.root.page().keyboard.press("Escape");
+    await expect(this.root).toBeHidden();
+    await expect(this.root).toHaveJSProperty("open", false);
   }
 
   async cancel() {

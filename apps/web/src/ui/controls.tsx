@@ -77,6 +77,7 @@ export function BoardButton(
     <Button
       variant="text"
       class={["board-control", props.class]}
+      data-testid={props.exit ? "board-exit" : "board-enter"}
       data-action={props["data-action"]}
       title={props.exit ? "Wróć do widoku nauczyciela" : "Pokaż na pełnym ekranie"}
     >
@@ -102,6 +103,7 @@ export function Segmented<T extends string>(props: {
           <label>
             <input
               id={props.name + "-" + option.value}
+              data-testid={props.name + "-" + option.value}
               type="radio"
               name={props.name}
               value={option.value}

@@ -94,7 +94,12 @@ export function Picker(
                     </Button>
                   </>
                 ) : (
-                  <Button variant="primary" data-action="draw-queue" disabled={!props.count}>
+                  <Button
+                    variant="primary"
+                    data-action="draw-queue"
+                    data-testid="draw-queue"
+                    disabled={!props.count}
+                  >
                     {done() ? "Ułóż nową kolejkę" : "Ułóż kolejkę"}
                   </Button>
                 )

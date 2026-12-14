@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { ActionHint } from "../components/action-hint.ts";
 import { BackupDialog } from "../components/backup-dialog.ts";
 
 /** Theme and backups belong to the whole workspace. */
@@ -29,6 +30,20 @@ export class WorkspacePage {
 
   async expectTheme(theme: "dark" | "light") {
     await expect(this.page.locator("html")).toHaveAttribute("data-theme", theme);
+  }
+
+  async openBackupByKeyboard() {
+    await this.page.getByTestId("backup-open").press("Enter");
+    return new BackupDialog(this.page);
+  }
+
+  async expectBackupFocused() {
+    await expect(this.page.getByTestId("backup-open")).toBeFocused();
+  }
+
+  async openTimerForBoard() {
+    await this.page.goto("/school/#/cyk");
+    return new ActionHint(this.page.getByTestId("page-heading-cyk").getByTestId("board-enter"));
   }
 
   private async openBackup() {

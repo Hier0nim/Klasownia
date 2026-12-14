@@ -63,6 +63,15 @@ export class GramyPage {
     return new TeamEditor(this.page.getByTestId("workspace-dialog"));
   }
 
+  async editTeamsByKeyboard() {
+    await this.page.getByTestId("game-edit-teams").press("Enter");
+    return new TeamEditor(this.page.getByTestId("workspace-dialog"));
+  }
+
+  async expectEditTeamsFocused() {
+    await expect(this.page.getByTestId("game-edit-teams")).toBeFocused();
+  }
+
   async startGame() {
     await this.page.getByTestId("game-start").click();
     return this.followFirstCourt();

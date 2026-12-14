@@ -26,7 +26,7 @@ export function PageHeading(props: {
 }) {
   const [name, description] = tools[props.tool];
   return (
-    <header class="page-head">
+    <header class="page-head" data-testid={"page-heading-" + props.tool}>
       <ToolMark class="app-icon" tool={props.tool} />
       <div class="page-context">
         <h1 class="kl-title" id={props.headingId} tabindex={props.headingId ? "-1" : undefined}>
