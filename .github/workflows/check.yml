@@ -42,6 +42,7 @@ jobs:
           npm ci
           npm run check
           npm run build
+          scripts/check-api.sh
 
       - name: Save static build
         if: inputs.save-artifact

@@ -10,13 +10,23 @@
 | [`apps/web/src/theme/`](../apps/web/src/theme/)       | CSS tokens and base styles                 |
 | [`apps/web/public/`](../apps/web/public/)             | Static assets and third-party notices      |
 | [`apps/web/tests/`](../apps/web/tests/)               | Node and Playwright tests                  |
+| [`apps/api/src/`](../apps/api/src/)                   | ASP.NET Core Minimal API                   |
+| [`apps/api/tests/`](../apps/api/tests/)               | xUnit v3 API tests                         |
+
+## Run the API
+
+Use the .NET 10 SDK from `global.json` or enter `devenv shell` for both
+.NET and Node 24. From the repo root, run `dotnet run --project apps/api/src`.
+Request `/api/health` at the URL the API prints. It should return `Healthy`.
 
 ## Checks
 
 From the repo root, run `npm test`, `npm run check`, and `npm run build`.
 `npm run check` checks formatting and TypeScript and runs the Node tests.
 Run `npm run format` to apply the formatter.
-[CI](../.github/workflows/check.yml) runs `check` and `build`.
+
+Run `scripts/check-api.sh` from the root to restore local tools and packages,
+build with warnings as errors, verify C# formatting and run the API tests.
 
 `npm run test:browser` builds the site and tests it under `/school/` in
 Chromium and Firefox. Run `npx playwright install chromium firefox` or set
@@ -27,8 +37,9 @@ with `git config --local core.hooksPath .githooks`. Linked worktrees share
 this setting.
 
 The pre-commit hook checks staged changes for whitespace and formatting errors.
-The pre-push hook runs `npm run check` and `npm run build` in the current
-worktree. CI remains authoritative.
+The pre-push hook and [CI](../.github/workflows/check.yml) run `npm run check`,
+`npm run build` and `scripts/check-api.sh`. Run `scripts/test-hooks.sh` after
+`npm ci` to test the hooks in a disposable worktree.
 
 ## Commits and pull requests
 

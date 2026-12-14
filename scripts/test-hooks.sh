@@ -4,7 +4,7 @@ set -eu
 root=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-unset $(git rev-parse --local-env-vars)
+while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 git clone -q --no-checkout --no-hardlinks . "$tmp/repo"
@@ -47,18 +47,36 @@ printf 'trailing space \n' > sample.unknown
 git add sample.unknown
 check_commit fail
 
-# Stub npm to check command order and stop on failure without building the app.
+# Exercise the current API script even before it appears in the cloned HEAD.
+cp "$root/scripts/check-api.sh" scripts/
 cat > ../npm <<'STUB'
 #!/bin/sh
-echo "$*" >> ../calls
-[ "$2" != "$FAIL" ]
+command="${0##*/} $*"
+echo "$command" >> ../calls
+[ "$command" != "$FAIL" ]
 STUB
 chmod +x ../npm
+ln -s npm ../dotnet
 export PATH="$tmp:$PATH"
-FAIL= "$root/.githooks/pre-push"
-printf 'run check\nrun build\n' | cmp ../calls -
-: > ../calls
-if FAIL=check "$root/.githooks/pre-push"; then exit 1; fi
-printf 'run check\n' | cmp ../calls -
+
+commands=(
+  'npm run check'
+  'npm run build'
+  'dotnet tool restore'
+  'dotnet restore'
+  'dotnet build --no-restore -warnaserror'
+  'dotnet format --verify-no-changes --severity warn --no-restore'
+  'dotnet test --no-build'
+)
+FAIL="" "$root/.githooks/pre-push"
+printf '%s\n' "${commands[@]}" | cmp ../calls -
+
+# Each failure must stop the hook before it runs another command.
+for command in "${commands[@]}"; do
+  echo "$command" >> ../expected
+  : > ../calls
+  if FAIL="$command" "$root/.githooks/pre-push"; then exit 1; fi
+  cmp ../expected ../calls
+done
 cmp ../config ../repo/.git/config
 echo 'Hook tests passed.'
