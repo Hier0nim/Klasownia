@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Klasownia.Api;
+using Klasownia.Api.Auth;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -25,6 +26,9 @@ builder.Services.AddDbContext<KlasowniaDbContext>(options =>
     options.UseSqlite(connectionString);
 });
 
+var webOrigin = builder.Configuration["WebOrigin"] ?? "https://klasownia.pl";
+builder.Services.AddBrowserAccess(webOrigin);
+
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
 {
@@ -43,6 +47,8 @@ await using (var scope = app.Services.CreateAsyncScope())
     await db.VerifyKeysAsync(provider);
 }
 
+app.UseBrowserAccess(webOrigin);
+app.MapDeviceEndpoints();
 app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancellationToken) =>
 {
     try
@@ -54,7 +60,7 @@ app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancel
     {
         return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
-});
+}).ShortCircuit();
 app.Run();
 
 // Expose the entry point to WebApplicationFactory in the test project.

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Klasownia.Api.Auth;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -8,10 +9,12 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
 {
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<WorkspaceDocument> Documents => Set<WorkspaceDocument>();
+    public DbSet<DeviceSession> DeviceSessions => Set<DeviceSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<WorkspaceDocument>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
+        modelBuilder.Entity<DeviceSession>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
     }
 
     /// <summary>Verify every workspace envelope, without loading document contents.</summary>

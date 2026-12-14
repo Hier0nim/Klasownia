@@ -17,6 +17,25 @@ namespace Klasownia.Api.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
+            modelBuilder.Entity("Klasownia.Api.Auth.DeviceSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("DeviceSessions");
+                });
+
             modelBuilder.Entity("Klasownia.Api.Workspace", b =>
                 {
                     b.Property<Guid>("Id")
@@ -60,6 +79,15 @@ namespace Klasownia.Api.Migrations
                     b.HasKey("WorkspaceId", "Key");
 
                     b.ToTable("Documents");
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Auth.DeviceSession", b =>
+                {
+                    b.HasOne("Klasownia.Api.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Klasownia.Api.WorkspaceDocument", b =>

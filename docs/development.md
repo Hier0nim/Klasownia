@@ -26,6 +26,14 @@ dotnet run --project apps/api/src
 
 `/api/health` should return `Healthy`.
 
+The API requires HTTPS for device requests. If a proxy terminates TLS, set
+`KnownProxy` to its IP address. Only that proxy may send `X-Forwarded-Proto`.
+
+`WebOrigin` defaults to `https://klasownia.pl`. For local tests, set it to the
+exact HTTPS origin of the web app, such as `https://localhost:5173`. Include
+credentials on requests to the API. Fetch `GET /api/auth/csrf` before writing
+and after each identity change. Send the returned `token` in `X-CSRF-Token`.
+
 Keep the key folder private. Back it up separately from the database, including
 old keys. If you lose a key, you lose access to the documents it protects.
 

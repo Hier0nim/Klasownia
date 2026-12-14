@@ -20,8 +20,8 @@
 
 ## Persistence and secrets
 
-- When adding SQLite, apply EF migrations automatically at startup with
-  `Database.MigrateAsync()` before serving requests. Do not use `EnsureCreated`.
+- Run `Database.MigrateAsync()` at startup before serving requests.
+  Do not use `EnsureCreated`.
 - Test migrations against isolated temporary SQLite files. Cover both fresh
   databases and upgrades with existing data. Never use a developer database.
 - Keep secrets in environment variables or .NET user secrets. Never commit or
