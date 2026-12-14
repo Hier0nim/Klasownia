@@ -1,8 +1,46 @@
+using System.Data.Common;
+using Klasownia.Api;
+using Microsoft.EntityFrameworkCore;
+
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddHealthChecks();
+builder.Services.AddDbContext<KlasowniaDbContext>(options =>
+{
+    var connectionString = builder.Configuration.GetConnectionString("Klasownia");
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException("ConnectionStrings:Klasownia is required.");
+    }
+
+    options.UseSqlite(connectionString);
+});
 
 var app = builder.Build();
-app.MapHealthChecks("/api/health");
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+    await db.Database.MigrateAsync();
+
+    await db.Database.OpenConnectionAsync();
+    await using var command = db.Database.GetDbConnection().CreateCommand();
+    command.CommandText = "PRAGMA journal_mode=WAL;";
+    if (await command.ExecuteScalarAsync() is not "wal")
+    {
+        throw new InvalidOperationException("SQLite could not enable WAL mode.");
+    }
+}
+
+app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        await db.Workspaces.AnyAsync(cancellationToken);
+        return Results.Text("Healthy");
+    }
+    catch (DbException)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+});
 app.Run();
 
 // Expose the entry point to WebApplicationFactory in the test project.

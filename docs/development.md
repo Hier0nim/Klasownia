@@ -16,8 +16,17 @@
 ## Run the API
 
 Use the .NET 10 SDK from `global.json` or enter `devenv shell` for both
-.NET and Node 24. From the repo root, run `dotnet run --project apps/api/src`.
-Request `/api/health` at the URL the API prints. It should return `Healthy`.
+.NET and Node 24. From the repo root, choose a writable SQLite file:
+
+```sh
+export ConnectionStrings__Klasownia="Data Source=$PWD/apps/api/src/klasownia.db"
+dotnet run --project apps/api/src
+```
+
+The API applies EF Core migrations and enables SQLite WAL mode before it
+accepts requests. Startup fails if the connection string is missing or either
+step fails. Request `/api/health` at the URL the API prints. It should return
+`Healthy` when the API can query the workspace table.
 
 ## Checks
 
