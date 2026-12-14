@@ -27,7 +27,8 @@ dotnet run --project apps/api/src
 `/api/health` should return `Healthy`.
 
 The API requires HTTPS for device requests. If a proxy terminates TLS, set
-`KnownProxy` to its IP address. Only that proxy may send `X-Forwarded-Proto`.
+`KnownProxy` to its IP address. The API trusts only that proxy for the scheme
+(`X-Forwarded-Proto`) and client IP (`X-Forwarded-For`) used for rate limits.
 
 `WebOrigin` defaults to `https://klasownia.pl`. For local tests, set it to the
 exact HTTPS origin of the web app, such as `https://localhost:5173`. Include

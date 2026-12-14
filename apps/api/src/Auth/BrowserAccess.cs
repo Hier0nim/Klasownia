@@ -8,6 +8,7 @@ namespace Klasownia.Api.Auth;
 internal static class BrowserAccess
 {
     private const string CsrfHeader = "X-CSRF-Token";
+    internal const string CsrfCookie = "__Host-Klasownia-CSRF";
 
     public static void AddBrowserAccess(this IServiceCollection services, string webOrigin)
     {
@@ -35,7 +36,7 @@ internal static class BrowserAccess
         services.AddAuthorization();
         services.AddAntiforgery(options =>
         {
-            options.Cookie = HostCookie("__Host-Klasownia-CSRF");
+            options.Cookie = HostCookie(CsrfCookie);
             options.HeaderName = CsrfHeader;
             options.SuppressReadingTokenFromFormBody = true;
         });
@@ -55,7 +56,10 @@ internal static class BrowserAccess
     {
         if (app.Configuration["KnownProxy"] is { } proxy)
         {
-            var options = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedProto };
+            var options = new ForwardedHeadersOptions
+            {
+                ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedFor,
+            };
             options.KnownIPNetworks.Clear();
             options.KnownProxies.Clear();
             options.KnownProxies.Add(IPAddress.Parse(proxy));

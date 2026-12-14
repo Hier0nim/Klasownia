@@ -10,9 +10,11 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<WorkspaceDocument> Documents => Set<WorkspaceDocument>();
     public DbSet<DeviceSession> DeviceSessions => Set<DeviceSession>();
+    public DbSet<Pairing> Pairings => Set<Pairing>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<Pairing>().HasOne(p => p.ApprovedBy).WithMany().OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<WorkspaceDocument>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
         modelBuilder.Entity<DeviceSession>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
     }

@@ -40,6 +40,8 @@ internal static class DeviceEndpoints
         if (id == current.Id)
         {
             await context.SignOutAsync();
+            // Start the next anonymous pairing with a fresh browser binding.
+            context.Response.Cookies.Delete(BrowserAccess.CsrfCookie, new CookieOptions { Secure = true, Path = "/" });
         }
         return Results.NoContent();
     }

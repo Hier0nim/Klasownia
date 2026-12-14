@@ -14,7 +14,7 @@ using Xunit;
 
 namespace Klasownia.Api.Tests;
 
-public sealed class DeviceSessionTests : IAsyncDisposable
+public sealed partial class DeviceSessionTests : IAsyncDisposable
 {
     private const string WebOrigin = "https://klasownia.pl";
     private const string Devices = "/api/auth/devices";
@@ -32,7 +32,7 @@ public sealed class DeviceSessionTests : IAsyncDisposable
     }
 
     private ApiFactory CreateFactory() => new($"Data Source={_directory.FullName}/test.db;Pooling=False",
-        _directory.CreateSubdirectory("keys").FullName, _log);
+        _directory.CreateSubdirectory("keys").FullName, _log, _clock);
 
     public async ValueTask DisposeAsync()
     {
@@ -158,9 +158,9 @@ public sealed class DeviceSessionTests : IAsyncDisposable
         client.DefaultRequestHeaders.Add(CsrfHeader, token);
         using var logout = await client.PostAsync(Logout, null, Token);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
-        var cleared = SetCookieHeaderValue.Parse(logout.Headers.GetValues("Set-Cookie").Single());
-        Assert.Equal(cookie.Name, cleared.Name);
-        Assert.True(cleared.Expires < DateTimeOffset.UtcNow);
+        var cleared = logout.Headers.GetValues("Set-Cookie").Select(value => SetCookieHeaderValue.Parse(value)).ToArray();
+        Assert.Contains(cleared, c => c.Name == cookie.Name && c.Expires < DateTimeOffset.UtcNow);
+        Assert.Contains(cleared, c => c.Name == csrfCookie.Name && c.Expires < DateTimeOffset.UtcNow);
 
         using var replay = Client(cookie);
         using var denied = await replay.GetAsync(Devices, Token);
@@ -278,25 +278,33 @@ public sealed class DeviceSessionTests : IAsyncDisposable
         var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         context.Request.Scheme = Api.Scheme;
         var sessions = scope.ServiceProvider.GetRequiredService<DeviceSessions>();
-        var options = scope.ServiceProvider.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+        FailNextSignIn(failCommit);
+        var expected = failCommit ? typeof(SqliteException) : typeof(InvalidOperationException);
+        await Assert.ThrowsAsync(expected, () => sessions.TrySignInAsync(context, workspace, Token));
+        Assert.Equal(0, context.Response.Headers.SetCookie.Count);
+        Assert.False(await db.DeviceSessions.AnyAsync(Token));
+    }
+
+    private void FailNextSignIn(bool failCommit)
+    {
+        var options = _factory.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
             .Get(CookieAuthenticationDefaults.AuthenticationScheme);
-        options.Events.OnSignedIn = async _ =>
+        var original = options.Events.OnSignedIn;
+        options.Events.OnSignedIn = async signedIn =>
         {
-            Assert.Equal(1, context.Response.Headers.SetCookie.Count);
+            options.Events.OnSignedIn = original;
+            Assert.Equal(1, signedIn.Response.Headers.SetCookie.Count);
             if (!failCommit)
             {
                 throw new InvalidOperationException("Synthetic cookie failure");
             }
+            var db = signedIn.HttpContext.RequestServices.GetRequiredService<KlasowniaDbContext>();
             // Defer this foreign-key violation to the SQLite commit.
             await db.Database.ExecuteSqlRawAsync("""
                 PRAGMA defer_foreign_keys=ON;
                 UPDATE DeviceSessions SET WorkspaceId='missing';
                 """, Token);
         };
-        var expected = failCommit ? typeof(SqliteException) : typeof(InvalidOperationException);
-        await Assert.ThrowsAsync(expected, () => sessions.TrySignInAsync(context, workspace, Token));
-        Assert.Equal(0, context.Response.Headers.SetCookie.Count);
-        Assert.False(await db.DeviceSessions.AnyAsync(Token));
     }
 
     [Fact]

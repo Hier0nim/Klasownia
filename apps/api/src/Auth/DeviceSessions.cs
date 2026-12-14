@@ -2,12 +2,13 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Klasownia.Api.Auth;
 
 internal sealed class DeviceSessions(KlasowniaDbContext db)
 {
-    private const int DeviceLimit = 20;
+    internal const int DeviceLimit = 20;
 
     /// <summary>Available only after cookie validation on an authorized request.</summary>
     public DeviceSession Current { get; private set; } = null!;
@@ -20,13 +21,21 @@ internal sealed class DeviceSessions(KlasowniaDbContext db)
     {
         // SQLite's immediate transaction serializes the count and insert across requests.
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        return await TrySignInAndCommitAsync(context, new DeviceSession { WorkspaceId = workspaceId },
+            transaction, cancellationToken);
+    }
+
+    /// <summary>Commit the caller's changes and the new session together, only after issuing the cookie.</summary>
+    public async Task<bool> TrySignInAndCommitAsync(HttpContext context, DeviceSession session,
+        IDbContextTransaction transaction, CancellationToken cancellationToken)
+    {
+        var workspaceId = session.WorkspaceId;
         if (!await db.Workspaces.AnyAsync(w => w.Id == workspaceId, cancellationToken) ||
             await db.DeviceSessions.CountAsync(d => d.WorkspaceId == workspaceId, cancellationToken) >= DeviceLimit)
         {
             return false;
         }
 
-        var session = new DeviceSession { WorkspaceId = workspaceId };
         db.DeviceSessions.Add(session);
         await db.SaveChangesAsync(cancellationToken);
 

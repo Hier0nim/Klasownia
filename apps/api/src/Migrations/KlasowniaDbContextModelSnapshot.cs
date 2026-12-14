@@ -36,6 +36,39 @@ namespace Klasownia.Api.Migrations
                     b.ToTable("DeviceSessions");
                 });
 
+            modelBuilder.Entity("Klasownia.Api.Auth.Pairing", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("ApprovedById")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("CodeHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime>("ExpiresUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("RequesterHash")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovedById");
+
+                    b.HasIndex("CodeHash")
+                        .IsUnique();
+
+                    b.HasIndex("RequesterHash")
+                        .IsUnique();
+
+                    b.ToTable("Pairings");
+                });
+
             modelBuilder.Entity("Klasownia.Api.Workspace", b =>
                 {
                     b.Property<Guid>("Id")
@@ -88,6 +121,16 @@ namespace Klasownia.Api.Migrations
                         .HasForeignKey("WorkspaceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Auth.Pairing", b =>
+                {
+                    b.HasOne("Klasownia.Api.Auth.DeviceSession", "ApprovedBy")
+                        .WithMany()
+                        .HasForeignKey("ApprovedById")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("ApprovedBy");
                 });
 
             modelBuilder.Entity("Klasownia.Api.WorkspaceDocument", b =>
