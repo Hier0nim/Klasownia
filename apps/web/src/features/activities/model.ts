@@ -92,6 +92,28 @@ export function hasActivity(record: Activity) {
   );
 }
 
+/** Archiving takes precedence over a tournament's completed status. */
+export function activitySection(tool: ActivityTool, record: Activity) {
+  if (record.archived) return "archive";
+  return tool === "gramy" && record.data.stage === "finished" ? "finished" : "current";
+}
+
+/** Offer only lessons visible on the first library tab. Never reuse a named draft. */
+export function classLaunch(state: Workspace, tool: ActivityTool, classId: string) {
+  const current = activityRecord(state, tool);
+  const records = [current, ...activityIndex(state, tool).saved];
+  if (
+    records.some(
+      (record) =>
+        record.roster?.classId === classId &&
+        hasActivity(record) &&
+        activitySection(tool, record) === "current",
+    )
+  )
+    return "library";
+  return tool !== "gramy" && !hasActivity(current) ? "populate" : "create";
+}
+
 /** Summarize the saved progress shown in the lesson switcher. */
 export function activityProgress(tool: ActivityTool, record: Activity) {
   const data = record.data;

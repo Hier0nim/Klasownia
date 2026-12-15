@@ -196,6 +196,10 @@ export class ClassesPage {
     await this.row(name).getByTestId("class-launch-losik").press("Enter");
   }
 
+  async launchGramyByKeyboard(name: string) {
+    await this.row(name).getByTestId("class-launch-gramy").press("Enter");
+  }
+
   async archiveByKeyboard(name: string) {
     await this.options(name).archiveByKeyboard();
   }

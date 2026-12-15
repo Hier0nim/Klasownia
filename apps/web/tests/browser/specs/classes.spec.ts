@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
-import { classBackup, lessonBackup } from "../data/backup-data.ts";
+import { classBackup, lessonBackup, scoredGameBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
 
 test("manages a class by keyboard and keeps its lesson after deletion", async ({
@@ -39,6 +39,167 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await classes.expectDeleted("8B");
   await losik.open();
   await losik.expectPresentStudents(["Ada", "Bartek"]);
+});
+
+for (const name of ["", "Quiz"]) {
+  const scenario = name ? "preserves a named draft" : "clears a blank draft's old queue";
+  test(`Losik ${scenario} when a class has only archived draws`, async ({
+    workspace,
+    classes,
+    losik,
+  }) => {
+    const active = { id: "open", name };
+    const backup = lessonBackup((state) => {
+      const roster = state.sources.losik;
+      const [first, second] = roster.students;
+      state.activities = {
+        losik: {
+          active,
+          saved: [{ id: "past", name: "Runda", roster, archived: true, data: state.picker }],
+        },
+      };
+      state.sources = name
+        ? {}
+        : { losik: { classId: roster.classId, label: "", students: [], excluded: [] } };
+      state.picker = {
+        mode: "queue",
+        queue: [first.id],
+        served: [second.id],
+        drawn: [second.id],
+        current: second.id,
+      };
+    });
+    const original: ReturnType<typeof createBackup> = JSON.parse(backup);
+    const [entry] = original.workspace.classes;
+    await workspace.open(backup);
+    await classes.open();
+    await classes.launchLosikByKeyboard(entry.name);
+    await losik.expectQueueMode();
+    await workspace.reload();
+    await losik.expectQueueMode();
+    const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+      await workspace.downloadBackup(),
+    );
+    expect(saved.sources.losik).toEqual({
+      classId: entry.id,
+      label: entry.name,
+      students: entry.students,
+      excluded: [],
+    });
+    expect(saved.picker).toEqual({ mode: "queue", queue: [], served: [], drawn: [], current: "" });
+    const history = original.workspace.activities?.losik?.saved ?? [];
+    if (name) history.unshift({ ...active, data: original.workspace.picker });
+    else expect(saved.activities?.losik?.active).toEqual(active);
+    expect(saved.activities?.losik?.saved).toEqual(history);
+  });
+}
+
+for (const stage of ["finished", "live"] as const) {
+  const scenario =
+    stage === "live" ? "pauses another class's live game" : "keeps the class's finished game";
+  test(`launching Gramy ${scenario} and starts with the latest roster`, async ({
+    workspace,
+    classes,
+    gramy,
+  }) => {
+    const live = stage === "live";
+    const active = { id: "cup", name: "Puchar" };
+    const backup = scoredGameBackup(stage, active);
+    const original: ReturnType<typeof createBackup> = JSON.parse(backup);
+    const [entry] = original.workspace.classes;
+    await workspace.open(backup);
+    await classes.open();
+    await classes.launchGramyByKeyboard(entry.name);
+    await gramy.expectSetupVisible();
+    await workspace.reload();
+    await gramy.expectSetupVisible();
+
+    const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+      await workspace.downloadBackup(),
+    );
+    expect(saved.sources.gramy).toEqual({
+      classId: entry.id,
+      label: entry.name,
+      students: entry.students,
+      excluded: [],
+    });
+    const { courtChoices = {}, ...setup } = saved.game;
+    expect(courtChoices).toEqual({});
+    expect(setup).toEqual({
+      stage: "setup",
+      courts: 1,
+      duration: 30,
+      minutes: 4,
+      change: 1,
+      score: true,
+      teams: [],
+      matches: [],
+    });
+    expect(saved.activities?.gramy?.active.id).not.toBe(active.id);
+    const history = saved.activities?.gramy?.saved;
+    const data = original.workspace.game;
+    if (live) {
+      const [match] = data.matches;
+      data.stage = "paused";
+      match.resumeOnSession = true;
+      match.clock.ends = 0;
+      const left = history
+        ?.find((game) => game.id === active.id)
+        ?.data.matches.find((item) => item.started)?.clock.left;
+      expect(left).toBeGreaterThan(0);
+      expect(left).toBeLessThanOrEqual(300);
+      match.clock.left = left ?? 0;
+    }
+    expect(history).toEqual([{ ...active, roster: original.workspace.sources.gramy, data }]);
+  });
+}
+
+test("Losik distinguishes a class ID of * from all classes and unassigned lessons without changing draws", async ({
+  workspace,
+  classes,
+  losik,
+}) => {
+  const backup = lessonBackup((state) => {
+    const other = state.sources.losik;
+    const pupil = { id: "old", name: "Ela" };
+    const roster = { classId: "*", label: "6A", students: [pupil], excluded: [] };
+    state.classes.push({ id: "*", name: "7A", students: [{ id: "new", name: "Jan" }] });
+    state.sources = { losik: roster };
+    const data = state.picker;
+    state.picker = { ...data, drawn: [pupil.id], current: pupil.id };
+    state.activities = {
+      losik: {
+        active: { id: "today", name: "Dzisiaj" },
+        saved: [
+          { id: "past", name: "Wczoraj", roster, data },
+          { id: "other", name: "Inna", roster: other, data },
+          { id: "free", name: "Próba", data },
+        ],
+      },
+    };
+  });
+  const original: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await classes.open();
+  await classes.launchLosikByKeyboard("7A");
+  const library = await losik.expectLessonLibrary();
+  const matching = ["Dzisiaj", "Wczoraj"];
+  await library.expectLessons(matching);
+  await library.expectCurrent("Dzisiaj");
+  await library.showAllClasses();
+  await library.expectLessons([...matching, "Inna", "Próba"]);
+  await library.filterUnassigned();
+  await library.expectLessons(["Próba"]);
+  await library.filterClass("*");
+  await library.expectLessons(matching);
+  await library.close();
+
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+    await workspace.downloadBackup(),
+  );
+  expect(saved.sources.losik).toEqual(original.workspace.sources.losik);
+  expect(saved.picker).toEqual(original.workspace.picker);
+  expect(saved.activities?.losik).toEqual(original.workspace.activities?.losik);
 });
 
 test("phone search includes archived pupils and resets after class changes", async ({

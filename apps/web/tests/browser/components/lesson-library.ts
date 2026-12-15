@@ -55,8 +55,20 @@ export class LessonLibrary {
     await this.root.getByTestId("lesson-tab-current").click();
   }
 
+  private get classFilter() {
+    return this.root.getByTestId("lesson-class-filter");
+  }
+
+  async showAllClasses() {
+    await this.classFilter.selectOption("*");
+  }
+
+  async filterClass(id: string) {
+    await this.classFilter.selectOption(`class:${id}`);
+  }
+
   async filterUnassigned() {
-    await this.root.getByTestId("lesson-class-filter").selectOption("");
+    await this.classFilter.selectOption("");
   }
 
   async close() {

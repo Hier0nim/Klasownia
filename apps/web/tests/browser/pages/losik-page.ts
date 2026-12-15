@@ -1,3 +1,4 @@
+import { LessonLibrary } from "../components/lesson-library.ts";
 import { RosterChooser } from "../components/roster-dialog.ts";
 import { expect, type Page } from "@playwright/test";
 
@@ -101,6 +102,7 @@ export class LosikPage {
     const library = this.page.getByTestId("workspace-dialog").getByTestId("lesson-library");
     await expect(this.page).toHaveURL(/#\/losik$/);
     await expect(library).toBeVisible();
+    return new LessonLibrary(library);
   }
 
   async dismissLibraryByEscape() {

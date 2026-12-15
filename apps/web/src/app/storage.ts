@@ -29,6 +29,20 @@ export function studentsFrom(names: string[], previous: Student[] = []): Student
     return { id: existing?.id || id(), name };
   });
 }
+/** A new tournament with default rules and no teams or results. */
+export function initialGame(): Workspace["game"] {
+  return {
+    teams: [],
+    matches: [],
+    courts: 1,
+    duration: 30,
+    minutes: 4,
+    change: 1,
+    score: true,
+    stage: "setup",
+  };
+}
+
 /** Create a workspace. @param sample Include the fictional class for first use. */
 export function initialWorkspace(sample: boolean): Workspace {
   const names = namesFrom(
@@ -39,16 +53,7 @@ export function initialWorkspace(sample: boolean): Workspace {
     sources: {},
     picker: { mode: "single", drawn: [], queue: [], served: [], current: "" },
     groups: { mode: "count", count: 4, size: 2, teams: [], locked: [] },
-    game: {
-      teams: [],
-      matches: [],
-      courts: 1,
-      duration: 30,
-      minutes: 4,
-      change: 1,
-      score: true,
-      stage: "setup",
-    },
+    game: initialGame(),
     timer: {
       mode: "single",
       work: 5,

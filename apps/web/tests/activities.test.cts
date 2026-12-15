@@ -50,3 +50,52 @@ test("returning teams can populate only the originating setup draft", async () =
     assert.equal(gameDraft(state, "lesson"), null);
   }
 });
+
+const linked = { classId: "7b", label: "", students: [], excluded: [] };
+const stale = { ...linked, label: "6B", students: [{ id: "old", name: "Ada" }] };
+for (const [scenario, tool, active, saved, expected] of [
+  ["ID-only active draw", "losik", { roster: linked }, [], "populate"],
+  ["ID-only saved division", "sklady", {}, [{ roster: linked }], "populate"],
+  ["named unrelated draw", "losik", { name: "Quiz" }, [], "create"],
+  [
+    "archived division and unrelated teams",
+    "sklady",
+    { teams: [{ name: "A", members: [] }] },
+    [{ roster: stale, archived: true }],
+    "create",
+  ],
+  ["saved stale draw", "losik", {}, [{ roster: stale }], "library"],
+  ["named linked setup", "gramy", { name: "Cup", roster: linked }, [], "library"],
+  ["ID-only game", "gramy", { roster: linked }, [], "create"],
+  ["saved finished game", "gramy", {}, [{ roster: stale, stage: "finished" }], "create"],
+  [
+    "finished game and saved paused game",
+    "gramy",
+    { roster: stale, stage: "finished" },
+    [{ roster: stale, stage: "paused" }],
+    "library",
+  ],
+]) {
+  test(`class launch chooses ${expected} for ${scenario}`, async () => {
+    const { initialWorkspace } = await import("../src/app/storage.ts");
+    const { classLaunch, activityIndex, activityRecord } =
+      await import("../src/features/activities/model.ts");
+    const state = initialWorkspace(false);
+    const index = activityIndex(state, tool);
+    const { name = "", roster, ...changes } = active;
+    index.active.name = name;
+    if (roster) state.sources[tool] = roster;
+    const data = activityRecord(state, tool).data;
+    index.saved = saved.map(({ roster, archived, stage }) => ({
+      id: "past",
+      name: "",
+      roster,
+      archived,
+      data: { ...data, stage },
+    }));
+    Object.assign(data, changes);
+    const before = structuredClone(state);
+    assert.equal(classLaunch(state, tool, "7b"), expected);
+    assert.deepEqual(state, before);
+  });
+}

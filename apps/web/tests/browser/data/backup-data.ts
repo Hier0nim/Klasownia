@@ -48,6 +48,52 @@ export function gameBackup(names: string[]) {
   });
 }
 
+/** A scored tournament, either finished for the target class or running for another class. */
+export function scoredGameBackup(stage: "live" | "finished", active: { id: string; name: string }) {
+  const live = stage === "live";
+  return lessonBackup((state) => {
+    const [a, b, absent] = state.classes[0].students;
+    state.sources = {
+      gramy: {
+        ...state.sources.losik,
+        label: "6B",
+        students: [a, b, absent],
+        excluded: [absent.id],
+      },
+    };
+    if (live) {
+      state.sources.gramy.classId = "other";
+      state.classes.push({ id: "other", name: "6B", students: [a, b, absent] });
+    }
+    state.activities = { gramy: { active, saved: [] } };
+    state.game = {
+      stage,
+      courts: 2,
+      duration: 47,
+      minutes: 6,
+      change: 4,
+      score: false,
+      teams: [
+        { name: "A", members: [a] },
+        { name: "B", members: [b] },
+      ],
+      courtChoices: { 1: 0 },
+      matches: [
+        {
+          a: 0,
+          b: 1,
+          slot: 1,
+          court: 1,
+          started: true,
+          done: !live,
+          clock: { seconds: 360, left: live ? 300 : 0, ends: live ? Date.now() + 300_000 : 0 },
+          score: [2, 1],
+        },
+      ],
+    };
+  });
+}
+
 /** Two independently editable sets with the same initial tasks. */
 export function twoSetBackup() {
   return JSON.stringify(

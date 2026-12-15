@@ -6,6 +6,7 @@ import {
   activityLabels,
   activityName,
   activityProgress,
+  activitySection,
   type Activity,
   type ActivityTool,
 } from "./model.ts";
@@ -23,7 +24,7 @@ interface LibraryProps {
   live: () => boolean;
   canCopy: () => boolean;
   close: () => void;
-  create: (classId: string) => void;
+  create: (classId?: string) => void;
   copy: () => void;
   open: (record: Activity) => void;
   rename: (
@@ -40,13 +41,18 @@ interface LibraryProps {
   restore: (record: Activity) => void;
 }
 
+/** Class IDs are opaque, including literal "*". Only the select uses sentinel values. */
+function classOption(id?: string) {
+  return id === undefined ? "*" : id === "" ? "" : "class:" + id;
+}
+
 function ActivityLibrary(props: LibraryProps) {
   const labels = activityLabels[props.tool];
   const [records, setRecords] = createSignal(props.records());
   const [editing, setEditing] = createSignal<string | null>(null);
   const [section, setSection] = createSignal("current");
   const [query, setQuery] = createSignal("");
-  const [classId, setClassId] = createSignal(props.classFilter || "*");
+  const [classId, setClassId] = createSignal(props.classFilter);
   const [detail, setDetail] = createSignal<Activity | null>(null);
   const [deleting, setDeleting] = createSignal(false);
   const classes = new Map(props.classes.map((entry) => [entry.id, entry.name]));
@@ -54,19 +60,14 @@ function ActivityLibrary(props: LibraryProps) {
     if (record.roster?.classId && !classes.has(record.roster.classId))
       classes.set(record.roster.classId, record.roster.label);
   }
-  /** Archiving takes precedence over a tournament's completed status. */
-  function sectionOf(record: Activity) {
-    if (record.archived) return "archive";
-    return props.tool === "gramy" && record.data.stage === "finished" ? "finished" : "current";
-  }
   const visible = () =>
     records().filter(
       (record) =>
-        sectionOf(record) === section() &&
+        activitySection(props.tool, record) === section() &&
         activityName(props.tool, record)
           .toLocaleLowerCase("pl")
           .includes(query().trim().toLocaleLowerCase("pl")) &&
-        (classId() === "*" || (record.roster?.classId || "") === classId()),
+        (classId() === undefined || (record.roster?.classId || "") === classId()),
     );
   let layout!: HTMLDivElement;
   let nameInput!: HTMLInputElement;
@@ -279,13 +280,16 @@ function ActivityLibrary(props: LibraryProps) {
               id="library-class"
               data-testid="lesson-class-filter"
               disabled={editing() !== null}
-              value={classId()}
-              onChange={(event) => setClassId(event.currentTarget.value)}
+              value={classOption(classId())}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setClassId(value === "*" ? undefined : value.replace(/^class:/, ""));
+              }}
             >
               <option value="*">Wszystkie klasy</option>
               <For each={[...classes]}>
                 {([id, name]) => (
-                  <option value={id} selected={id === classId()}>
+                  <option value={classOption(id)} selected={id === classId()}>
                     {name}
                   </option>
                 )}
@@ -378,7 +382,7 @@ function ActivityLibrary(props: LibraryProps) {
                           const item = record();
                           props.restore(item);
                           refresh();
-                          setSection(sectionOf(item));
+                          setSection(activitySection(props.tool, item));
                           inspect(null);
                         }}
                       >

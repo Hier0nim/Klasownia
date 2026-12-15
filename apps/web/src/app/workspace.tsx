@@ -17,7 +17,7 @@ import {
   deferPickerTurn,
   updateAttendance,
 } from "../features/losik/turns.ts";
-import { id } from "./storage.ts";
+import { id, initialGame } from "./storage.ts";
 import { persistence, recheckStorage } from "./browser-storage.ts";
 import { watchTabSaves } from "./tab-sync.ts";
 import { tools, type Tool } from "./tools.ts";
@@ -35,6 +35,7 @@ import {
   activateActivity,
   activityLabels,
   activityName,
+  classLaunch,
   hasActivity,
   copyDivision,
   gameDraft,
@@ -249,7 +250,7 @@ function prepareDialog() {
 }
 
 /** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
-function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
+function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
   const index = () => activityIndex(state, tool);
   prepareDialog();
   disposeDialog = mountLibrary(dialog, {
@@ -317,29 +318,32 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
   showDialog();
 }
 
+/** Include history when numbering a new lesson. */
+function nextActivityName(tool: ActivityTool, roster?: Roster) {
+  const records = [activityRecord(state, tool), ...activityIndex(state, tool).saved];
+  const base = roster?.label || activityLabels[tool].defaultName;
+  const names = new Set(records.filter(hasActivity).map((record) => activityName(tool, record)));
+  let number = 2;
+  let name = base;
+  while (names.has(name)) name = base + " (" + number++ + ")";
+  return name;
+}
+
 /** Start another lesson without changing the saved class. */
-function newActivity(tool: ActivityTool, filter = "*") {
+function newActivity(tool: ActivityTool, filter?: string) {
   const previous = activityRecord(state, tool);
-  const index = activityIndex(state, tool);
   const entry = findClass(filter);
   const roster =
-    filter === "*" || previous.roster?.classId === filter
+    filter === undefined || previous.roster?.classId === filter
       ? structuredClone(previous.roster)
       : entry
         ? classRoster(entry)
         : undefined;
-  const base = roster?.label || activityLabels[tool].defaultName;
-  const names = new Set(
-    [previous, ...index.saved].filter(hasActivity).map((record) => activityName(tool, record)),
-  );
-  let number = 2;
-  let name = base;
-  while (names.has(name)) name = base + " (" + number++ + ")";
-  const next = freshActivity(tool, id(), name, roster);
+  const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
   if (
     tool === "gramy" &&
     previous.data.stage === "finished" &&
-    (filter === "*" || filter === (previous.roster?.classId || ""))
+    (filter === undefined || filter === (previous.roster?.classId || ""))
   ) {
     (next.data as Tournament).teams = state.game.teams.map((team) => ({
       ...team,
@@ -663,17 +667,27 @@ function removeClass(key: string) {
 function launchClass(key: string, tool: ActivityTool) {
   const entry = findClass(key);
   if (!entry) return;
-  if (
-    [activityRecord(state, tool), ...activityIndex(state, tool).saved].some(
-      (record) => record.roster?.classId === key,
-    )
-  ) {
+  const launch = classLaunch(state, tool, key);
+  if (launch === "library") {
     location.hash = "/" + tool;
     showActivities(tool, key);
     return;
   }
-  if (tool === "gramy") newActivity(tool, key);
-  else if (source(tool).classId !== key) setSource(tool, entry);
+  const roster = classRoster(entry);
+  if (launch === "populate") {
+    // An ID-only draft can still contain stale draws or locks from an imported save.
+    const current = activityRecord(state, tool);
+    Object.assign(current.data, freshActivity(tool, current.id).data);
+    state.sources[tool] = roster;
+  } else if (tool === "gramy") {
+    switchActivity(tool, {
+      id: id(),
+      name: nextActivityName(tool, roster),
+      roster,
+      data: initialGame(),
+    });
+  } else switchActivity(tool, freshActivity(tool, id(), "", roster));
+  commit();
   location.hash = "/" + tool;
 }
 
