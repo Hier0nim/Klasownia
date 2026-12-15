@@ -7,24 +7,27 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Klasownia.Api.Sync;
 
-internal static class SyncEndpoints
+internal static partial class SyncEndpoints
 {
-    private const int DocumentLimit = 5 * 1024 * 1024;
-    private const int WorkspaceLimit = 100 * 1024 * 1024;
+    internal const int DocumentLimit = 5 * 1024 * 1024;
+    internal const int WorkspaceLimit = 100 * 1024 * 1024;
     // Bound the entire batch, allowing even one maximally escaped 5 MiB document (\uXXXX).
     private const int RequestLimit = 6 * DocumentLimit + 4096;
 
     public static void MapSyncEndpoints(this WebApplication app)
     {
         var sync = app.MapGroup("/api/sync").RequireAuthorization();
+        sync.WithRequestTimeout("sync");
         sync.AddEndpointFilter(async (context, next) =>
         {
             context.HttpContext.Response.Headers.CacheControl = "no-store";
             return await next(context);
         });
         sync.MapGet("/", HeadAsync);
-        sync.MapGet("/documents", ReadAsync);
-        sync.MapPost("/mutations", MutateAsync);
+        sync.MapGet("/documents", ReadAsync).RequireRateLimiting("sync-read");
+        sync.MapPost("/mutations", MutateAsync).RequireRateLimiting("sync-save");
+        sync.MapPost("/initial-upload", FullSetHandler(restore: false)).RequireRateLimiting("sync-transfer");
+        sync.MapPost("/restore", FullSetHandler(restore: true)).RequireRateLimiting("sync-transfer");
     }
 
     // A revocation may have committed between cookie validation and this transaction.
@@ -69,7 +72,7 @@ internal static class SyncEndpoints
         return cursor > workspace.Cursor ? Results.BadRequest(new { Code = "futureCursor" }) : null;
     }
 
-    private static async Task<IResult> ReadAsync(Guid workspaceId, long generation, long? after,
+    private static async Task<IResult> ReadAsync(Guid workspaceId, long generation, long? after, HttpResponse response,
         KlasowniaDbContext db, DeviceSessions sessions, CancellationToken cancellationToken)
     {
         if (generation is < 0 or > Mutation.MaxCounter || after is < 0 or > Mutation.MaxCounter)
@@ -95,20 +98,70 @@ internal static class SyncEndpoints
             return invalid;
         }
         using var documents = db.DocumentsFor(workspace);
-        var results = new List<object>();
+        // Stream inside the pinned snapshot. No complete JSON response exists until every row succeeds.
+        response.ContentType = "application/json; charset=utf-8";
+        using var writer = new Utf8JsonWriter(response.BodyWriter);
+        const int segment = 16 * 1024;
+        long flushed = 0;
+        writer.WriteStartObject();
+        writer.WriteString("workspaceId", workspaceId);
+        writer.WriteNumber("generation", generation);
+        writer.WriteNumber("cursor", workspace.Cursor);
+        writer.WriteStartArray("documents");
         var rows = documents.Rows.AsNoTracking();
         rows = after is long cursor ? rows.Where(d => d.Revision > cursor) : rows.Where(d => d.DeletedUtc == null);
         await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken))
         {
-            results.Add(row.DeletedUtc.HasValue
-                ? new { row.Key, row.Revision, Deleted = true }
-                : new { row.Key, row.Version, row.Revision, Contents = Encoding.UTF8.GetString(documents.Read(row)) });
+            writer.WriteStartObject();
+            writer.WriteString("key", row.Key);
+            if (row.DeletedUtc.HasValue)
+            {
+                writer.WriteNumber("revision", row.Revision);
+                writer.WriteBoolean("deleted", true);
+            }
+            else
+            {
+                writer.WriteNumber("version", row.Version);
+                writer.WriteNumber("revision", row.Revision);
+                writer.WritePropertyName("contents");
+                var bytes = documents.Read(row);
+                // Bound escaping buffers and wait for slow clients before decrypting more rows.
+                var offset = 0;
+                do
+                {
+                    var size = Math.Min(segment, bytes.Length - offset);
+                    writer.WriteStringValueSegment(bytes.AsSpan(offset, size), offset + size == bytes.Length);
+                    offset += size;
+                    if (offset < bytes.Length)
+                    {
+                        await FlushAsync();
+                    }
+                } while (offset < bytes.Length);
+            }
+            writer.WriteEndObject();
+            if (writer.BytesCommitted + writer.BytesPending - flushed >= segment)
+            {
+                await FlushAsync();
+            }
         }
-        return Results.Ok(new { workspaceId, generation, workspace.Cursor, documents = results });
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        await FlushAsync();
+        return Results.Empty;
+
+        async Task FlushAsync()
+        {
+            writer.Flush();
+            flushed = writer.BytesCommitted;
+            var result = await response.BodyWriter.FlushAsync(cancellationToken);
+            if (result.IsCanceled || result.IsCompleted)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+        }
     }
 
-    private static async Task<IResult> MutateAsync(HttpRequest request, KlasowniaDbContext db, DeviceSessions sessions,
-        TimeProvider clock, CancellationToken cancellationToken)
+    private static IResult? CheckBody(HttpRequest request, int requestLimit)
     {
         if (!request.HasJsonContentType() ||
             (request.GetTypedHeaders().ContentType?.Charset.Value is { } charset &&
@@ -116,13 +169,23 @@ internal static class SyncEndpoints
         {
             return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         }
-        if (request.ContentLength > RequestLimit)
+        if (request.ContentLength > requestLimit)
         {
             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
         if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
         {
-            limit.MaxRequestBodySize = RequestLimit;
+            limit.MaxRequestBodySize = requestLimit;
+        }
+        return null;
+    }
+
+    private static async Task<IResult> MutateAsync(HttpRequest request, KlasowniaDbContext db, DeviceSessions sessions,
+        TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (CheckBody(request, RequestLimit) is { } invalid)
+        {
+            return invalid;
         }
         Mutation? input;
         var contents = new Dictionary<string, byte[]>(StringComparer.Ordinal);

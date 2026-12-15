@@ -70,6 +70,8 @@ public sealed partial class DeviceSessionTests
     [InlineData("head")]
     [InlineData("read")]
     [InlineData("write")]
+    [InlineData("upload")]
+    [InlineData("restore")]
     public async Task RevocationAfterCookieValidationStopsSyncAsync(string operation)
     {
         var id = await CreateWorkspaceAsync();
@@ -89,6 +91,8 @@ public sealed partial class DeviceSessionTests
         {
             "head" => client.GetAsync(Sync, Token),
             "read" => client.GetAsync(Documents(id), Token),
+            "upload" => client.PostAsJsonAsync(Upload, TeachingData(id), Token),
+            "restore" => client.PostAsJsonAsync(Restore, TeachingData(id), Token),
             _ => client.PostAsJsonAsync(Mutations, Replace(id), Token),
         });
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
@@ -324,6 +328,24 @@ public sealed partial class DeviceSessionTests
         await using var scope = _factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
         Assert.False(await db.MutationReceipts.AnyAsync(Token));
+    }
+
+    [Fact]
+    public async Task InterruptedReadCanRestartWithUnicodeAcrossOutputSegmentsAsync()
+    {
+        var id = await CreateWorkspaceAsync();
+        using var client = await SyncClientAsync(id);
+        var text = "{\"x\":\"".PadRight(16 * 1024 - 1, 'a') + "🌍" + new string('ę', 128 * 1024) + "\"}";
+        await SyncJsonAsync(client.PostAsJsonAsync(Mutations, Replace(id, contents: text), Token));
+        using (var response = await client.GetAsync(Documents(id), HttpCompletionOption.ResponseHeadersRead, Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var stream = await response.Content.ReadAsStreamAsync(Token);
+            await stream.ReadExactlyAsync(new byte[1024], Token);
+        }
+        var read = await SyncJsonAsync(client.GetAsync(Documents(id), Token));
+        Assert.Equal(1, read.GetProperty("cursor").GetInt64());
+        Assert.Equal(text, read.GetProperty("documents")[0].GetProperty("contents").GetString());
     }
 
     [Fact]

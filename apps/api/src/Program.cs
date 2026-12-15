@@ -3,6 +3,7 @@ using Klasownia.Api;
 using Klasownia.Api.Auth;
 using Klasownia.Api.Sync;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -51,6 +52,17 @@ await using (var scope = app.Services.CreateAsyncScope())
 }
 
 app.UseBrowserAccess(webOrigin);
+app.UseRequestTimeouts(); // Include time queued for a transfer permit.
+app.Use(async (context, next) =>
+{
+    await next(context);
+    // The rate limiter treats cancellation while queued as a disconnect and returns without
+    // a response. Propagate deadline expiry instead of sending an empty 200 to a live client.
+    if (!context.Response.HasStarted)
+    {
+        context.Features.Get<IHttpRequestTimeoutFeature>()?.RequestTimeoutToken.ThrowIfCancellationRequested();
+    }
+});
 app.UseRateLimiter();
 app.MapPairingEndpoints();
 app.MapRecoveryEndpoints();

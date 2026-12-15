@@ -5,6 +5,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Klasownia.Api.Auth;
 
@@ -25,9 +26,21 @@ internal static class BrowserAccess
             .AllowCredentials().WithMethods("GET", "POST", "DELETE").WithHeaders(CsrfHeader, "Content-Type")));
         services.AddSingleton(TimeProvider.System);
         services.AddMemoryCache();
+        services.AddRequestTimeouts(options => options.AddPolicy("sync", TimeSpan.FromMinutes(2)));
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            // Bound memory independently so a slow full upload cannot occupy the ordinary save slot.
+            options.AddConcurrencyLimiter("sync-read", ConfigureTransfer);
+            options.AddConcurrencyLimiter("sync-save", ConfigureTransfer);
+            options.AddConcurrencyLimiter("sync-transfer", ConfigureTransfer);
+
+            static void ConfigureTransfer(ConcurrencyLimiterOptions limiter)
+            {
+                limiter.PermitLimit = 1;
+                limiter.QueueLimit = DeviceSessions.DeviceLimit;
+            }
+
             // The pairing code alone identifies a request, so a wrong guess can only be counted by source.
             options.AddPolicy("auth-write", context => RateLimitPartition.GetFixedWindowLimiter(
                 (context.Connection.RemoteIpAddress, context.GetEndpoint()), _ => new FixedWindowRateLimiterOptions

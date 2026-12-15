@@ -69,7 +69,7 @@ internal sealed record Mutation(Guid WorkspaceId, long Generation, Guid Mutation
 
     /// <summary>Require a JSON object and reject the same unsafe fields as browser parseSavedJson.</summary>
     /// <exception cref="JsonException">The serialized contents are malformed.</exception>
-    public static bool ValidContents(ReadOnlySpan<byte> contents)
+    public static bool ValidContents(ReadOnlySpan<byte> contents, bool checkEscapedStrings = false)
     {
         var reader = new Utf8JsonReader(contents);
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
@@ -78,21 +78,22 @@ internal sealed record Mutation(Guid WorkspaceId, long Generation, Guid Mutation
         }
         while (reader.Read())
         {
-            if (reader.TokenType != JsonTokenType.PropertyName)
+            if (reader.TokenType != JsonTokenType.PropertyName &&
+                !(checkEscapedStrings && reader.TokenType == JsonTokenType.String && reader.ValueIsEscaped))
             {
                 continue;
             }
             // Decode the entire name: prefix comparisons can skip an unpaired surrogate.
-            string? name;
+            string? text;
             try
             {
-                name = reader.GetString();
+                text = reader.GetString();
             }
             catch (InvalidOperationException) when (reader.ValueIsEscaped)
             {
                 return false;
             }
-            if (name is "__proto__" or "prototype" or "constructor")
+            if (reader.TokenType == JsonTokenType.PropertyName && text is "__proto__" or "prototype" or "constructor")
             {
                 return false;
             }
@@ -100,7 +101,7 @@ internal sealed record Mutation(Guid WorkspaceId, long Generation, Guid Mutation
         return true;
     }
 
-    private static bool ValidKey(string key)
+    internal static bool ValidKey(string key)
     {
         if (key is "index" or "timer")
         {
