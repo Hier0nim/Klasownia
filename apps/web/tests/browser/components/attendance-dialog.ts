@@ -56,6 +56,10 @@ export class AttendanceDialog {
     await this.guest.fill(name);
   }
 
+  async expectPendingGuest(name: string) {
+    await expect(this.guest).toHaveValue(name);
+  }
+
   async enterGuest(name: string) {
     await this.guest.fill(name);
     await this.guest.press("Enter");

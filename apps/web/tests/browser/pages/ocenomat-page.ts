@@ -1,6 +1,7 @@
 /// <reference lib="es2025.regexp" />
 import { expect, type Locator, type Page } from "@playwright/test";
 import { LockerReveal } from "../components/locker-reveal.ts";
+import { LockerTurnSettings } from "../components/locker-turn-settings.ts";
 import { LockerTurns } from "../components/locker-turns.ts";
 import { SetConfirmation } from "../components/set-confirmation.ts";
 import { SetEditor } from "../components/set-editor.ts";
@@ -164,20 +165,27 @@ export class OcenomatPage {
     await expect(this.board.getByTestId("locker-queue")).toHaveCount(0);
   }
 
-  async configureQueue(classId: string, absent?: string) {
+  async openTurnSettings() {
     await this.board.getByTestId("locker-configure-turns").click();
-    const dialog = this.page.getByTestId("workspace-dialog");
-    await dialog.getByTestId("locker-roster").selectOption(`class:${classId}`);
-    await dialog.getByTestId("locker-turn-mode").selectOption("queue");
-    if (absent !== undefined) {
-      await dialog.getByTestId("locker-attendance").click();
-      const pupil = dialog
-        .getByTestId("attendance-student")
-        .filter({ hasText: new RegExp(`^${RegExp.escape(absent)}$`) });
-      await pupil.getByTestId("attendance-present").uncheck();
-    }
-    await dialog.getByTestId("dialog-submit").click();
-    await expect(dialog).toBeHidden();
+    return new LockerTurnSettings(this.page.getByTestId("workspace-dialog"));
+  }
+
+  async drawPerson() {
+    const turns = this.board.getByTestId("locker-turns");
+    await turns.getByTestId("locker-draw-person").click();
+    const result = turns.getByTestId("locker-turn-result");
+    await expect(result).toBeVisible();
+    await expect(result).toBeInViewport();
+    await expect(this.page.getByTestId("action-hint")).toBeHidden();
+    return result.innerText();
+  }
+
+  async configureQueue(classId: string, absent?: string) {
+    const settings = await this.openTurnSettings();
+    await settings.selectClass(classId);
+    await settings.selectMode("queue");
+    if (absent !== undefined) await settings.attendance.markAbsent(absent);
+    await settings.attendance.save();
     return new LockerTurns(this.board.getByTestId("locker-turns"));
   }
 }

@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { lessonBackup, twoSetBackup } from "../data/backup-data.ts";
+import { lessonBackup, searchableLesson, twoSetBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/ocenomat-test.ts";
 
 test("Ocenomat opens the assigned QR and saves opened doors", async ({ board }) => {
@@ -220,6 +220,97 @@ test("returning from the set editor picks up a newer round automatically", async
   await editor.returnToBoard();
   await otherBoard.expectDoors({ opened: 0, closed: 2 });
   await otherBoard.expectNoReloadPrompt();
+});
+
+test("locker turns keep each class draft across mode changes and save only the selected class", async ({
+  workspace,
+  ocenomat,
+}) => {
+  await workspace.open(
+    lessonBackup((state) => {
+      state.classes[0].students = [
+        { id: "ala", name: "Ala" },
+        { id: "ola", name: "Ola" },
+      ];
+      state.classes.push({ id: "second", name: "6B", students: [{ id: "emil", name: "Emil" }] });
+    }),
+  );
+  await ocenomat.open();
+  const settings = await ocenomat.openTurnSettings();
+  const { attendance } = settings;
+  await settings.selectClass("demo");
+  await attendance.markAbsent("Ala");
+  await attendance.openGuestInput();
+  await attendance.enterGuest("Jan");
+  await attendance.draftGuest("Iga");
+  await settings.selectMode("queue");
+  await settings.selectClass("second");
+  await attendance.expectVisiblePupils(1);
+  await attendance.expectPresence("Emil", true);
+  await attendance.expectPendingGuest("");
+  await settings.selectMode("single");
+  await settings.selectClass("demo");
+  await attendance.expectPresence("Ala", false);
+  await attendance.expectPresence("Jan", true);
+  await attendance.expectPendingGuest("Iga");
+  await settings.selectClass("second");
+  await attendance.save();
+
+  await ocenomat.reload();
+  const saved = await ocenomat.openTurnSettings();
+  await saved.attendance.expectVisiblePupils(1);
+  await saved.attendance.expectPresence("Emil", true);
+  await saved.attendance.expectPendingGuest("");
+});
+
+test("locker turns draw only the filtered pupil and the guest added with Enter after reload", async ({
+  workspace,
+  ocenomat,
+}) => {
+  await workspace.open(searchableLesson());
+  await ocenomat.open();
+  const settings = await ocenomat.openTurnSettings();
+  await settings.selectLosik();
+  const { attendance } = settings;
+  await attendance.toggleMatches();
+  await attendance.search("Ada");
+  await attendance.toggleMatches();
+  await attendance.openGuestInput();
+  await attendance.enterGuest("Jan");
+  await attendance.expectGuestAdded("Jan");
+  await attendance.expectPresence("Mila", false);
+  await attendance.save();
+
+  await ocenomat.reload();
+  const first = await ocenomat.drawPerson();
+  const second = await ocenomat.drawPerson();
+  expect([first, second].sort()).toEqual(["Ada", "Jan"]);
+});
+
+test("locker turns allow switching away from a class with duplicate pupil IDs", async ({
+  workspace,
+  ocenomat,
+}) => {
+  await workspace.open(
+    lessonBackup((state) => {
+      state.classes[0].students = [{ id: "emil", name: "Emil" }];
+      state.classes.push({
+        id: "legacy",
+        name: "6B",
+        students: [
+          { id: "same", name: "Ala" },
+          { id: "same", name: "Ola" },
+        ],
+      });
+    }),
+  );
+  await ocenomat.open();
+  const settings = await ocenomat.openTurnSettings();
+  await settings.selectClass("legacy");
+  await settings.expectAmbiguousRoster();
+  await settings.selectClass("demo");
+  await settings.attendance.expectPresence("Emil", true);
+  await settings.attendance.save();
 });
 
 test("locker turns keep keyboard focus as queue actions change and render pupil names as text", async ({

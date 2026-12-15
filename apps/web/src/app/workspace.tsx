@@ -1,4 +1,4 @@
-import { createMemo, createSignal, flush, For, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { render as renderSolid, type JSX } from "@solidjs/web";
 import {
   Button,
@@ -9,7 +9,8 @@ import {
 } from "../ui/controls.tsx";
 import { installBackdrop } from "../ui/backdrop.ts";
 import { guardDraft, hasDialogDraft, requestDismiss, trackDraft } from "../ui/dismiss.ts";
-import { Field } from "../ui/patterns.tsx";
+import { createTurnSettings } from "../features/ocenomat/turn-settings.ts";
+import { TurnSettings } from "../features/ocenomat/turn-settings-view.tsx";
 import {
   pickStudent,
   advancePickerTurn,
@@ -742,37 +743,6 @@ function openRoster(tool: "losik" | "sklady", editing: boolean) {
     { focusAfterSave: editing ? undefined : `#participants-${tool} > summary` },
   );
 }
-/** Render the attendance checklist. @param props Available participants and present IDs. */
-function AttendanceChoices(props: { students: Student[]; present: Set<string> }) {
-  return (
-    <div class="checklist">
-      <For each={props.students}>
-        {(student) => (
-          <label class="kl-choice" data-testid="attendance-student">
-            <input
-              type="checkbox"
-              data-testid="attendance-present"
-              name="present"
-              value={student.id}
-              checked={props.present.has(student.id)}
-            />
-            {student.name}
-          </label>
-        )}
-      </For>
-    </div>
-  );
-}
-
-/** Enter a temporary participant. @param props Native form field name. */
-function GuestField(props: { id: string }) {
-  return (
-    <Field id={props.id} label="Dodaj osobę na dziś">
-      <input class="kl-field" id={props.id} name={props.id} maxlength="80" placeholder="Imię" />
-    </Field>
-  );
-}
-
 /** Edit this lesson only. An empty selection keeps the roster but excludes everyone. */
 function editParticipants(tool: ActivityTool) {
   const list = state.sources[tool];
@@ -934,116 +904,14 @@ function configureLockerTurns() {
   const session = lockerSession;
   const setId = Object.keys(lockerSessions).find((key) => lockerSessions[key] === session);
   if (!setId) return;
-  const fromLosik = participants("losik");
-  const rosters = new Map<string, { label?: string; students: Student[] }>(
-    state.classes
-      .filter((entry) => !entry.archived && entry.students.length)
-      .map((entry) => ["class:" + entry.id, { label: entry.name, students: entry.students }]),
-  );
-  if (fromLosik.length) rosters.set("losik", { label: "Uczestnicy z Losika", students: fromLosik });
-  if (session.rosterKey && !rosters.has(session.rosterKey)) {
-    rosters.set(session.rosterKey, {
-      label: session.rosterLabel,
-      students: session.roster || session.students,
-    });
-  }
-
+  const settings = createTurnSettings(session, state.classes, participants("losik"));
   openDialog(
     "Kto wybiera skrytkę?",
-    () => {
-      const [key, setKey] = createSignal(session.rosterKey);
-      const attendance = createMemo(() => {
-        const available = rosters.get(key())?.students || [];
-        const same = key() === session.rosterKey;
-        return {
-          students: [...available, ...(same ? session.guests || [] : [])],
-          present: new Set((same ? session.students : available).map((student) => student.id)),
-        };
-      });
-      return (
-        <>
-          <p class="muted">Wybierz osoby do kolejki lub losowania.</p>
-          <Field id="locker-roster" label="Lista uczestników">
-            <select
-              class="kl-field"
-              id="locker-roster"
-              data-testid="locker-roster"
-              name="locker-roster"
-              onChange={(event) => setKey(event.currentTarget.value)}
-            >
-              <option value="" selected={!session.rosterKey}>
-                Bez Losika
-              </option>
-              <For each={Array.from(rosters)}>
-                {([value, entry]) => (
-                  <option value={value} selected={session.rosterKey === value}>
-                    {entry.label}
-                  </option>
-                )}
-              </For>
-            </select>
-          </Field>
-          <Field id="locker-turn-mode" label="Tryb losowania">
-            <select
-              class="kl-field"
-              id="locker-turn-mode"
-              data-testid="locker-turn-mode"
-              name="locker-turn-mode"
-              disabled={!key()}
-            >
-              <option value="single" selected={session.mode === "single"}>
-                Jedna osoba
-              </option>
-              <option value="queue" selected={session.mode === "queue"}>
-                Kolejka
-              </option>
-            </select>
-          </Field>
-          <details id="locker-attendance" hidden={!key()}>
-            <summary data-testid="locker-attendance">Obecność</summary>
-            <Show when={attendance()} keyed>
-              {(choices) => <AttendanceChoices {...choices} />}
-            </Show>
-            <GuestField id="locker-guest" />
-          </details>
-          {!rosters.size && (
-            <p class="kl-hint">Dodaj klasę w Moich klasach albo wklej listę w Losiku.</p>
-          )}
-        </>
-      );
-    },
-    "Zapisz ustawienia",
-    (data, draft) => {
-      const session = draft.lockerSessions?.[setId];
-      if (!session) return "Ta runda nie jest już dostępna.";
-      const key = formText(data, "locker-roster");
-      const requestedMode = formText(data, "locker-turn-mode");
-      const mode =
-        requestedMode === "single" || requestedMode === "queue" ? requestedMode : session.mode;
-      const roster = rosters.get(key);
-      const present = new Set(data.getAll("present"));
-      const previousGuests = key && key === session.rosterKey ? session.guests || [] : [];
-      const guest = formText(data, "locker-guest").trim();
-      const added = guest && key ? { id: id(), name: guest, temporary: true } : null;
-      const guests = added ? [...previousGuests, added] : previousGuests;
-      const available = [...(roster?.students || []), ...guests];
-      const students = available.filter((member) => present.has(member.id) || member === added);
-      if (key && !students.length) return "Zaznacz co najmniej jedną osobę albo wyłącz Losik.";
-      if (key !== session.rosterKey || mode !== session.mode) {
-        Object.assign(session, { drawn: [], queue: [], served: [], current: "" });
-      } else {
-        updateAttendance(session, students);
-      }
-      Object.assign(session, {
-        rosterKey: key,
-        rosterLabel: roster?.label,
-        roster: roster?.students,
-        guests,
-        mode,
-        students,
-      });
-      return "";
-    },
+    () => <TurnSettings settings={settings} />,
+    "Zapisz zmiany",
+    (_, draft) => settings.apply(draft.lockerSessions?.[setId]),
+    "workspace",
+    { changed: settings.changed },
   );
 }
 

@@ -6,7 +6,10 @@ import { normalized } from "./roster-model.ts";
 import "./attendance.css";
 
 /** Search and edit one roster. The caller owns the draft and its save rules. */
-export function Attendance(props: { draft: NonNullable<ReturnType<typeof createAttendance>> }) {
+export function Attendance(props: {
+  draft: NonNullable<ReturnType<typeof createAttendance>>;
+  heading?: boolean;
+}) {
   const draft = props.draft;
   const [query, setQuery] = createSignal("");
   const [adding, setAdding] = createSignal(!!draft.pending());
@@ -38,7 +41,11 @@ export function Attendance(props: { draft: NonNullable<ReturnType<typeof createA
     else if (body && !host.style.minHeight) {
       host.style.minHeight = Math.min(host.offsetHeight, body.clientHeight - 32) + "px";
     }
-    body?.scrollTo(0, 0);
+    // Locker settings precede attendance and can fill the entire body on short screens.
+    if (body) {
+      const offset = host.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      if (offset < 0) body.scrollTop += offset;
+    }
     setQuery(text);
   }
 
@@ -54,7 +61,7 @@ export function Attendance(props: { draft: NonNullable<ReturnType<typeof createA
     if (hasNames) search("");
     setAdding(false);
     flush();
-    host.querySelector<HTMLButtonElement>(".guest-toggle")?.focus({ preventScroll: true });
+    host.querySelector<HTMLButtonElement>(".guest-toggle")?.focus();
   }
 
   return (
@@ -62,7 +69,7 @@ export function Attendance(props: { draft: NonNullable<ReturnType<typeof createA
       <div class="attendance-head">
         <div class="attend-summary">
           <strong aria-live="polite">
-            Obecni{" "}
+            {props.heading ? "Obecność" : "Obecni"}{" "}
             <span class="attendance-total">
               <span data-testid="attendance-count">{draft.present().size + (extra() ?? 0)}</span> z{" "}
               <span data-testid="attendance-total">{rows().length + (extra() ?? 0)}</span>

@@ -600,10 +600,42 @@
 .board .demo-notice {
   display: none;
 }
-#locker-attendance summary {
-  cursor: pointer;
-  font-weight: 650;
+.locker-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
 }
-#locker-attendance[open] summary {
-  margin-bottom: 6px;
+.locker-source > * {
+  min-width: 0;
+}
+.locker-source .segments-field legend {
+  color: var(--kl-ink);
+  font-size: 1rem;
+  font-weight: 620;
+}
+.locker-source .segments {
+  background: color-mix(in srgb, var(--kl-divider) 56%, transparent);
+  border: none;
+  border-radius: 14px;
+}
+.locker-source .segments label span {
+  min-height: 44px;
+  font-size: 0.91rem;
+  padding: 5px;
+  border-radius: 11px;
+  line-height: 1.2;
+}
+.dialog .dialog-body:has(.locker-source ~ .attendance) {
+  gap: 4px;
+}
+@media (min-width: 700px) {
+  .locker-source:has(.segments-field) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: 16px;
+  }
+  .dialog .dialog-body:has(.locker-source ~ .attendance) {
+    gap: 8px;
+  }
 }
