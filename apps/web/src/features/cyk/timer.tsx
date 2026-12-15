@@ -83,6 +83,9 @@ export function Timer(props: {
     );
   }
 
+  const settingsListeners = new AbortController();
+  onCleanup(() => settingsListeners.abort());
+
   /** Change presentation without replacing or blurring an edited field. */
   function bindSettings(element: HTMLElement) {
     const phone = matchMedia("(max-width: 699px)");
@@ -102,13 +105,20 @@ export function Timer(props: {
       if (editing) active.focus();
     }
     // A sheet opened by resize has no native popover invoker to refocus.
-    element.addEventListener("beforetoggle", (event) => {
-      if (event.newState === "closed" && phone.matches && element.contains(document.activeElement))
-        trigger.focus();
-    });
+    element.addEventListener(
+      "beforetoggle",
+      (event) => {
+        if (
+          event.newState === "closed" &&
+          phone.matches &&
+          element.contains(document.activeElement)
+        )
+          trigger.focus();
+      },
+      { signal: settingsListeners.signal },
+    );
     sync();
-    phone.addEventListener("change", sync);
-    onCleanup(() => phone.removeEventListener("change", sync));
+    phone.addEventListener("change", sync, { signal: settingsListeners.signal });
   }
 
   const interval = () => timer.mode === "interval";
