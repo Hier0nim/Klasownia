@@ -85,7 +85,7 @@ type Heading = { board?: boolean; library?: string; name?: string };
 type ActivitySnapshot = Heading &
   (
     | ({ tool: "losik" } & Omit<Parameters<typeof Picker>[0], "setMode">)
-    | ({ tool: "sklady" } & Parameters<typeof Division>[0])
+    | ({ tool: "sklady" } & Omit<Parameters<typeof Division>[0], "configure">)
     | ({ tool: "gramy" } & Omit<Parameters<typeof Game>[0], "commands" | "now">)
     | ({ tool: "cyk" } & Omit<Parameters<typeof Timer>[0], "commands" | "now">)
   );
@@ -98,6 +98,7 @@ type RouteCallbacks = {
   classList: () => SavedClass[];
   game: GameCommands;
   timer: ReturnType<typeof createTimerCommands>;
+  configureGroups: Parameters<typeof Division>[0]["configure"];
   setPickerMode: Parameters<typeof Picker>[0]["setMode"];
 };
 
@@ -113,7 +114,7 @@ function RouteView(props: { state: RouteSnapshot; callbacks: RouteCallbacks }) {
     case "losik":
       return <Picker {...state} setMode={props.callbacks.setPickerMode} />;
     case "sklady":
-      return <Division {...state} />;
+      return <Division {...state} configure={props.callbacks.configureGroups} />;
     case "gramy":
       return <Game {...state} commands={game} now={now} />;
     case "cyk":

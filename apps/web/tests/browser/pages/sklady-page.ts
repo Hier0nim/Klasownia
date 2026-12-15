@@ -1,5 +1,6 @@
 /// <reference lib="es2025.regexp" />
 import { expect, type Page } from "@playwright/test";
+import { ToolMenu } from "../components/tool-menu.ts";
 import { LessonLibrary } from "../components/lesson-library.ts";
 import { RosterChooser, RosterDialog } from "../components/roster-dialog.ts";
 
@@ -12,8 +13,12 @@ export class SkladyPage {
     this.chooser = new RosterChooser(page.getByTestId("roster-chooser"));
   }
 
+  private get form() {
+    return this.page.getByTestId("division-form");
+  }
+
   private get teamCount() {
-    return this.page.getByTestId("division-quantity-stepper");
+    return this.form.getByTestId("division-quantity-stepper");
   }
 
   private get teams() {
@@ -38,6 +43,85 @@ export class SkladyPage {
     await quantity.press("ControlOrMeta+a");
     await quantity.pressSequentially(String(count));
     await expect(quantity).toHaveValue(String(count));
+  }
+
+  async switchMode(mode: "size" | "count") {
+    const bySize = mode === "size";
+    await this.form
+      .getByTestId(bySize ? "group-mode-count" : "group-mode-size")
+      .press(bySize ? "ArrowRight" : "ArrowLeft");
+    const choice = this.form.getByTestId(`group-mode-${mode}`);
+    await expect(choice).toBeChecked();
+    await expect(choice).toBeFocused();
+  }
+
+  async selectPreset(value: number | "pairs") {
+    const preset =
+      value === "pairs"
+        ? this.form.getByTestId("division-pairs")
+        : this.form.getByTestId("division-preset").filter({
+            has: this.page
+              .getByTestId("division-preset-value")
+              .filter({ hasText: new RegExp(`^${value}$`) }),
+          });
+    await preset.press("Enter");
+    await expect(preset).toHaveAttribute("aria-pressed", "true");
+    await expect(preset).toBeFocused();
+  }
+
+  async expectQuantity(value: number) {
+    await expect(this.teamCount.getByTestId("division-quantity")).toHaveValue(String(value));
+  }
+
+  async expectConstrainedRange(range: string) {
+    await expect(this.form.getByTestId("division-range")).toHaveText(range);
+    await expect(this.form.getByTestId("division-pin-imbalance")).toBeVisible();
+  }
+
+  async expectCurrentCount(count: number) {
+    await expect(this.page.getByTestId("division-current-count")).toHaveText(String(count));
+  }
+
+  async tryInvalidQuantity(value: number) {
+    const quantity = this.teamCount.getByTestId("division-quantity");
+    await this.setTeamCount(value);
+    await this.form.getByTestId("teams-draw").press("Enter");
+    await expect(quantity).toBeFocused();
+    await this.expectQuantity(value);
+  }
+
+  async toggleSettings() {
+    await this.page.getByTestId("division-settings").press("Enter");
+  }
+
+  async expectCompactResult() {
+    await expect(this.form).toBeHidden();
+    await expect(this.page.getByTestId("division-redraw")).toBeVisible();
+    await expect(this.page.getByTestId("division-settings")).toBeFocused();
+  }
+
+  async redrawCompact() {
+    await this.page.getByTestId("division-redraw").press("Enter");
+  }
+
+  async showBoardOnPhone() {
+    const menu = new ToolMenu(
+      this.page.getByTestId("page-heading-sklady").getByTestId("tool-menu"),
+    );
+    await menu.enterBoard();
+    for (const action of [
+      "division-settings",
+      "division-redraw",
+      "division-play",
+      "division-edit",
+    ]) {
+      await expect(this.page.getByTestId(action)).toBeHidden();
+    }
+  }
+
+  async expectVisibleTeams(teams: string[][]) {
+    await expect(this.teams.filter({ visible: true })).toHaveCount(teams.length);
+    await this.expectTeamsUnchanged(teams);
   }
 
   async increaseTeamCountByKeyboard() {
@@ -86,8 +170,7 @@ export class SkladyPage {
   }
 
   async expectSavedDraw(teams: string[][]) {
-    await expect(this.teams.filter({ visible: true })).toHaveCount(teams.length);
-    await this.expectTeamsUnchanged(teams);
+    await this.expectVisibleTeams(teams);
     await expect(this.page.getByTestId("teams-draw")).toBeEnabled();
   }
 

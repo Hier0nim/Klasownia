@@ -1115,6 +1115,18 @@ const routeCallbacks = {
     remove: removeClass,
     launch: launchClass,
   },
+  /** Configure the next draw without changing the displayed teams or pins.
+   * @param mode Team count or target size. @param value Optional preset for that mode.
+   */
+  configureGroups(mode: "count" | "size", value?: number) {
+    if (value !== undefined) {
+      const max = mode === "count" ? 40 : 60;
+      if (!Number.isInteger(value) || value < 1 || value > max) return;
+      state.groups[mode] = value;
+    }
+    state.groups.mode = mode;
+    commit();
+  },
   /** Save the standalone draw mode. @param mode Selected radio option. */
   setPickerMode(mode: "single" | "queue") {
     state.picker.mode = mode;
@@ -1621,10 +1633,6 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
       else if (!entry && source(tool).classId) setSource(tool, { name: "", students: [] });
       return;
     }
-    case "group-mode":
-      if (value !== "count" && value !== "size") return;
-      groups.mode = value;
-      break;
     case "group-count":
     case "group-size": {
       if (change === "group-count") groups.count = Number(value);
@@ -1634,7 +1642,6 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
     default:
       return;
   }
-  commit();
 }
 /** Keep the form and focus intact while an async action is running. */
 async function whileSubmitting<T>(form: HTMLFormElement, action: () => Promise<T>) {

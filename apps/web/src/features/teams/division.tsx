@@ -1,6 +1,7 @@
-import { For, Show, createMemo } from "solid-js";
-import { Button, Stepper } from "../../ui/controls.tsx";
-import { Field, Panel, ToolMark } from "../../ui/patterns.tsx";
+import { For, Show, createEffect, createMemo, onCleanup } from "solid-js";
+import { Button, Segmented, Stepper } from "../../ui/controls.tsx";
+import { Illustration } from "../../ui/art.tsx";
+import { Panel } from "../../ui/patterns.tsx";
 import { Roster } from "../classes/views.tsx";
 import { teamPaint } from "./team-colors.ts";
 import { divisionPreview } from "./division-model.ts";
@@ -12,65 +13,149 @@ export function Division(
     students: import("../../app/workspace-schema.ts").Student[];
     groups: import("../../app/workspace-schema.ts").Division;
     returnToGame?: boolean;
+    configure: (mode: "count" | "size", value?: number) => void;
   },
 ) {
   const groups = props.groups;
   const countMode = () => groups.mode === "count";
   const key = () => (countMode() ? "group-count" : "group-size");
-  const ready = () => groups.teams.length > 0;
+  const ready = createMemo(() => groups.teams.length > 0 && props.count > 0);
   const preview = createMemo(() => divisionPreview(groups, props.students));
+  const changed = () => ready() && preview().count !== groups.teams.length;
+  const drawLabel = () =>
+    changed() ? "Losuj nowy podział" : ready() ? "Losuj ponownie" : "Losuj składy";
+  const range = () => {
+    const { min, max } = preview();
+    return min === max ? String(min) : `${min}–${max}`;
+  };
+  const phone = matchMedia("(max-width: 699px)");
+  let form!: HTMLFormElement;
+  let settings!: HTMLDetailsElement;
+  let summary!: HTMLElement;
+
+  /** Collapse after the first phone draw, not on edits to an existing division. */
+  createEffect(ready, (drawn) => {
+    const editing = form.contains(document.activeElement);
+    settings.open = !drawn || !phone.matches || !form.checkValidity();
+    // Let the workspace finish restoring route focus before moving to the disclosure.
+    if (!settings.open && editing) queueMicrotask(() => summary.focus());
+  });
+
+  /** Leave a focused or invalid quantity visible across the layout breakpoint. */
+  function resize() {
+    settings.open =
+      !phone.matches || !ready() || form.contains(document.activeElement) || !form.checkValidity();
+  }
+  phone.addEventListener("change", resize);
+  onCleanup(() => phone.removeEventListener("change", resize));
+
+  /** Replace the draft even when the preset equals the last saved value.
+   * @param value Count or size for the next draw.
+   */
+  function selectPreset(value: number) {
+    const quantity = form.elements.namedItem(key());
+    if (quantity instanceof HTMLInputElement) quantity.valueAsNumber = value;
+    props.configure(groups.mode, value);
+  }
+
   return (
-    <div class={"columns" + (ready() ? " running-layout" : "")}>
+    <div class={"columns team-layout" + (ready() ? " running-layout" : "")}>
       <aside class="stack setup">
         <Roster {...props} />
-        <Panel title="Podział">
-          <form id="group-form">
-            <Field id="group-mode" label="Podziel według">
-              <span class="select-wrap">
-                <select class="kl-field" id="group-mode" data-change="group-mode">
-                  <option value="count" selected={countMode()}>
-                    Liczby drużyn
-                  </option>
-                  <option value="size" selected={!countMode()}>
-                    Wielkości grup
-                  </option>
-                </select>
-              </span>
-            </Field>
-            <Show when={key()} keyed>
-              {(field) => (
-                <Stepper
-                  id={field}
-                  testId="division-quantity"
-                  label={countMode() ? "Drużyny" : "Osoby w grupie"}
-                  min={1}
-                  max={countMode() ? 40 : 60}
-                  value={countMode() ? groups.count : groups.size}
-                  change={field}
-                />
+        <details ref={settings} class="division-settings" open>
+          <summary
+            ref={summary}
+            data-testid="division-settings"
+            onClick={(event) => {
+              if (settings.open && !form.reportValidity()) event.preventDefault();
+            }}
+          >
+            Ustawienia podziału{changed() ? ` (${preview().count})` : ""}
+          </summary>
+          <Panel title="Podział">
+            <form ref={form} id="group-form" data-testid="division-form">
+              <Segmented
+                name="group-mode"
+                label="Sposób podziału"
+                value={groups.mode}
+                options={[
+                  { value: "count", label: "Liczba drużyn" },
+                  { value: "size", label: "Wielkość grupy" },
+                ]}
+                onChange={(mode) => props.configure(mode)}
+              />
+              <Show when={key()} keyed>
+                {(field) => (
+                  <Stepper
+                    id={field}
+                    testId="division-quantity"
+                    label={countMode() ? "Drużyny" : "Osoby w grupie"}
+                    min={1}
+                    max={countMode() ? 40 : 60}
+                    value={countMode() ? groups.count : groups.size}
+                    change={field}
+                  />
+                )}
+              </Show>
+              <div
+                class="split-presets"
+                role="group"
+                aria-label={countMode() ? "Liczba drużyn" : "Osoby w grupie"}
+              >
+                <For each={[2, 3, 4, 5]}>
+                  {(value) => (
+                    <Button
+                      data-testid={
+                        !countMode() && value === 2 ? "division-pairs" : "division-preset"
+                      }
+                      aria-pressed={groups[groups.mode] === value ? "true" : "false"}
+                      onClick={() => selectPreset(value)}
+                    >
+                      <span data-testid="division-preset-value">
+                        {!countMode() && value === 2 ? "Pary" : value}
+                      </span>
+                    </Button>
+                  )}
+                </For>
+              </div>
+              {!!preview().count && (
+                <p class="muted" id="group-summary" role="status" data-testid="division-preview">
+                  Grup: <span data-testid="division-preview-count">{preview().count}</span> · Osób w
+                  grupie: <span data-testid="division-range">{range()}</span>
+                  {preview().max - preview().min > 1 && (
+                    <span class="pin-warning" data-testid="division-pin-imbalance">
+                      Przypięte miejsca powodują nierówny podział. Możesz je odpiąć w edycji
+                      składów.
+                    </span>
+                  )}
+                </p>
               )}
-            </Show>
-            {!!preview().count && (
-              <p class="muted" id="group-summary" data-testid="division-preview">
-                Grup: <span data-testid="division-preview-count">{preview().count}</span> · Osób w
-                grupie: {preview().min}
-                {preview().min !== preview().max ? "–" + preview().max : ""}
-              </p>
-            )}
-            <Button
-              type="submit"
-              data-testid="teams-draw"
-              variant={ready() ? undefined : "primary"}
-              disabled={!props.count}
-            >
-              {ready() ? "Losuj ponownie" : "Losuj składy"}
-            </Button>
-          </form>
-        </Panel>
+              <Button
+                type="submit"
+                data-testid="teams-draw"
+                variant={ready() && !changed() ? undefined : "primary"}
+                disabled={!props.count}
+              >
+                {drawLabel()}
+              </Button>
+            </form>
+          </Panel>
+        </details>
       </aside>
       <div class="stack workspace-result">
-        {ready() && props.count ? (
+        {ready() ? (
           <section class="instrument groups-result">
+            {changed() && (
+              <p class="muted board-hide current-division">
+                Obecny podział:{" "}
+                <span data-testid="division-current-count">{groups.teams.length}</span>{" "}
+                {groups.teams.length === 1
+                  ? "grupa"
+                  : new Intl.PluralRules("pl").select(groups.teams.length) === "few"
+                    ? "grupy"
+                    : "grup"}
+              </p>
+            )}
             <div class="team-grid">
               <For each={groups.teams}>
                 {(team, index) => (
@@ -95,6 +180,14 @@ export function Division(
             </div>
             <div class="kl-actions board-hide">
               <Button
+                class="division-redraw"
+                data-testid="division-redraw"
+                type="submit"
+                form="group-form"
+              >
+                {drawLabel()}
+              </Button>
+              <Button
                 variant="primary"
                 data-action="play-teams"
                 data-testid="division-play"
@@ -112,11 +205,11 @@ export function Division(
             class="instrument kl-activity"
             style={{ "--kl-activity-color": "var(--kl-paint-sky)" }}
           >
-            <ToolMark tool="sklady" class="stage-mark" />
-            <h2>Podziel klasę na grupy</h2>
+            <Illustration tool="sklady" />
+            <h2>{props.count ? `Grup: ${preview().count}` : "Podziel klasę na grupy"}</h2>
             <p>
               {props.count
-                ? "Ustaw podział i wybierz „Losuj składy”."
+                ? `Osób w grupie: ${range()}`
                 : props.roster.students.length
                   ? "Zaznacz obecnych w sekcji Obecność."
                   : "Wybierz klasę albo wklej listę imion."}
