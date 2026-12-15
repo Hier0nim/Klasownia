@@ -644,6 +644,7 @@ async function saveClassChange(
 async function toggleClassArchive(key: string) {
   const entry = findClass(key);
   if (!entry) return;
+  const classRoute = route;
   const archived = !entry.archived;
   const result = await saveClassChange(
     key,
@@ -651,8 +652,9 @@ async function toggleClassArchive(key: string) {
     { ...entry, archived },
     archived ? "Przeniesiono klasę do archiwum." : "Przywrócono klasę.",
   );
-  if (result === "saved") requireId("add-class").focus();
-  else announce(result === "stale" ? newerSaveConflict : saveNotices[result]);
+  if (result !== "saved") announce(result === "stale" ? newerSaveConflict : saveNotices[result]);
+  else if (route === classRoute && !document.querySelector("dialog[open]"))
+    requireId("add-class").focus();
 }
 
 function inspectClass(key: string) {
