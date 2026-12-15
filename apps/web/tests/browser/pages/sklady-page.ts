@@ -1,13 +1,15 @@
 /// <reference lib="es2025.regexp" />
 import { expect, type Page } from "@playwright/test";
 import { LessonLibrary } from "../components/lesson-library.ts";
-import { RosterDialog } from "../components/roster-dialog.ts";
+import { RosterChooser, RosterDialog } from "../components/roster-dialog.ts";
 
 export class SkladyPage {
   private readonly page: Page;
+  readonly chooser: RosterChooser;
 
   constructor(page: Page) {
     this.page = page;
+    this.chooser = new RosterChooser(page.getByTestId("roster-chooser"));
   }
 
   private get teamCount() {

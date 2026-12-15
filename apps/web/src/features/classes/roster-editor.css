@@ -64,6 +64,9 @@
 .roll-editor .kl-hint {
   margin: 8px 0;
 }
+.roll-editor > .kl-hint:first-child {
+  margin: 0 0 12px;
+}
 .roll-head,
 .roll-head strong,
 .roll-find,

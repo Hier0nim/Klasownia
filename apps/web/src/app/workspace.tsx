@@ -93,7 +93,7 @@ let toastTimeout: ReturnType<typeof setTimeout> | undefined;
 let feedbackFrame = 0;
 let dialogAction: DialogAction | null = null;
 let dialogUsesWorkspaceSave = true;
-let dialogCompletion: { message?: string; resetForm?: () => void };
+let dialogCompletion: { message?: string; resetForm?: () => void; focusAfterSave?: string };
 let submittingForm: HTMLFormElement | null = null;
 const [dialogMessage, setDialogMessage] = createSignal("");
 const [dialogProblem, setDialogProblem] = createSignal<DialogProblem>();
@@ -522,6 +522,12 @@ async function reloadClass(key?: string) {
     if (key && !findClass(key)) {
       dialog.close();
       announce("Tej klasy nie ma w nowszym zapisie.");
+    } else if (
+      key &&
+      (currentPage === "losik" || currentPage === "sklady") &&
+      (findClass(key)?.archived || source(currentPage).classId !== key)
+    ) {
+      dialog.close();
     } else editClass(key);
   };
 }
@@ -547,10 +553,20 @@ function editClass(key?: string, tool?: ActivityTool) {
   const saveAsClass = !entry && list ? "Zapisz jako klasę" : null;
   openDialog(
     entry ? "Edytuj klasę" : (saveAsClass ?? "Dodaj klasę"),
-    () => <RosterEditor className={entry?.name ?? ""} students={initial} />,
+    () => (
+      <RosterEditor
+        className={entry?.name ?? ""}
+        students={initial}
+        note={
+          entry && currentPage !== "klasy"
+            ? "Edytujesz zapisaną klasę. Trwające zajęcia zachowają dotychczasową listę."
+            : undefined
+        }
+      />
+    ),
     entry ? "Zapisz zmiany" : (saveAsClass ?? "Zapisz klasę"),
     (data, draft) => {
-      const students = readRoster(data, initial, list ? "promote" : "class");
+      const students = readRoster(data, initial, list ? "promote" : "edit");
       if (!students) return "Sprawdź imiona na liście.";
       const value = formText(data, "class-name");
       const name = value === entry?.name ? value : value.trim();
@@ -592,6 +608,7 @@ async function saveClassChange(
   recheckStorage();
   if (result === "saved") {
     replaceClasses(state.classes);
+    if (currentPage === "losik" || currentPage === "sklady") render();
     if (notice) announce(notice);
   }
   return result;
@@ -656,19 +673,38 @@ function launchClass(key: string, tool: ActivityTool) {
   location.hash = "/" + tool;
 }
 
-/** Prefill names for a new one-off list, never the existing lesson's participant IDs. */
-function pasteRoster(tool: ActivityTool) {
-  const list = source(tool);
-  const initial = list.classId ? [] : list.students;
-  if (blockedRoster(initial)) return;
+/** Only a new list changes the active lesson. Edits keep its source link and attendance. */
+function openRoster(tool: "losik" | "sklady", editing: boolean) {
+  const list = editing ? source(tool) : undefined;
+  if (list) {
+    const entry = findClass(list.classId);
+    if (entry && !entry.archived) return editClass(entry.id);
+    if (blockedRoster(list.students)) return;
+  }
+  const initial = list?.students ?? [];
   openDialog(
-    "Wklej listę",
-    () => <RosterEditor students={initial} />,
-    "Użyj listy",
+    editing ? "Edytuj listę" : "Nowa lista",
+    () => (
+      <RosterEditor
+        students={initial}
+        note={editing ? "Zmiany dotyczą tylko tych zajęć." : undefined}
+      />
+    ),
+    editing ? "Zapisz zmiany" : "Użyj listy",
     (data, draft) => {
-      const students = readRoster(data, initial, "new");
+      const students = readRoster(data, initial, "edit");
       if (!students) return "Sprawdź imiona na liście.";
       if (!students.length) return "Wpisz co najmniej jedno imię.";
+      if (editing) {
+        const roster = draft.sources[tool];
+        roster.students = students;
+        const ids = new Set(students.map((student) => student.id));
+        roster.excluded = roster.excluded.filter((key) => ids.has(key));
+        const present = participants(tool, draft);
+        if (tool === "losik") updateAttendance(draft.picker, present);
+        else updateDivisionAttendance(draft.groups, present);
+        return "";
+      }
       const records = [activityRecord(draft, tool), ...activityIndex(draft, tool).saved];
       const labels = new Set(records.map((record) => record.roster?.label));
       let label = "Lista jednorazowa";
@@ -677,6 +713,9 @@ function pasteRoster(tool: ActivityTool) {
       applySource(tool, { name: label, students }, draft);
       return "";
     },
+    "workspace",
+    // Creating a list replaces the opener with a button inside a collapsed chooser.
+    { focusAfterSave: editing ? undefined : `#participants-${tool} > summary` },
   );
 }
 /** Render the attendance checklist. @param props Available participants and present IDs. */
@@ -1606,8 +1645,10 @@ function handleAction(control: HTMLElement) {
       return isActivityTool(tool) ? showActivities(tool) : undefined;
     case "save-roster-class":
       return isActivityTool(tool) ? editClass(undefined, tool) : undefined;
+    case "edit-roster":
     case "paste":
-      return isActivityTool(tool) ? pasteRoster(tool) : undefined;
+      if (tool === "losik" || tool === "sklady") openRoster(tool, action === "edit-roster");
+      return;
     case "participants":
       return isActivityTool(tool) ? editParticipants(tool) : undefined;
     case "refresh-roster":
@@ -1740,7 +1781,7 @@ async function submitForm(event: SubmitEvent) {
   const data = new FormData(form);
   if (dialog.contains(form) && dialogAction) {
     const apply = dialogAction;
-    const { message, resetForm } = dialogCompletion;
+    const { message, resetForm, focusAfterSave } = dialogCompletion;
     const close = () => {
       if (resetForm) {
         flush();
@@ -1759,6 +1800,10 @@ async function submitForm(event: SubmitEvent) {
       },
       () => {
         close();
+        if (focusAfterSave) {
+          flush();
+          main.querySelector<HTMLElement>(focusAfterSave)?.focus();
+        }
         if (message) describeResult(message);
       },
     );

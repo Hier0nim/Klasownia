@@ -1,5 +1,47 @@
 import { expect, type Locator } from "@playwright/test";
 
+/** Source actions for the current Losik or Składy lesson. */
+export class RosterChooser {
+  private readonly root: Locator;
+
+  constructor(root: Locator) {
+    this.root = root;
+  }
+
+  private async openByKeyboard() {
+    await this.root.page().bringToFront();
+    await this.root.getByTestId("roster-summary").press("Enter");
+  }
+
+  async edit() {
+    await this.openByKeyboard();
+    const edit = this.root.getByTestId("roster-edit");
+    await expect(edit).toBeVisible();
+    await edit.press("Enter");
+    const dialog = new RosterDialog(this.root.page().getByTestId("workspace-dialog"));
+    await dialog.expectOpen();
+    return dialog;
+  }
+
+  async startNew() {
+    await this.openByKeyboard();
+    const paste = this.root.getByTestId("roster-paste");
+    await expect(paste).toBeVisible();
+    await paste.press("Enter");
+    return new RosterDialog(this.root.page().getByTestId("workspace-dialog"));
+  }
+
+  async expectSummaryFocused() {
+    const summary = this.root.getByTestId("roster-summary");
+    await expect(summary).toBeVisible();
+    await expect(summary).toBeFocused();
+  }
+
+  async expectEditFocused() {
+    await expect(this.root.getByTestId("roster-edit")).toBeFocused();
+  }
+}
+
 /** Class editors and one-off rosters share the same save and conflict controls. */
 export class RosterDialog {
   private readonly root: Locator;
@@ -122,14 +164,35 @@ export class RosterDialog {
     await expect(this.name).toBeFocused();
   }
 
-  async correctPupil(name: string, correction: string) {
+  private async pupilRow(name: string) {
     const matches: Locator[] = [];
-    for (const pupil of await this.rows.getByTestId("roster-pupil").all()) {
-      if ((await pupil.inputValue()) === name) matches.push(pupil);
+    for (const row of await this.rows.all()) {
+      if ((await row.getByTestId("roster-pupil").inputValue()) === name) matches.push(row);
     }
     expect(matches, `Unique pupil named ${name}`).toHaveLength(1);
-    const [pupil] = matches;
-    await pupil.fill(correction);
+    const [row] = matches;
+    return row;
+  }
+
+  async correctPupil(name: string, correction: string) {
+    const row = await this.pupilRow(name);
+    await row.getByTestId("roster-pupil").fill(correction);
+  }
+
+  async removePupil(name: string) {
+    const row = await this.pupilRow(name);
+    await row.getByTestId("roster-toggle").click();
+  }
+
+  async expectPupilRemoved(name: string) {
+    const row = await this.pupilRow(name);
+    await expect(row.getByTestId("roster-pupil")).toBeDisabled();
+  }
+
+  async expectBlankList() {
+    await expect(this.students).toHaveValue("");
+    await expect(this.root.getByTestId("roster-row")).toHaveCount(0);
+    await expect(this.name).toHaveCount(0);
   }
 
   async expectBlankPupilFocused() {
@@ -197,6 +260,14 @@ export class RosterDialog {
 
   async draftRoster(students: string[]) {
     await this.students.fill(students.join("\n"));
+  }
+
+  async saveRosterByKeyboard(students: string[]) {
+    for (const student of students) {
+      await this.students.pressSequentially(student);
+      await this.students.press("Enter");
+    }
+    await this.submit.press("Enter");
   }
 
   async submitDraft() {

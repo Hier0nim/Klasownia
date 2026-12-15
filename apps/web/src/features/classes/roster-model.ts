@@ -50,13 +50,9 @@ export function canEditRoster(students: Student[], className = "") {
 /** Slots never move: removal disables the field and undo restores it in place.
  * @param data Form with one name or explicit removal per original slot.
  * @param initial Original records. Opaque IDs never pass through form fields.
- * @param target Edit a class, promote a lesson to a class, or start a separate list.
+ * @param target Keep each record intact unless promoting a lesson to a reusable class.
  */
-export function readRoster(
-  data: FormData,
-  initial: Student[],
-  target: "class" | "promote" | "new",
-) {
+export function readRoster(data: FormData, initial: Student[], target: "edit" | "promote") {
   const result: Student[] = [];
   for (const [slot, student] of initial.entries()) {
     const names = data.getAll(`pupil-${slot}`);
@@ -68,8 +64,7 @@ export function readRoster(
     if (names.length !== 1 || typeof value !== "string" || !value.trim() || /[\r\n]/.test(value))
       return null;
     const name = value === student.name ? value : value.trim();
-    if (target === "new") result.push({ id: id(), name });
-    else if (target === "promote") {
+    if (target === "promote") {
       const { temporary, absent, ...member } = student;
       result.push({ ...member, name });
     } else result.push({ ...student, name });

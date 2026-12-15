@@ -4,6 +4,7 @@ import { Panel, Field } from "../../ui/patterns.tsx";
 import { tools } from "../../app/tools.ts";
 import type { Roster as LessonRoster, SavedClass } from "../../app/workspace-schema.ts";
 import type { ActivityTool } from "../activities/model.ts";
+import "./roster.css";
 
 const polishCount = new Intl.PluralRules("pl");
 
@@ -129,6 +130,7 @@ export function Roster(props: RosterProps) {
   const id = "roster-" + props.tool;
   const list = props.roster;
   const choices = createMemo(() => props.classes.filter((entry) => !entry.archived));
+  const activeClass = () => choices().some((entry) => entry.id === list.classId);
   const fields = (
     <div class="roster-fields">
       <Field id={id} label="Wybierz klasę">
@@ -158,15 +160,25 @@ export function Roster(props: RosterProps) {
         </span>
       </Field>
       <div class="kl-actions">
+        {!!list.students.length && (
+          <Button
+            variant="text"
+            data-action="edit-roster"
+            data-testid="roster-edit"
+            data-tool={props.tool}
+          >
+            {activeClass() ? "Edytuj klasę" : "Edytuj listę"}
+          </Button>
+        )}
         <Button
           variant="text"
           data-action="paste"
           data-testid="roster-paste"
           data-tool={props.tool}
         >
-          Wklej listę
+          {list.students.length ? "Nowa lista" : "Wpisz lub wklej listę"}
         </Button>
-        {!!list.students.length && !choices().some((entry) => entry.id === list.classId) && (
+        {!!list.students.length && !activeClass() && (
           <Button
             variant="text"
             data-action="save-roster-class"
@@ -184,9 +196,12 @@ export function Roster(props: RosterProps) {
       {!list.students.length ? (
         <Panel title="Uczestnicy">{fields}</Panel>
       ) : (
-        <section class="panel roster-summary">
+        <section class="panel roster-summary" data-testid="roster-chooser">
           <details id={"participants-" + props.tool}>
-            <summary data-testid="roster-summary">{list.label || "Uczestnicy"}</summary>
+            <summary data-testid="roster-summary">
+              <span class="roster-title">{list.label || "Uczestnicy"}</span>
+              <span class="change-source">Zmień listę</span>
+            </summary>
             {fields}
           </details>
           <div class="kl-actions">

@@ -5,8 +5,8 @@ import { Icon } from "../../ui/icon.tsx";
 import { duplicateNames, normalized, splitNames } from "./roster-model.ts";
 import "./roster-editor.css";
 
-/** Editable class or lesson list. @param props Initial pupils and optional class name. */
-export function RosterEditor(props: { students: Student[]; className?: string }) {
+/** Editable class or lesson list. @param props Initial pupils, optional class name and a note explaining which list changes. */
+export function RosterEditor(props: { students: Student[]; className?: string; note?: string }) {
   const saved = props.className !== undefined;
   // Rows only append. Each original slot stays bound to its record, even when hidden or removed.
   const originalCount = props.students.length;
@@ -81,6 +81,7 @@ export function RosterEditor(props: { students: Student[]; className?: string })
   }
   return (
     <div class="roll-editor" data-filtered={!!matches()}>
+      {props.note && <p class="kl-hint">{props.note}</p>}
       <div class="roll-tools">
         {saved && (
           <div class="roll-class">

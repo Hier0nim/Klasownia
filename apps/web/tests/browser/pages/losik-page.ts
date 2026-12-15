@@ -1,10 +1,13 @@
+import { RosterChooser } from "../components/roster-dialog.ts";
 import { expect, type Page } from "@playwright/test";
 
 export class LosikPage {
   private readonly page: Page;
+  readonly chooser: RosterChooser;
 
   constructor(page: Page) {
     this.page = page;
+    this.chooser = new RosterChooser(page.getByTestId("roster-chooser"));
   }
 
   private get drawButton() {

@@ -60,3 +60,45 @@ export function twoSetBackup() {
     }),
   );
 }
+
+/** Parallel snapshots with namesakes, absences, draw history and a pinned team member. */
+export function oneOffBackup() {
+  return lessonBackup((state) => {
+    const a = { id: "a", name: "Ala" };
+    const b = { id: "b", name: "Ala" };
+    const guest = { id: "g", name: "Gość", temporary: true, extra: "old" };
+    const pola = { id: "p", name: "Pola" };
+    const robert = { id: "r", name: "Robert" };
+    const kaja = { id: "k", name: "Kaja" };
+    const roster = {
+      classId: "",
+      label: "Lista 5",
+      students: [a, b, guest, pola, robert, kaja],
+      excluded: ["g", "p"],
+    };
+    state.sources = { losik: roster, sklady: roster };
+    state.picker = {
+      mode: "queue",
+      drawn: ["a", "r"],
+      current: "r",
+      served: ["a"],
+      queue: ["k", "r", "b"],
+    };
+    state.groups = {
+      mode: "count",
+      count: 2,
+      size: 2,
+      teams: [
+        { name: "T1", members: [b, robert] },
+        { name: "T2", members: [kaja, a] },
+      ],
+      locked: ["k", "r"],
+    };
+    state.lockerSessions = {};
+    state.activities = {
+      gramy: { active: { id: "gramy1", name: "Turniej" }, saved: [] },
+      losik: { active: { id: "losik1", name: "Próba 1" }, saved: [] },
+      sklady: { active: { id: "sklady1", name: "Próba 2" }, saved: [] },
+    };
+  });
+}

@@ -36,7 +36,7 @@ test("removing one namesake and correcting another row keeps each survivor's ID 
   data.append("new-pupil", "Ola");
   data.set("add-names", "Ala; Ola");
 
-  const saved = readRoster(data, initial, "class");
+  const saved = readRoster(data, initial, "edit");
   assert.ok(saved);
   assert.deepEqual(saved.slice(0, 2), [
     { id: "second", name: "Ala" },
@@ -65,7 +65,10 @@ test("promotion keeps guest identity without attendance flags, a fresh one-off s
   data.set("add-names", "");
 
   assert.deepEqual(readRoster(data, [guest], "promote"), [{ id: "guest", name: "Ada", extra: 7 }]);
-  const fresh = readRoster(data, [guest], "new");
+  assert.deepEqual(readRoster(data, [guest], "edit"), [guest]);
+  const blank = new FormData();
+  blank.set("add-names", "Ada");
+  const fresh = readRoster(blank, [], "edit");
   assert.ok(fresh);
   assert.notEqual(fresh[0].id, guest.id);
   assert.deepEqual(fresh, [{ id: fresh[0].id, name: "Ada" }]);
@@ -89,7 +92,7 @@ for (const [problem, values] of [
     for (const value of values) data.append("pupil-1", value);
     data.set("add-names", "Ola");
 
-    assert.equal(readRoster(data, initial, "class"), null);
+    assert.equal(readRoster(data, initial, "edit"), null);
     assert.deepEqual(initial, original);
   });
 }
