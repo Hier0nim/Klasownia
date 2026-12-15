@@ -207,3 +207,30 @@ test("editing a linked class offers explicit refresh without replacing lesson sn
     ),
   );
 });
+
+for (const tool of ["losik", "sklady"] as const) {
+  test(`${tool} blocks ambiguous refresh and keeps the original lesson exportable`, async ({
+    workspace,
+    losik,
+    sklady,
+  }) => {
+    const before: ReturnType<typeof createBackup> = JSON.parse(oneOffBackup());
+    const lesson = before.workspace.sources[tool];
+    const entry = before.workspace.classes[0];
+    lesson.classId = entry.id;
+    if (tool === "losik") lesson.students.push({ id: "g", name: "Jan", temporary: true });
+    else entry.students.push({ ...entry.students[0], name: "Jan" });
+    await workspace.open(JSON.stringify(before));
+    const page = tool === "losik" ? losik : sklady;
+    await page.open();
+    const warning = await page.chooser.requestRefresh();
+    await warning.expectEditingBlocked();
+    await warning.escape();
+    await warning.expectClosed();
+    await page.chooser.expectRefreshFocused();
+    await workspace.reload();
+    const after: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
+    expect(after.workspace).toEqual(before.workspace);
+    expect(after.ocenomat).toEqual(before.ocenomat);
+  });
+}

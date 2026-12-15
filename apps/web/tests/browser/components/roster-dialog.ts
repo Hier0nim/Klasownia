@@ -14,6 +14,15 @@ export class RosterChooser {
     await this.root.getByTestId("roster-summary").press("Enter");
   }
 
+  async requestRefresh() {
+    await this.root.getByTestId("roster-refresh").press("Enter");
+    return new RosterDialog(this.root.page().getByTestId("workspace-dialog"));
+  }
+
+  async expectRefreshFocused() {
+    await expect(this.root.getByTestId("roster-refresh")).toBeFocused();
+  }
+
   async openAttendance() {
     await this.root.getByTestId("attendance-open").click();
     return new AttendanceDialog(this.root.page().getByTestId("workspace-dialog"));

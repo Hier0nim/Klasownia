@@ -365,7 +365,9 @@ function refreshSource(tool: ActivityTool) {
   if (!list) return;
   const entry = findClass(list.classId);
   if (!entry || entry.archived) return;
-  list.students = refreshedStudents(entry.students, list.students);
+  const students = refreshedStudents(entry.students, list.students);
+  if (!students) return showRosterWarning();
+  list.students = students;
   list.label = entry.name;
   list.excluded = list.excluded.filter((key) =>
     list.students.some((student) => student.id === key),
@@ -542,13 +544,17 @@ async function reloadClass(key?: string) {
 /** Leave ambiguous legacy data intact and keep the backup action available. */
 function blockedRoster(students: Student[], className?: string) {
   if (canEditRoster(students, className)) return false;
+  showRosterWarning();
+  return true;
+}
+
+function showRosterWarning() {
   openDialog("Nie można edytować listy", () => (
     <p data-testid="roster-warning">
       Lista zawiera powtórzone identyfikatory, puste imiona lub tekst, którego nie można wyświetlić
       w jednym wierszu. Dane pozostały bez zmian. Możesz pobrać kopię zapasową.
     </p>
   ));
-  return true;
 }
 
 /** Edit a saved class or start a new one, optionally from a tool's roster. */

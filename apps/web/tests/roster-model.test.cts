@@ -22,6 +22,17 @@ test("refresh replaces a promoted guest by ID and keeps another guest with the s
   assert.deepEqual(saved, [{ id: "promoted", name: "Anna" }]);
 });
 
+for (const input of ["saved class", "lesson"] as const) {
+  test(`refresh rejects duplicate IDs in the ${input} before merging guests`, async () => {
+    const { refreshedStudents } = await import("../src/features/classes/roster-model.ts");
+    const member = { id: "a", name: "Anna" };
+    const guest = { id: "g", name: "Jan", temporary: true };
+    const saved = input === "saved class" ? [member, { ...member, name: "Ada" }] : [member];
+    const lesson = input === "lesson" ? [guest, { ...guest, name: "Jaś" }] : [guest];
+    assert.equal(refreshedStudents(saved, lesson), null);
+  });
+}
+
 test("removing one namesake and correcting another row keeps each survivor's ID and metadata", async () => {
   const { readRoster } = await import("../src/features/classes/roster-model.ts");
   const initial = [
