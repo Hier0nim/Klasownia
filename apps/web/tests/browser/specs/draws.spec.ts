@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import { lessonBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
 
@@ -22,6 +23,31 @@ test("Losik and Składy follow saved results and keep their controls usable", as
   const teams = await sklady.expectDrawnTeams(4);
   await drawFollower.sklady.expectSavedDraw(teams);
   await drawFollower.workspace.expectNoReloadPrompt();
+});
+
+test.describe(() => {
+  test.use({ reducedMotion: "no-preference" });
+
+  test("Losik settles on the last reel card and keeps that pupil after reload", async ({
+    workspace,
+    losik,
+  }) => {
+    const pupils = [
+      { id: "ada", name: "Ada" },
+      { id: "jan", name: "Jan" },
+    ];
+    await workspace.open(
+      lessonBackup((state) => {
+        state.sources.losik = { classId: "", label: "Lista", students: pupils, excluded: [] };
+      }),
+    );
+    await losik.open();
+    const selected = await losik.drawWithReel();
+    expect(pupils.map((pupil) => pupil.name)).toContain(selected);
+    await losik.expectWinner(selected);
+    await workspace.reload();
+    await losik.expectWinner(selected);
+  });
 });
 
 test.describe(() => {

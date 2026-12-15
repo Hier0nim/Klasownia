@@ -15,6 +15,10 @@ export class LosikPage {
     return this.page.getByTestId("draw-person");
   }
 
+  private get reel() {
+    return this.page.getByTestId("draw-result").getByTestId("draw-reel");
+  }
+
   private get winner() {
     return this.page.getByTestId("draw-winner");
   }
@@ -44,7 +48,15 @@ export class LosikPage {
     return this.winner.evaluate((element) => element.textContent);
   }
 
+  /** Read the final card while the committed winner is still hidden. */
+  async drawWithReel() {
+    await this.drawButton.press("Enter");
+    await expect(this.reel).toBeVisible();
+    return this.reel.getByTestId("draw-final-card").innerText();
+  }
+
   async expectWinner(name: string) {
+    await expect(this.reel).toHaveCount(0);
     await expect(this.winner).toBeVisible();
     await expect(this.winner).toHaveText(name);
     await expect(this.drawButton).toBeEnabled();
@@ -58,6 +70,7 @@ export class LosikPage {
     const result = this.page.getByTestId("draw-result");
     // Read the animation state before waiting for a visible winner could mask a reel.
     expect(await result.evaluate((host) => host.getAnimations({ subtree: true }).length)).toBe(0);
+    await expect(this.reel).toHaveCount(0);
     await expect(this.winner).toBeVisible();
     await expect(this.winner).not.toBeEmpty();
   }

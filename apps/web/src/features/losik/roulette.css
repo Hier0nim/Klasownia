@@ -23,7 +23,7 @@
   align-items: center;
 }
 .picker-stage .stage-actions .kl-button--text {
-  color: #30363b;
+  color: var(--kl-ink-on-paint);
 }
 .queue-preview {
   display: flex;
@@ -70,4 +70,176 @@
   justify-content: center;
   text-align: center;
   overflow: hidden;
+}
+
+.picker-layout.columns {
+  --rail: 364px;
+  gap: var(--kl-space-16);
+}
+.picker-layout .setup {
+  align-content: start;
+}
+.picker-layout .setup h2 {
+  font-size: 1.13rem;
+  letter-spacing: -0.03em;
+}
+.picker-layout .kl-button--text {
+  text-decoration: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picker-layout .kl-button {
+    transition:
+      background 0.16s,
+      transform 0.15s;
+  }
+  .picker-layout .kl-button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+.picker-layout .segments {
+  background: color-mix(in srgb, var(--kl-divider) 56%, transparent);
+  border: none;
+  border-radius: 14px;
+}
+.picker-layout .segments label span {
+  font-size: 0.91rem;
+  padding: 5px;
+  border-radius: 11px;
+  line-height: 1.2;
+}
+.picker-instrument {
+  --kl-activity-color: #d8d2f6;
+}
+body:not(.board) .picker-instrument {
+  min-height: clamp(400px, 55dvh, 650px);
+}
+.picker-stage .subject {
+  width: clamp(94px, 12vw, 138px);
+}
+.picker-stage .draw-winner h2 {
+  font-size: clamp(1.75rem, 4vw, 3rem);
+  letter-spacing: -0.055em;
+}
+.picker-stage .stage-actions .kl-button--primary {
+  background: #263139;
+  color: white;
+  min-width: 120px;
+  font-weight: 720;
+}
+.picker-stage .stage-actions .kl-button--primary:hover:not(:disabled) {
+  background: #18232b;
+}
+@media (min-width: 700px) {
+  .picker-layout .setup {
+    gap: 0;
+    border-radius: var(--kl-radius-panel);
+    background: var(--kl-panel);
+    border: 1px solid var(--kl-divider);
+    border-top: 5px solid var(--kl-paint-lilac);
+  }
+  .picker-layout .setup .panel {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 16px 18px;
+  }
+  .picker-layout .setup .roster-summary {
+    margin: 0;
+    outline: none;
+    padding-block: 7px;
+  }
+  .picker-layout .setup #picker-mode {
+    border-top: 1px solid var(--kl-divider);
+  }
+}
+@media (min-width: 700px) and (max-width: 980px) {
+  .picker-layout.columns {
+    grid-template-columns: minmax(275px, 37%) minmax(0, 1fr);
+  }
+  .picker-layout .setup .panel:not(.roster-summary) {
+    padding: 14px;
+  }
+  .picker-layout .segments label span {
+    font-size: 0.875rem;
+  }
+  .picker-layout .picker-instrument {
+    padding: 16px;
+  }
+  .picker-stage .kl-button {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 699px) {
+  .picker-layout.columns,
+  .picker-layout .setup {
+    gap: 12px;
+  }
+  .picker-layout .setup .panel:not(.roster-summary) {
+    padding: 14px;
+  }
+  .picker-layout #picker-mode.panel {
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+  /* Keep the native fieldset name when the legend is visually hidden. */
+  .picker-layout #picker-mode legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  body:not(.board) .picker-layout.running-layout {
+    gap: 6px;
+    grid-template-rows: auto auto 1fr;
+    min-height: calc(100dvh - var(--bar) - 12px - var(--inset));
+    align-items: stretch;
+  }
+  .picker-layout.running-layout #picker-mode {
+    margin-bottom: 6px;
+  }
+  .picker-stage .draw-name,
+  .picker-stage .roulette-reel {
+    font-size: clamp(2.9rem, 13vw, 4.6rem);
+  }
+  body:not(.board) .picker-layout .picker-instrument {
+    padding: 18px;
+    align-content: stretch;
+    min-height: 240px;
+  }
+  .picker-stage {
+    grid-template-rows: 1fr auto auto;
+    gap: 14px;
+  }
+  .picker-stage .draw-result {
+    align-self: center;
+  }
+  .picker-stage .stage-actions {
+    width: 100%;
+    gap: 3px;
+  }
+  .picker-stage .stage-actions .kl-button--primary {
+    width: 100%;
+    min-height: max(55px, var(--kl-target));
+    font-size: 1.1rem;
+  }
+  .picker-stage .kl-button--text {
+    font-size: 0.91rem;
+    padding-inline: 7px;
+  }
+  .picker-stage p {
+    font-size: 0.92rem;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  body:not(.board) .picker-layout .picker-instrument {
+    min-height: 270px;
+    padding: 14px;
+  }
+  .picker-layout .setup .panel:not(.roster-summary) {
+    padding-block: 8px;
+  }
 }

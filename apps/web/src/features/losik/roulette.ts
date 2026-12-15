@@ -15,6 +15,7 @@ export function animateDraw(host: HTMLElement | null, names: string[], winner?: 
     return;
   const reel = document.createElement("div");
   reel.className = "roulette-reel";
+  reel.dataset.testid = "draw-reel";
   reel.setAttribute("aria-hidden", "true");
   const alternatives = names.filter((name) => name !== winner);
   if (!alternatives.length) return;
@@ -26,6 +27,7 @@ export function animateDraw(host: HTMLElement | null, names: string[], winner?: 
     card.textContent = name;
     reel.append(card);
   }
+  reel.lastElementChild?.setAttribute("data-testid", "draw-final-card");
   host.setAttribute("aria-busy", "true");
   host.append(reel);
   reel
