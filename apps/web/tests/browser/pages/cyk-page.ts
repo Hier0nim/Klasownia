@@ -23,6 +23,53 @@ export class CykPage {
     return this.settings;
   }
 
+  async expectSettingsPanel() {
+    await this.settings.expectVisible();
+    await expect(this.page.getByTestId("timer-settings-open")).toBeHidden();
+    await expect(this.page.getByTestId("timer-settings-close")).toBeHidden();
+  }
+
+  async expectSheetClosed() {
+    await this.settings.expectHidden();
+    await expect(this.page.getByTestId("timer-settings-open")).toBeVisible();
+  }
+
+  async expectSheetOpen() {
+    await this.settings.expectVisible();
+    await expect(this.page.getByTestId("timer-settings-close")).toBeVisible();
+  }
+
+  async openSheet() {
+    await this.page.bringToFront();
+    await this.page.getByTestId("timer-settings-open").click();
+    await this.expectSheetOpen();
+  }
+
+  async closeSheet() {
+    await this.page.getByTestId("timer-settings-close").click();
+    await this.expectSheetClosed();
+  }
+
+  async dismissSheetByEscape() {
+    await this.page.keyboard.press("Escape");
+    await this.expectSheetClosed();
+    await this.expectSheetTriggerFocused();
+  }
+
+  async expectSheetTriggerFocused() {
+    await expect(this.stage.getByTestId("timer-settings-open")).toBeFocused();
+  }
+
+  async expectPending(time: string) {
+    const pending = this.page.getByTestId("timer-pending");
+    await expect(pending).toBeVisible();
+    await expect(pending).toHaveText(time);
+  }
+
+  async expectNoDurationPreview() {
+    await expect(this.page.getByTestId("timer-pending")).toBeHidden();
+  }
+
   async openFromLauncher() {
     await this.page.goto("/school/#/");
     await this.page.getByTestId("launch-cyk").click();
@@ -60,6 +107,26 @@ export class CykPage {
   async start() {
     await this.stage.getByTestId("timer-start").click();
     await this.expectRunning();
+  }
+
+  async attemptStartOnBoard() {
+    await this.settings.expectHidden();
+    await expect(this.stage.getByTestId("timer-settings-open")).toBeHidden();
+    await this.stage.getByTestId("timer-start").click();
+    await expect(this.page.getByTestId("timer-board-error")).toBeVisible();
+    await this.expectReady();
+  }
+
+  async startWithMissingSeconds() {
+    await this.stage.getByTestId("timer-start").click();
+    await this.expectSheetOpen();
+    await this.settings.expectWorkSecondsFocused();
+  }
+
+  async startWithInvalidSettings() {
+    await this.stage.getByTestId("timer-start").click();
+    await this.expectSheetOpen();
+    await this.settings.expectError();
   }
 
   async expectRunning() {
@@ -129,6 +196,10 @@ export class CykPage {
     return this.confirmation;
   }
 
+  async expectStageError() {
+    await expect(this.page.getByTestId("timer-stage-error")).toBeVisible();
+  }
+
   async expectNewerSave() {
     await expect(this.notice.getByTestId("save-notice-load")).toBeVisible();
   }
@@ -139,6 +210,13 @@ export class CykPage {
     await dialog.getByTestId("save-notice-discard").click();
     await expect(dialog).toBeHidden();
     await expect(this.notice).toHaveCount(0);
+  }
+
+  async selectPreset(seconds: number, layout: "sheet" | "panel") {
+    if (layout === "sheet") await this.openSheet();
+    await this.settings.selectPreset(seconds);
+    if (layout === "sheet") await this.expectSheetClosed();
+    else await this.expectSettingsPanel();
   }
 
   async startPreset(seconds: number) {

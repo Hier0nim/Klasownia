@@ -17,6 +17,27 @@ export class TimerSettings {
     await expect(field).toHaveValue(String(digit));
   }
 
+  async expectVisible() {
+    await expect(this.root).toBeVisible();
+  }
+
+  async expectHidden() {
+    await expect(this.root).toBeHidden();
+  }
+
+  async expectSaveConflict() {
+    await expect(this.root.getByTestId("form-message")).toBeVisible();
+    await expect(this.root.getByTestId("timer-apply")).toBeDisabled();
+  }
+
+  async expectError() {
+    await expect(this.root.getByTestId("timer-settings-error")).toBeVisible();
+  }
+
+  async expectWorkSecondsFocused() {
+    await expect(this.workSeconds).toBeFocused();
+  }
+
   async discardDraftWithPreset(seconds: number) {
     await this.root.getByTestId(`timer-preset-${seconds}`).click();
   }
@@ -28,14 +49,33 @@ export class TimerSettings {
   }
 
   async selectIntervals() {
-    const mode = this.root.getByTestId("timer-mode");
-    await mode.selectOption("interval");
-    await expect(mode).toHaveValue("interval");
+    await this.root.getByTestId("timer-mode-interval").click();
+    await this.expectMode("interval");
+    await expect(this.rounds).toBeVisible();
+  }
+
+  async expectModeFocused(mode: "single" | "interval") {
+    await expect(this.root.getByTestId(`timer-mode-${mode}`)).toBeFocused();
+  }
+
+  async expectMode(mode: "single" | "interval") {
+    for (const option of ["single", "interval"]) {
+      await expect(this.root.getByTestId(`timer-mode-${option}`)).toHaveAttribute(
+        "aria-pressed",
+        String(mode === option),
+      );
+    }
   }
 
   async setDuration(phase: "work" | "rest", minutes: number, seconds: number) {
     await this.enterDigit(this.root.getByTestId(`timer-${phase}-minutes`), minutes);
     await this.enterDigit(this.root.getByTestId(`timer-${phase}-seconds`), seconds);
+  }
+
+  async clearWorkSeconds() {
+    await this.workSeconds.press("ControlOrMeta+a");
+    await this.workSeconds.press("Backspace");
+    await expect(this.workSeconds).toHaveValue("");
   }
 
   async draftWorkSeconds(seconds: number) {

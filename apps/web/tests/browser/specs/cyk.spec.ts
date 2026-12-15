@@ -180,7 +180,123 @@ test("Cyk advances while Gramy is open and keeps its phase after reload", async 
   await cyk.expectFinished();
 });
 
-for (const width of [390, 1280]) {
+test.describe("Cyk settings sheet", () => {
+  test.use({ viewport: { width: 699, height: 900 } });
+
+  test("keeps the focused field and draft across the panel breakpoint", async ({ cyk, page }) => {
+    const settings = await cyk.open();
+    await cyk.expectSheetClosed();
+    await cyk.openSheet();
+    await settings.setDuration("work", 4, 2);
+    await page.setViewportSize({ width: 700, height: 900 });
+    await cyk.expectSettingsPanel();
+    await settings.expectWorkSecondsFocused();
+    await settings.expectWorkMinutes(4);
+    await settings.expectWorkSeconds(2);
+    await settings.draftWorkSeconds(7);
+    await page.setViewportSize({ width: 699, height: 900 });
+    await cyk.expectSheetOpen();
+    await settings.expectWorkSecondsFocused();
+    await settings.expectWorkMinutes(4);
+    await settings.expectWorkSeconds(7);
+    await cyk.dismissSheetByEscape();
+    await cyk.expectPending("04:07");
+    await cyk.openSheet();
+    await settings.apply();
+    await cyk.expectSheetClosed();
+    await cyk.expectNoDurationPreview();
+    await cyk.expectReading("04:07");
+    await cyk.expectSheetTriggerFocused();
+    await page.setViewportSize({ width: 700, height: 900 });
+    await cyk.expectSettingsPanel();
+    await settings.expectModeFocused("single");
+  });
+
+  test("an incomplete draft stays recoverable on the board and after leaving it", async ({
+    cyk,
+    workspace,
+  }) => {
+    const settings = await cyk.open();
+    await cyk.openSheet();
+    await settings.setDuration("work", 4, 5);
+    await settings.clearWorkSeconds();
+    await cyk.closeSheet();
+    await cyk.expectNoDurationPreview();
+    await workspace.toolMenu("cyk").enterBoard();
+    await cyk.attemptStartOnBoard();
+    await workspace.exitBoard();
+    await cyk.startWithMissingSeconds();
+    await settings.expectWorkMinutes(4);
+  });
+
+  test("the phone draft survives canceled restart, canceled navigation and expiry", async ({
+    cyk,
+    timerClock,
+  }) => {
+    const settings = await cyk.openFromLauncher();
+    await cyk.selectPreset(30, "sheet");
+    await cyk.start();
+    await cyk.openSheet();
+    await settings.draftWorkSeconds(5);
+    const restart = await cyk.requestApply();
+    await restart.cancel();
+    await cyk.expectSheetTriggerFocused();
+    await cyk.expectPending("00:05");
+    const leave = await cyk.requestBack();
+    await leave.cancel();
+    await cyk.expectPending("00:05");
+    await cyk.openSheet();
+    await settings.draftWorkSeconds(8);
+    await timerClock.advance(31_000);
+    await cyk.expectFinished();
+    await settings.expectWorkSecondsFocused();
+    await settings.expectWorkSeconds(8);
+  });
+
+  test("a stale phone save keeps the draft until the teacher accepts the other tab's timer", async ({
+    cyk,
+    otherCyk,
+  }) => {
+    const settings = await cyk.open();
+    await otherCyk.open();
+    await cyk.openSheet();
+    await settings.draftWorkSeconds(5);
+    await otherCyk.selectPreset(30, "sheet");
+    await settings.apply();
+    await settings.expectSaveConflict();
+    await settings.expectWorkSeconds(5);
+    await cyk.closeSheet();
+    await cyk.expectPending("05:05");
+    await cyk.expectStageError();
+    await cyk.expectNewerSave();
+    await cyk.discardAndReload();
+    await cyk.expectReading("00:30");
+    await cyk.expectNoDurationPreview();
+  });
+
+  test("Start reopens invalid interval settings instead of starting the saved timer", async ({
+    cyk,
+  }) => {
+    const settings = await cyk.open();
+    await cyk.openSheet();
+    await settings.expectMode("single");
+    await settings.selectIntervals();
+    await cyk.expectSheetOpen();
+    await settings.setDuration("rest", 0, 0);
+    await cyk.closeSheet();
+    await cyk.startWithInvalidSettings();
+    await settings.expectMode("interval");
+    await settings.setDuration("rest", 0, 5);
+    await settings.apply();
+    await cyk.expectSheetClosed();
+    await cyk.expectReady();
+  });
+});
+
+for (const [width, layout] of [
+  [390, "sheet"],
+  [1280, "panel"],
+] as const) {
   test.describe(`Cyk at ${width}px`, () => {
     test.use({ viewport: { width, height: 844 } });
 
@@ -189,16 +305,22 @@ for (const width of [390, 1280]) {
       timerClock,
     }) => {
       const settings = await cyk.open();
-      await settings.selectPreset(60);
+      await cyk.selectPreset(60, layout);
       await cyk.expectReading("01:00");
       for (let i = 0; i < 6; i++) await cyk.addTenSeconds();
       await cyk.expectReading("02:00");
-      await settings.selectPreset(60);
+      await cyk.selectPreset(60, layout);
       await cyk.expectReading("01:00");
+      if (layout === "sheet") await cyk.openSheet();
       await settings.setDuration("work", 8, 9);
       await settings.selectPreset(60);
+      if (layout === "sheet") {
+        await cyk.expectSheetClosed();
+        await cyk.openSheet();
+      }
       await settings.expectWorkMinutes(1);
       await settings.expectWorkSeconds(0);
+      if (layout === "sheet") await cyk.closeSheet();
       await cyk.start();
       await cyk.expectReading("01:00");
       await timerClock.advance(1_000);

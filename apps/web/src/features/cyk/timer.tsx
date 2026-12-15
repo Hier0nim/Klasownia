@@ -1,4 +1,4 @@
-import { For, createMemo } from "solid-js";
+import { For, createMemo, createSignal, onCleanup } from "solid-js";
 import { Button, FormMessage } from "../../ui/controls.tsx";
 import { Panel, Field } from "../../ui/patterns.tsx";
 import { phaseSeconds, timerFeedback } from "./timing.ts";
@@ -61,38 +61,111 @@ export function Timer(props: {
 }) {
   const timer = props.timer;
   let form!: HTMLFormElement;
+  let trigger!: HTMLButtonElement;
+  const [pending, setPending] = createSignal<ReturnType<typeof props.commands.draft>>();
+  const invalid = () => pending()?.invalid || Boolean(pending()?.emptyPhase);
+
+  /** Preview only valid edits. The stage always shows the actual clock. */
+  function previewTime() {
+    const draft = props.commands.draft(form);
+    setPending(draft.changed ? draft : undefined);
+  }
+
+  function previewLabel() {
+    const draft = pending();
+    if (!draft) return "Ustaw czas";
+    if (invalid()) return "Popraw ustawienia";
+    if (draft.work === phaseSeconds(timer, "work")) return "Zmieniono ustawienia";
+    return (
+      <span>
+        Ustawiono <span data-testid="timer-pending">{formatTime(draft.work)}</span>
+      </span>
+    );
+  }
+
+  /** Change presentation without replacing or blurring an edited field. */
+  function bindSettings(element: HTMLElement) {
+    const phone = matchMedia("(max-width: 699px)");
+    function sync() {
+      const active = document.activeElement;
+      const editing = active instanceof HTMLElement && element.contains(active);
+      if (phone.matches) {
+        element.popover = "auto";
+        if (editing) element.showPopover();
+      } else {
+        element.removeAttribute("popover");
+        if (active === trigger || (editing && !form.contains(active))) {
+          form.querySelector<HTMLButtonElement>('.timer-modes [aria-pressed="true"]')?.focus();
+          return;
+        }
+      }
+      if (editing) active.focus();
+    }
+    // A sheet opened by resize has no native popover invoker to refocus.
+    element.addEventListener("beforetoggle", (event) => {
+      if (event.newState === "closed" && phone.matches && element.contains(document.activeElement))
+        trigger.focus();
+    });
+    sync();
+    phone.addEventListener("change", sync);
+    onCleanup(() => phone.removeEventListener("change", sync));
+  }
+
   const interval = () => timer.mode === "interval";
   const reading = createMemo(() => secondsLeft(timer.clock, props.now()));
   return (
-    <div class="columns running-layout">
-      <aside class="stack setup">
+    <div class="columns running-layout timer-layout">
+      <aside ref={bindSettings} id="timer-settings" class="stack setup" aria-label="Ustaw czas">
+        <button
+          type="button"
+          class="timer-close dialog-dismiss kl-focus"
+          data-testid="timer-settings-close"
+          aria-label="Zamknij ustawienia"
+          popovertarget="timer-settings"
+          popovertargetaction="hide"
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M6 6l12 12M6 18 18 6" />
+          </svg>
+        </button>
         <Panel title="Ustaw czas">
           <form
             id="timer-form"
             data-testid="timer-settings"
             ref={form}
+            onInput={previewTime}
             onSubmit={(event) => {
               event.preventDefault();
               props.commands.apply(event.currentTarget);
             }}
           >
-            <Field id="timer-mode" label="Tryb">
-              <span class="select-wrap">
-                <select
-                  class="kl-field"
-                  id="timer-mode"
-                  data-testid="timer-mode"
-                  onChange={(event) => props.commands.mode(form, event.currentTarget)}
-                >
-                  <option value="single" selected={!interval()}>
-                    Odliczanie
-                  </option>
-                  <option value="interval" selected={interval()}>
-                    Interwały
-                  </option>
-                </select>
-              </span>
-            </Field>
+            <div class="timer-modes" role="group" aria-label="Tryb minutnika">
+              <Button
+                data-testid="timer-mode-single"
+                aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
+                aria-pressed={!interval() ? "true" : "false"}
+                onClick={() => props.commands.mode(form, "single")}
+              >
+                Odliczanie
+              </Button>
+              <Button
+                data-testid="timer-mode-interval"
+                aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
+                aria-pressed={interval() ? "true" : "false"}
+                onClick={() => props.commands.mode(form, "interval")}
+              >
+                Interwały
+              </Button>
+            </div>
             <Duration
               timer={timer}
               phase="work"
@@ -122,6 +195,7 @@ export function Timer(props: {
                   {(seconds) => (
                     <Button
                       data-testid={`timer-preset-${seconds}`}
+                      aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                       onClick={() => props.commands.preset(form, seconds)}
                       aria-pressed={phaseSeconds(timer, "work") === seconds ? "true" : "false"}
                     >
@@ -131,10 +205,17 @@ export function Timer(props: {
                 </For>
               </div>
             )}
-            <p class="kl-error" id="timer-settings-error" role="alert" hidden />
+            <p
+              class="kl-error"
+              id="timer-settings-error"
+              data-testid="timer-settings-error"
+              role="alert"
+              hidden
+            />
             <FormMessage id="timer-save-message" message={props.commands.settingsMessage()} />
             <Button
               type="submit"
+              variant="primary"
               data-testid="timer-apply"
               aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
               aria-describedby={props.commands.settingsMessage() ? "timer-save-message" : undefined}
@@ -145,6 +226,16 @@ export function Timer(props: {
         </Panel>
       </aside>
       <div class="stack workspace-result">
+        {invalid() && (
+          <p role="alert" class="kl-error timer-board-error" data-testid="timer-board-error">
+            Wyjdź z tablicy i popraw ustawienia czasu.
+          </p>
+        )}
+        {props.commands.settingsMessage() && (
+          <p role="status" class="kl-error timer-stage-error" data-testid="timer-stage-error">
+            {props.commands.settingsMessage()}
+          </p>
+        )}
         <section
           class="instrument kl-activity cyk-stage"
           data-testid="timer-stage"
@@ -160,6 +251,15 @@ export function Timer(props: {
                 timer.rounds
               : "Minutnik"}
           </strong>
+          <button
+            type="button"
+            ref={trigger}
+            class="edit-clock kl-button board-hide"
+            data-testid="timer-settings-open"
+            popovertarget="timer-settings"
+          >
+            {previewLabel()}
+          </button>
           <div class="big" role="timer" data-testid="timer-reading">
             {formatTime(reading())}
           </div>
@@ -196,11 +296,15 @@ export function Timer(props: {
                 <Button
                   data-testid="timer-add-ten-seconds"
                   onClick={() => props.commands.extend(10)}
-                  aria-label="Dodaj 10 sekund"
+                  aria-label="+10 s, dodaj 10 sekund"
                 >
                   +10 s
                 </Button>
-                <Button onClick={() => props.commands.extend(60)} aria-label="Dodaj minutę">
+                <Button
+                  data-testid="timer-add-minute"
+                  onClick={() => props.commands.extend(60)}
+                  aria-label="+1 min, dodaj minutę"
+                >
                   +1 min
                 </Button>
               </>
@@ -208,12 +312,14 @@ export function Timer(props: {
             <Button
               variant="text"
               data-testid="timer-reset"
+              aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
               onClick={() => props.commands.reset(form)}
             >
               Od początku
             </Button>
             <Button
               variant="text"
+              data-testid="timer-sound"
               onClick={props.commands.toggleSound}
               aria-pressed={timer.sound === false ? "true" : "false"}
             >
