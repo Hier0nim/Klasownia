@@ -9,8 +9,11 @@ test("sends a drawn division from Składy to a new Gramy draft", async ({
 }) => {
   await workspace.open(lessonBackup());
   await sklady.open();
-  await sklady.setTeamCount(3);
+  await sklady.setTeamCount(2);
   await sklady.expectPreviewWithCountFocused();
+  await sklady.increaseTeamCountByKeyboard();
+  await sklady.expectPreviewTeamCount(3);
+  await sklady.expectNoDraw();
   await sklady.draw();
   const teams = await sklady.expectDrawnTeams(3);
   expect(teams.map((team) => team.length).sort()).toEqual([7, 7, 8]);

@@ -130,6 +130,58 @@
   padding: var(--kl-space-8) var(--kl-space-12);
 }
 
+.step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kl-space-8);
+}
+.step-row .kl-label {
+  flex: 1 0 5rem;
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 550;
+}
+@media (min-width: 700px) {
+  .step-row .kl-label {
+    line-height: 1.28;
+  }
+}
+@media (min-width: 700px) and (max-width: 980px) {
+  .step-row .kl-label {
+    font-size: 0.875rem;
+  }
+}
+.stepper {
+  --kl-target: var(--kl-target-compact);
+  display: grid;
+  grid-template-columns: 44px 48px 44px;
+  border: 1px solid var(--kl-divider);
+  border-radius: 13px;
+  background: var(--kl-canvas);
+}
+.stepper .kl-button {
+  font-size: 1.28rem;
+  padding: 0;
+}
+.stepper .kl-field {
+  appearance: textfield;
+  text-align: center;
+  padding: 0 2px;
+  font-size: 1.05rem;
+  font-weight: 680;
+  line-height: 1.2;
+  border: 0;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px #151b221a;
+}
+.stepper input::-webkit-inner-spin-button,
+.stepper input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 textarea.kl-field {
   min-block-size: calc(2 * var(--kl-target));
   resize: vertical;

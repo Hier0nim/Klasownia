@@ -1,6 +1,24 @@
 import { gameBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
 
+test("decreasing an empty court field uses the last valid count and updates the plan", async ({
+  workspace,
+  gramy,
+}) => {
+  await workspace.open(gameBackup(["Sowy", "Lisy", "Wilki", "Rysie"]));
+  await gramy.open();
+  await gramy.setCourtCount(3);
+  await gramy.expectPlannedMinutes(14);
+  await gramy.decreaseCourtCountAfterClearing();
+  await gramy.expectCourtCount(2);
+  await gramy.expectPlannedMinutes(14);
+  await gramy.decreaseCourtCount();
+  await gramy.expectCourtCount(1);
+  await gramy.decreaseCourtCount();
+  await gramy.expectCourtCount(1);
+  await gramy.expectPlannedMinutes(29);
+});
+
 test("keeps score controls focused at expiry and saves the corrected score", async ({
   page,
   workspace,

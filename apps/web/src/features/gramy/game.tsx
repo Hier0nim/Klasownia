@@ -1,5 +1,5 @@
 import { For, createEffect, createMemo } from "solid-js";
-import { Button } from "../../ui/controls.tsx";
+import { Button, Stepper } from "../../ui/controls.tsx";
 import { Panel, ToolMark } from "../../ui/patterns.tsx";
 import { TeamRosters } from "../teams/rosters.tsx";
 import { Courts } from "./courts.tsx";
@@ -12,9 +12,9 @@ import type { Fixture, Roster, SavedClass, Tournament } from "../../app/workspac
 /** Limits are in courts for courts and minutes for the other three fields. */
 const settings = [
   ["courts", "Liczba boisk", 1, 12],
-  ["duration", "Czas na grę (min)", 1, 240],
+  ["duration", "Limit czasu (min)", 1, 240],
   ["minutes", "Czas meczu (min)", 1, 90],
-  ["change", "Przerwa między meczami (min)", 0, 30],
+  ["change", "Przerwa (min)", 0, 30],
 ] as const;
 export type GameCommands = ReturnType<typeof createGameCommands> & {
   rename: (name: string) => void;
@@ -213,21 +213,14 @@ function Setup(props: GameProps) {
             >
               <For each={settings}>
                 {([key, label, min, max]) => (
-                  <div class="game-setting">
-                    <label class="kl-label" for={"game-" + key}>
-                      {label}
-                    </label>
-                    <input
-                      class="kl-field"
-                      id={"game-" + key}
-                      type="number"
-                      min={min}
-                      max={max}
-                      required
-                      value={game[key]}
-                      onInput={(event) => update(key, event.currentTarget)}
-                    />
-                  </div>
+                  <Stepper
+                    id={"game-" + key}
+                    label={label}
+                    min={min}
+                    max={max}
+                    value={game[key]}
+                    update={(field) => update(key, field)}
+                  />
                 )}
               </For>
               <label class="kl-choice">
@@ -250,7 +243,9 @@ function Setup(props: GameProps) {
           {matches().length ? (
             <>
               <h2>{title()}</h2>
-              <p>{scheduleSummary(matches(), game)}</p>
+              <p aria-live="polite" data-testid="game-preview">
+                {scheduleSummary(matches(), game)}
+              </p>
               <Button
                 variant="primary"
                 data-testid="game-start"

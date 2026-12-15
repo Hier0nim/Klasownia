@@ -10,6 +10,10 @@ export class SkladyPage {
     this.page = page;
   }
 
+  private get teamCount() {
+    return this.page.getByTestId("division-quantity-stepper");
+  }
+
   private get teams() {
     return this.page.getByTestId("team-card");
   }
@@ -28,15 +32,24 @@ export class SkladyPage {
   }
 
   async setTeamCount(count: number) {
-    const quantity = this.page.getByTestId("division-quantity");
+    const quantity = this.teamCount.getByTestId("division-quantity");
     await quantity.press("ControlOrMeta+a");
     await quantity.pressSequentially(String(count));
     await expect(quantity).toHaveValue(String(count));
   }
 
+  async increaseTeamCountByKeyboard() {
+    await this.teamCount.getByTestId("step-increase").press("Enter");
+  }
+
+  async expectPreviewTeamCount(count: number) {
+    const preview = this.page.getByTestId("division-preview");
+    await expect(preview.getByTestId("division-preview-count")).toHaveText(String(count));
+  }
+
   async expectPreviewWithCountFocused() {
     await expect(this.page.getByTestId("division-preview")).toBeVisible();
-    await expect(this.page.getByTestId("division-quantity")).toBeFocused();
+    await expect(this.teamCount.getByTestId("division-quantity")).toBeFocused();
   }
 
   async draw() {

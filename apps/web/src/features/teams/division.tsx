@@ -1,5 +1,5 @@
 import { For, Show, createMemo } from "solid-js";
-import { Button } from "../../ui/controls.tsx";
+import { Button, Stepper } from "../../ui/controls.tsx";
 import { Field, Panel, ToolMark } from "../../ui/patterns.tsx";
 import { Roster } from "../classes/views.tsx";
 import { teamPaint } from "./team-colors.ts";
@@ -39,25 +39,21 @@ export function Division(
             </Field>
             <Show when={key()} keyed>
               {(field) => (
-                <Field id={field} label={countMode() ? "Liczba drużyn" : "Osób w grupie"}>
-                  <input
-                    class="kl-field"
-                    id={field}
-                    name={field}
-                    data-change={field}
-                    data-testid="division-quantity"
-                    type="number"
-                    min="1"
-                    max={countMode() ? 40 : 60}
-                    value={countMode() ? groups.count : groups.size}
-                    required
-                  />
-                </Field>
+                <Stepper
+                  id={field}
+                  testId="division-quantity"
+                  label={countMode() ? "Drużyny" : "Osoby w grupie"}
+                  min={1}
+                  max={countMode() ? 40 : 60}
+                  value={countMode() ? groups.count : groups.size}
+                  change={field}
+                />
               )}
             </Show>
             {!!count() && (
               <p class="muted" id="group-summary" data-testid="division-preview">
-                Grup: {count()} · Osób w grupie: {size()}
+                Grup: <span data-testid="division-preview-count">{count()}</span> · Osób w grupie:{" "}
+                {size()}
                 {props.count % count() ? "–" + (size() + 1) : ""}
               </p>
             )}

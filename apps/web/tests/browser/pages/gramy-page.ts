@@ -11,6 +11,10 @@ export class GramyPage {
     this.page = page;
   }
 
+  private get courts() {
+    return this.page.getByTestId("game-courts-stepper");
+  }
+
   private get name() {
     return this.page.getByTestId("game-name");
   }
@@ -74,6 +78,32 @@ export class GramyPage {
 
   async expectEditTeamsFocused() {
     await expect(this.page.getByTestId("game-edit-teams")).toBeFocused();
+  }
+
+  async setCourtCount(count: number) {
+    const quantity = this.courts.getByTestId("game-courts");
+    await quantity.press("ControlOrMeta+a");
+    await quantity.pressSequentially(String(count));
+    await expect(quantity).toHaveValue(String(count));
+  }
+
+  async decreaseCourtCountAfterClearing() {
+    await this.courts.getByTestId("game-courts").clear();
+    await this.decreaseCourtCount();
+  }
+
+  async decreaseCourtCount() {
+    await this.courts.getByTestId("step-decrease").click();
+  }
+
+  async expectCourtCount(count: number) {
+    await expect(this.courts.getByTestId("game-courts")).toHaveValue(String(count));
+  }
+
+  async expectPlannedMinutes(minutes: number) {
+    await expect(this.page.getByTestId("game-preview")).toContainText(
+      new RegExp(`\\b${minutes}\\b`),
+    );
   }
 
   async startGame() {

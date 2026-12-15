@@ -46,6 +46,65 @@ export function Button(props: ButtonProps) {
   );
 }
 
+/** Step an editable integer through the same input event as typing. */
+export function Stepper(props: {
+  id: string;
+  testId?: string;
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  change?: string;
+  update?: (field: HTMLInputElement) => void;
+}) {
+  let field!: HTMLInputElement;
+  function adjust(direction: 1 | -1) {
+    const value = Number.isFinite(field.valueAsNumber) ? field.valueAsNumber : props.value;
+    field.valueAsNumber = Math.min(props.max, Math.max(props.min, Math.round(value) + direction));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return (
+    <div class="step-row">
+      <label class="kl-label" for={props.id}>
+        {props.label}
+      </label>
+      <div class="stepper" data-testid={(props.testId ?? props.id) + "-stepper"}>
+        <Button
+          variant="text"
+          data-testid="step-decrease"
+          aria-label={"Zmniejsz: " + props.label}
+          onClick={() => adjust(-1)}
+        >
+          −
+        </Button>
+        <input
+          ref={field}
+          class="kl-field"
+          type="number"
+          inputmode="numeric"
+          id={props.id}
+          name={props.id}
+          required
+          min={props.min}
+          max={props.max}
+          value={props.value}
+          data-testid={props.testId ?? props.id}
+          data-change={props.change}
+          onInput={(event) => props.update?.(event.currentTarget)}
+        />
+        <Button
+          variant="text"
+          data-testid="step-increase"
+          aria-label={"Zwiększ: " + props.label}
+          onClick={() => adjust(1)}
+        >
+          +
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function BoardIcon(props: { exit?: boolean }) {
   return (
     <svg
