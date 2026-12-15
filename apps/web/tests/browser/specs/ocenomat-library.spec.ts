@@ -61,6 +61,16 @@ test.describe(() => {
     hasTouch: async ({ browserName }, use) => use(browserName === "chromium"),
   });
 
+  test("immediate reopen clears the filter and keeps the current set", async ({ board }) => {
+    const picker = await board.browseSets("keyboard");
+    await picker.search("geo");
+    await picker.expectRows(1);
+    await board.reopenSetsFromBackdrop();
+    await picker.expectRows(6);
+    await picker.expectCurrent("Ułamki");
+    await picker.expectTasks("Ułamki", 2, 1);
+  });
+
   test("phone search and editing another set leave the selected round intact", async ({
     board,
     browserName,

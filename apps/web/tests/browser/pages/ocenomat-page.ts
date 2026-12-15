@@ -126,6 +126,16 @@ export class OcenomatPage {
     return new SetLibrary(picker);
   }
 
+  /** Activate the switcher on focus return, before the queued dialog close event. */
+  async reopenSetsFromBackdrop() {
+    await this.switcher.evaluate((button) => {
+      if (!(button instanceof HTMLButtonElement)) throw new Error("Expected a set switcher button");
+      button.addEventListener("focus", () => queueMicrotask(() => button.click()), { once: true });
+    });
+    await this.page.mouse.click(10, 10);
+    await expect(this.page.getByTestId("set-picker").getByTestId("dialog-heading")).toBeFocused();
+  }
+
   async expectSwitcherFocused() {
     await expect(this.switcher).toBeFocused();
   }

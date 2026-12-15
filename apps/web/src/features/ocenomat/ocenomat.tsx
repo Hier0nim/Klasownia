@@ -219,6 +219,11 @@ function showView(name: View, focus?: string) {
 /** Show saved sets without leaving the current round. */
 function browseSets() {
   if (saving) return;
+  // A quick reopen can precede the queued close event. Unmount the old filter first.
+  if (browsing()) {
+    setBrowsing(false);
+    flush();
+  }
   setBrowsing(true);
   flush();
   showDialog("sets-dialog");
