@@ -75,8 +75,9 @@ public sealed partial class DeviceSessionTests
         {
             var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
             var workspace = await db.Workspaces.SingleAsync(Token);
-            var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
-            db.Documents.Add(new WorkspaceDocument(workspace, keys, "timer", "synthetic payload"u8));
+            using var documents = db.DocumentsFor(workspace);
+            workspace.Cursor++;
+            db.Documents.Add(documents.CreateReplacement("timer", "synthetic payload"u8));
             await db.SaveChangesAsync(Token);
         }
         await VerifyAsync(teacher, await RequestCodeAsync(teacher, Email, "link"));
@@ -90,8 +91,9 @@ public sealed partial class DeviceSessionTests
         var stored = check.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
         var owner = await stored.Workspaces.SingleAsync(Token);
         Assert.Equal(id, owner.Id);
-        var document = await stored.Documents.SingleAsync(Token);
-        Assert.Equal("synthetic payload"u8.ToArray(), document.Read(owner, check.ServiceProvider.GetRequiredService<IDataProtectionProvider>()));
+        using var saved = stored.DocumentsFor(owner);
+        var document = await saved.Rows.SingleAsync(Token);
+        Assert.Equal("synthetic payload"u8.ToArray(), saved.Read(document));
     }
 
     [Fact]

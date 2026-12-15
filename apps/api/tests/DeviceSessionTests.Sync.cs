@@ -4,7 +4,6 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.EntityFrameworkCore;
@@ -383,23 +382,26 @@ public sealed partial class DeviceSessionTests
         using var oversized = await client.PostAsJsonAsync(Mutations, Replace(id, contents: text + " "), Token);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversized.StatusCode);
         await SyncJsonAsync(client.PostAsJsonAsync(Mutations, Replace(id, contents: text), Token));
-        await using var scope = _factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
-        var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
-        var workspace = await db.Workspaces.SingleAsync(Token);
-        var bytes = Encoding.UTF8.GetBytes(text);
-        for (var i = 0; i < 19; i++)
+        await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            db.Documents.Add(new WorkspaceDocument(workspace, keys, $"locker:{i}", bytes));
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            var workspace = await db.Workspaces.SingleAsync(Token);
+            using var documents = db.DocumentsFor(workspace);
+            workspace.Cursor++;
+            var bytes = Encoding.UTF8.GetBytes(text);
+            for (var i = 0; i < 19; i++)
+            {
+                db.Documents.Add(documents.CreateReplacement($"locker:{i}", bytes));
+            }
+            await db.SaveChangesAsync(Token);
         }
-        await db.SaveChangesAsync(Token);
         using var overQuota = await client.PostAsJsonAsync(Mutations, Replace(id, "index"), Token);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, overQuota.StatusCode);
         var replacement = await SyncJsonAsync(client.PostAsJsonAsync(Mutations, Replace(id, "timer", text, 1), Token));
-        Assert.Equal(2, replacement.GetProperty("cursor").GetInt64());
-        var exchange = Batch(id, 2, new Edit("index", 0, 1, text), new Removal("locker:0", 1));
+        Assert.Equal(3, replacement.GetProperty("cursor").GetInt64());
+        var exchange = Batch(id, 3, new Edit("index", 0, 1, text), new Removal("locker:0", 2));
         var result = await SyncJsonAsync(client.PostAsJsonAsync(Mutations, exchange, Token));
-        Assert.Equal(3, result.GetProperty("cursor").GetInt64());
+        Assert.Equal(4, result.GetProperty("cursor").GetInt64());
         using var tooMuch = await client.PostAsJsonAsync(Mutations, Replace(id, "class:another"), Token);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooMuch.StatusCode);
     }

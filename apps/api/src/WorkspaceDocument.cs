@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 namespace Klasownia.Api;
@@ -22,30 +21,23 @@ internal sealed class WorkspaceDocument
     public byte[] Tag { get; private init; } = [];
     public byte[] Ciphertext { get; private init; } = [];
 
-    /// <summary>
-    /// Stamp the current commit, starting at one for an empty workspace. Save the tracked workspace
-    /// and its documents in the same transaction, advancing the cursor once per subsequent commit.
-    /// </summary>
-    public WorkspaceDocument(Workspace workspace, IDataProtectionProvider provider,
-        string key, ReadOnlySpan<byte> plaintext)
+    internal static WorkspaceDocument Encrypted(Workspace workspace, string key, ReadOnlySpan<byte> plaintext,
+        AesGcm cipher)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
-        WorkspaceId = workspace.Id;
-        if (workspace.Cursor == 0)
+        var row = new WorkspaceDocument
         {
-            workspace.Cursor = 1;
-        }
-        Revision = workspace.Cursor;
-        Key = key;
-        using var cipher = workspace.OpenKey(provider, createIfMissing: true);
-        Nonce = RandomNumberGenerator.GetBytes(12);
-        Tag = new byte[16];
-        Ciphertext = new byte[plaintext.Length];
-        cipher.Encrypt(Nonce, plaintext, Ciphertext, Tag, AssociatedData());
+            WorkspaceId = workspace.Id,
+            Key = key,
+            Revision = workspace.Cursor,
+            Nonce = RandomNumberGenerator.GetBytes(12),
+            Tag = new byte[16],
+            Ciphertext = new byte[plaintext.Length],
+        };
+        cipher.Encrypt(row.Nonce, plaintext, row.Ciphertext, row.Tag, row.AssociatedData());
+        return row;
     }
 
-    /// <summary>Replace a live row with a revision marker, retaining none of the encrypted payload.</summary>
-    public static WorkspaceDocument Tombstone(Workspace workspace, string key, DateTime deletedUtc) => new()
+    internal static WorkspaceDocument Tombstone(Workspace workspace, string key, DateTime deletedUtc) => new()
     {
         WorkspaceId = workspace.Id,
         Key = key,
@@ -53,9 +45,8 @@ internal sealed class WorkspaceDocument
         DeletedUtc = deletedUtc,
     };
 
-    public byte[] Read(Workspace workspace, IDataProtectionProvider provider)
+    internal byte[] Decrypt(AesGcm cipher)
     {
-        using var cipher = workspace.OpenKey(provider);
         var plaintext = new byte[Ciphertext.Length];
         cipher.Decrypt(Nonce, Ciphertext, Tag, plaintext, AssociatedData());
         return plaintext;

@@ -47,8 +47,7 @@ await using (var scope = app.Services.CreateAsyncScope())
         throw new InvalidOperationException("SQLite could not enable WAL mode.");
     }
 
-    var provider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
-    await db.VerifyKeysAsync(provider);
+    await db.VerifyKeysAsync();
 }
 
 app.UseBrowserAccess(webOrigin);

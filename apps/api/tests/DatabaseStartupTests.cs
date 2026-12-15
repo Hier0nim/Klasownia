@@ -101,7 +101,7 @@ public sealed class DatabaseStartupTests : IDisposable
     {
         var token = TestContext.Current.CancellationToken;
         var options = new DbContextOptionsBuilder<KlasowniaDbContext>().UseSqlite(ConnectionString).Options;
-        await using (var db = new KlasowniaDbContext(options))
+        await using (var db = new KlasowniaDbContext(options, new EphemeralDataProtectionProvider()))
         {
             await db.GetService<IMigrator>().MigrateAsync("20261214164758_InitialWorkspace", token);
         }
@@ -122,16 +122,63 @@ public sealed class DatabaseStartupTests : IDisposable
         {
             await using var scope = factory.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
-            var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
             var workspace = await db.Workspaces.SingleAsync(token);
+            using var documents = db.DocumentsFor(workspace);
+            workspace.Cursor++;
             var payload = Encoding.UTF8.GetBytes(Secret);
-            db.Documents.Add(new WorkspaceDocument(workspace, keys, "timer", payload));
-            db.Documents.Add(new WorkspaceDocument(workspace, keys, "class:demo", payload));
+            db.Documents.Add(documents.CreateReplacement("timer", payload));
+            db.Documents.Add(documents.CreateReplacement("class:demo", payload));
             await db.SaveChangesAsync(token);
         }
 
         await using var restarted = new ApiFactory(ConnectionString, KeysPath);
         await AssertReadableAsync(restarted, "class:demo", "timer");
+    }
+
+    [Fact]
+    public async Task RestartReadsIndependentV1DocumentWithExactKeyAsync()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var id = Guid.NewGuid();
+        const string key = "class:Żółć:AbC";
+        var payload = Encoding.UTF8.GetBytes(Secret);
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath))
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            var provider = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
+            var nonce = RandomNumberGenerator.GetBytes(12);
+            var tag = new byte[16];
+            var ciphertext = new byte[payload.Length];
+            var raw = RandomNumberGenerator.GetBytes(32);
+            byte[] envelope;
+            try
+            {
+                envelope = provider.CreateProtector("WorkspaceKey.v1", id.ToString("D")).Protect(raw);
+                using var cipher = new AesGcm(raw, 16);
+                cipher.Encrypt(nonce, payload, ciphertext, tag, Encoding.UTF8.GetBytes($"Document.v1:{id:D}:{key}"));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(raw);
+            }
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO Workspaces (Id, Generation, CreatedAt, Cursor, WrappedKey)
+                    VALUES ({id}, 0, {DateTimeOffset.UtcNow}, 7, {envelope});
+                INSERT INTO Documents (WorkspaceId, Key, Version, Revision, Nonce, Tag, Ciphertext)
+                    VALUES ({id}, {key}, 1, 4, {nonce}, {tag}, {ciphertext});
+                """, token);
+            await SaveDocumentAsync(factory);
+        }
+
+        await using var restarted = new ApiFactory(ConnectionString, KeysPath);
+        await using var check = restarted.Services.CreateAsyncScope();
+        var stored = check.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var workspace = await stored.Workspaces.SingleAsync(w => w.Id == id, token);
+        using var documents = stored.DocumentsFor(workspace);
+        var row = await documents.Rows.SingleAsync(token);
+        Assert.Equal(4, row.Revision);
+        Assert.Equal(payload, documents.Read(row));
     }
 
     [Fact]
@@ -276,10 +323,11 @@ public sealed class DatabaseStartupTests : IDisposable
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
-        var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
         var workspace = new Workspace(Guid.NewGuid()) { CreatedAt = DateTimeOffset.UtcNow };
         db.Workspaces.Add(workspace);
-        db.Documents.Add(new WorkspaceDocument(workspace, keys, "gramy:initial", Encoding.UTF8.GetBytes(Secret)));
+        using var documents = db.DocumentsFor(workspace);
+        workspace.Cursor++;
+        db.Documents.Add(documents.CreateReplacement("gramy:initial", Encoding.UTF8.GetBytes(Secret)));
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
     }
 
@@ -287,14 +335,14 @@ public sealed class DatabaseStartupTests : IDisposable
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
-        var keys = scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>();
         var token = TestContext.Current.CancellationToken;
         var workspaces = await db.Workspaces.ToDictionaryAsync(w => w.Id, token);
         var documents = await db.Documents.ToListAsync(token);
         Assert.Equal(expectedKeys, documents.Select(document => document.Key).Order(StringComparer.Ordinal));
         foreach (var document in documents)
         {
-            Assert.Equal(Encoding.UTF8.GetBytes(Secret), document.Read(workspaces[document.WorkspaceId], keys));
+            using var storage = db.DocumentsFor(workspaces[document.WorkspaceId]);
+            Assert.Equal(Encoding.UTF8.GetBytes(Secret), storage.Read(document));
         }
     }
 

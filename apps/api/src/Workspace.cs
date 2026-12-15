@@ -33,10 +33,10 @@ internal sealed class Workspace
     public byte[]? WrappedKey { get; private set; }
 
     /// <summary>Only the first write can create a key. Never replace an unreadable envelope.</summary>
-    public AesGcm OpenKey(IDataProtectionProvider provider, bool createIfMissing = false)
+    internal AesGcm OpenKey(IDataProtectionProvider provider, bool createIfMissing = false)
     {
         var protector = provider.CreateProtector("WorkspaceKey.v1", Id.ToString("D"));
-        if (WrappedKey is null && !createIfMissing)
+        if (WrappedKey is null && (!createIfMissing || Cursor != 1))
         {
             throw new CryptographicException("Missing workspace key.");
         }
