@@ -27,6 +27,10 @@ export class GramyPage {
     await this.page.goto("/school/#/gramy");
   }
 
+  async expectSetupVisible() {
+    await expect(this.name).toBeVisible();
+  }
+
   async requestTeams(name: string, classId: string) {
     await this.name.fill(name);
     await this.classSelect.selectOption(classId);

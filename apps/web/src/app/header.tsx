@@ -117,7 +117,7 @@ export function Header() {
           <span>Klasownia</span>
         </a>
         <nav aria-label="Nawigacja">
-          <a class="kl-button home-link" data-nav="home" href="#/">
+          <a class="kl-button home-link" data-testid="home-link" data-nav="home" href="#/">
             Narzędzia
           </a>
           <a class="kl-button" data-nav="klasy" href="#/klasy">

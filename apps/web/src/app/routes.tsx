@@ -15,13 +15,15 @@ function Launcher() {
   const keys = Object.keys(tools) as Tool[];
   return (
     <>
-      <h1 class="kl-title launcher-title">Narzędzia</h1>
+      <h1 class="kl-title launcher-title" data-testid="launcher-heading">
+        Narzędzia
+      </h1>
       <nav class="tool-grid" aria-label="Narzędzia lekcyjne">
         <For each={keys}>
           {(key) => {
             const [name, description] = tools[key];
             return (
-              <a class="tile kl-focus" href={"#/" + key}>
+              <a class="tile kl-focus" data-testid={"launch-" + key} href={"#/" + key}>
                 <ToolMark class="tool-mark" tool={key} />
                 <span class="tile-body">
                   <strong>{name}</strong>
