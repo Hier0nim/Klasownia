@@ -144,12 +144,19 @@ export function createTimerCommands(
     },
     /** Set the work duration. @param form Timer form. @param seconds Preset duration. */
     preset(form: HTMLFormElement, seconds: number) {
+      if (ui.settingsBlocked()) return;
       if (
         phaseSeconds(timer, "work") === seconds &&
         !timer.clock.ends &&
-        timer.clock.seconds === timer.clock.left
-      )
+        timer.clock.seconds === seconds &&
+        timer.clock.left === seconds
+      ) {
+        // Reselecting the saved duration replaces pending edits without a write.
+        restoreFields(form);
+        // Let the workspace recheck saves deferred while the draft was open.
+        requireElement("#work", form).dispatchEvent(new Event("input", { bubbles: true }));
         return;
+      }
       change(form, (target) => {
         target.work = Math.floor(seconds / 60);
         target.workSeconds = seconds % 60;

@@ -179,3 +179,48 @@ test("Cyk advances while Gramy is open and keeps its phase after reload", async 
   await launcher.launch("cyk");
   await cyk.expectFinished();
 });
+
+for (const width of [390, 1280]) {
+  test.describe(`Cyk at ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+
+    test("reselecting a preset replaces an idle extension and unapplied fields", async ({
+      cyk,
+      timerClock,
+    }) => {
+      const settings = await cyk.open();
+      await settings.selectPreset(60);
+      await cyk.expectReading("01:00");
+      for (let i = 0; i < 6; i++) await cyk.addTenSeconds();
+      await cyk.expectReading("02:00");
+      await settings.selectPreset(60);
+      await cyk.expectReading("01:00");
+      await settings.setDuration("work", 8, 9);
+      await settings.selectPreset(60);
+      await settings.expectWorkMinutes(1);
+      await settings.expectWorkSeconds(0);
+      await cyk.start();
+      await cyk.expectReading("01:00");
+      await timerClock.advance(1_000);
+      await cyk.expectReading("00:59");
+    });
+  });
+}
+
+test("reselecting the saved preset releases a newer timer held back by a draft", async ({
+  cyk,
+  otherCyk,
+}) => {
+  const settings = await cyk.open();
+  const otherSettings = await otherCyk.open();
+  await otherSettings.selectPreset(30);
+  await settings.expectWorkSeconds(30);
+  await settings.draftWorkSeconds(5);
+  await otherSettings.selectPreset(60);
+  await cyk.expectNewerSave();
+  await settings.expectWorkSeconds(5);
+  await settings.discardDraftWithPreset(30);
+  await cyk.expectReading("01:00");
+  await settings.expectWorkMinutes(1);
+  await settings.expectWorkSeconds(0);
+});

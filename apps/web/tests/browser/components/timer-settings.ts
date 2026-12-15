@@ -17,6 +17,10 @@ export class TimerSettings {
     await expect(field).toHaveValue(String(digit));
   }
 
+  async discardDraftWithPreset(seconds: number) {
+    await this.root.getByTestId(`timer-preset-${seconds}`).click();
+  }
+
   async selectPreset(seconds: number) {
     const preset = this.root.getByTestId(`timer-preset-${seconds}`);
     await preset.click();
@@ -37,6 +41,10 @@ export class TimerSettings {
   async draftWorkSeconds(seconds: number) {
     await this.root.page().bringToFront();
     await this.enterDigit(this.workSeconds, seconds);
+  }
+
+  async expectWorkMinutes(minutes: number) {
+    await expect(this.root.getByTestId("timer-work-minutes")).toHaveValue(String(minutes));
   }
 
   async expectWorkSeconds(seconds: number) {
