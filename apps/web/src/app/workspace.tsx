@@ -17,12 +17,13 @@ import {
   deferPickerTurn,
   updateAttendance,
 } from "../features/losik/turns.ts";
-import { id, namesFrom, studentsFrom } from "./storage.ts";
+import { id } from "./storage.ts";
 import { persistence, recheckStorage } from "./browser-storage.ts";
 import { watchTabSaves } from "./tab-sync.ts";
 import { tools, type Tool } from "./tools.ts";
 import { mountLibrary } from "../features/activities/library.tsx";
-import { refreshedStudents } from "../features/classes/roster-model.ts";
+import { RosterEditor } from "../features/classes/roster-editor.tsx";
+import { canEditRoster, readRoster, refreshedStudents } from "../features/classes/roster-model.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
 import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
@@ -525,36 +526,34 @@ async function reloadClass(key?: string) {
   };
 }
 
+/** Leave ambiguous legacy data intact and keep the backup action available. */
+function blockedRoster(students: Student[], className?: string) {
+  if (canEditRoster(students, className)) return false;
+  openDialog("Nie można edytować listy", () => (
+    <p data-testid="roster-warning">
+      Lista zawiera powtórzone identyfikatory, puste imiona lub tekst, którego nie można wyświetlić
+      w jednym wierszu. Dane pozostały bez zmian. Możesz pobrać kopię zapasową.
+    </p>
+  ));
+  return true;
+}
+
 /** Edit a saved class or start a new one, optionally from a tool's roster. */
 function editClass(key?: string, tool?: ActivityTool) {
   const entry = findClass(key);
   const list = tool ? source(tool) : null;
   const initial = entry?.students || list?.students || [];
+  if (blockedRoster(initial, entry?.name)) return;
   const saveAsClass = !entry && list ? "Zapisz jako klasę" : null;
   openDialog(
     entry ? "Edytuj klasę" : (saveAsClass ?? "Dodaj klasę"),
-    () => (
-      <>
-        <Field id="class-name" label="Nazwa klasy">
-          <input
-            class="kl-field"
-            id="class-name"
-            name="class-name"
-            data-testid="class-name-input"
-            value={entry?.name || ""}
-            required
-            maxlength="60"
-            placeholder="np. 7B"
-            autofocus
-          />
-        </Field>
-        <NamesField id="class-list" rows={8} students={initial} />
-      </>
-    ),
+    () => <RosterEditor className={entry?.name ?? ""} students={initial} />,
     entry ? "Zapisz zmiany" : (saveAsClass ?? "Zapisz klasę"),
     (data, draft) => {
-      const students = studentsFrom(namesFrom(data.get("class-list")), initial);
-      const name = formText(data, "class-name").trim();
+      const students = readRoster(data, initial, list ? "promote" : "class");
+      if (!students) return "Sprawdź imiona na liście.";
+      const value = formText(data, "class-name");
+      const name = value === entry?.name ? value : value.trim();
       if (!name || !students.length) return "Wpisz nazwę i co najmniej jedno imię.";
       const next = { ...entry, id: entry?.id ?? id(), name, students };
       if (!list || entry) {
@@ -657,17 +656,18 @@ function launchClass(key: string, tool: ActivityTool) {
   location.hash = "/" + tool;
 }
 
-/** Ask for a one-off roster for tool using names on separate lines. */
+/** Prefill names for a new one-off list, never the existing lesson's participant IDs. */
 function pasteRoster(tool: ActivityTool) {
   const list = source(tool);
+  const initial = list.classId ? [] : list.students;
+  if (blockedRoster(initial)) return;
   openDialog(
     "Wklej listę",
-    () => (
-      <NamesField id="pasted" rows={7} students={list.classId ? [] : list.students} autofocus />
-    ),
+    () => <RosterEditor students={initial} />,
     "Użyj listy",
     (data, draft) => {
-      const students = studentsFrom(namesFrom(data.get("pasted")));
+      const students = readRoster(data, initial, "new");
+      if (!students) return "Sprawdź imiona na liście.";
       if (!students.length) return "Wpisz co najmniej jedno imię.";
       const records = [activityRecord(draft, tool), ...activityIndex(draft, tool).saved];
       const labels = new Set(records.map((record) => record.roster?.label));
@@ -679,29 +679,6 @@ function pasteRoster(tool: ActivityTool) {
     },
   );
 }
-/** Edit a roster as one name per line. @param props Field ID, size, roster and initial focus. */
-function NamesField(props: { id: string; rows: number; students: Student[]; autofocus?: boolean }) {
-  const hint = props.id + "-hint";
-  return (
-    <Field id={props.id} label="Imiona">
-      <textarea
-        class="kl-field"
-        data-testid="roster-names"
-        id={props.id}
-        name={props.id}
-        rows={props.rows}
-        value={props.students.map((student) => student.name).join("\n")}
-        required
-        autofocus={props.autofocus}
-        aria-describedby={hint}
-      />
-      <p class="kl-hint" id={hint}>
-        Jedno imię w każdym wierszu.
-      </p>
-    </Field>
-  );
-}
-
 /** Render the attendance checklist. @param props Available participants and present IDs. */
 function AttendanceChoices(props: { students: Student[]; present: Set<string> }) {
   return (

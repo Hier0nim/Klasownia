@@ -412,11 +412,6 @@ main:focus {
   border-radius: 7px;
   font-size: 0.875rem;
 }
-@media (min-width: 601px) {
-  dialog.kl-dialog:has(#class-name) {
-    inline-size: min(49rem, calc(100% - 32px));
-  }
-}
 .dialog form {
   display: grid;
   gap: 14px;

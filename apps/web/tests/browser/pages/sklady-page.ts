@@ -120,11 +120,16 @@ export class SkladyPage {
     return this.memberships();
   }
 
-  async saveAsClass(name: string, students: string[]) {
+  async saveAsClass(name: string, corrections: Record<string, string>) {
     await this.page.getByTestId("roster-summary").click();
     await this.page.getByTestId("roster-save-class").click();
     const dialog = new RosterDialog(this.page.getByTestId("workspace-dialog"));
-    await dialog.saveClass(name, students);
+    await dialog.draftName(name);
+    for (const [original, correction] of Object.entries(corrections)) {
+      await dialog.correctPupil(original, correction);
+    }
+    await dialog.submitDraft();
+    await dialog.expectClosed();
   }
 
   async expectRefreshAvailable() {

@@ -27,7 +27,7 @@ test("saving a reusable class keeps the drawn lesson intact until roster refresh
   await sklady.open();
   await sklady.drawFromRoster(["Ala", "Bartek", "Celina"]);
   const before = await sklady.expectDrawnTeams(3);
-  await sklady.saveAsClass("Klasa 8A", ["Alicja", "Bartek", "Daniel"]);
+  await sklady.saveAsClass("Klasa 8A", { Ala: "Alicja", Celina: "Daniel" });
   await sklady.expectRefreshAvailable();
   await sklady.expectTeamsUnchanged(before);
 

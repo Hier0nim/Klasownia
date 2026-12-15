@@ -18,6 +18,10 @@ export class RosterDialog {
     return this.root.getByTestId("roster-names");
   }
 
+  private get rows() {
+    return this.root.getByTestId("roster-row").filter({ visible: true });
+  }
+
   private get reload() {
     return this.root.getByTestId("dialog-reload");
   }
@@ -118,9 +122,67 @@ export class RosterDialog {
     await expect(this.name).toBeFocused();
   }
 
-  async saveChangesByKeyboard(name: string, students: string[]) {
+  async correctPupil(name: string, correction: string) {
+    const matches: Locator[] = [];
+    for (const pupil of await this.rows.getByTestId("roster-pupil").all()) {
+      if ((await pupil.inputValue()) === name) matches.push(pupil);
+    }
+    expect(matches, `Unique pupil named ${name}`).toHaveLength(1);
+    const [pupil] = matches;
+    await pupil.fill(correction);
+  }
+
+  async expectBlankPupilFocused() {
+    await expect(this.rows.getByTestId("roster-pupil")).toBeFocused();
+    await expect(this.root.getByTestId("roster-clear")).toHaveCount(0);
+  }
+
+  async expectEditingBlocked() {
+    await expect(this.root.getByTestId("roster-warning")).toBeVisible();
+    await expect(this.submit).toHaveCount(0);
+  }
+
+  /** Supply a paste event without using the host clipboard shared by browser workers. */
+  async pasteNames(text: string) {
+    await this.students.focus();
+    const insert = await this.students.evaluate((field, value) => {
+      const paste = new ClipboardEvent("paste", {
+        clipboardData: new DataTransfer(),
+        bubbles: true,
+        cancelable: true,
+      });
+      // Firefox creates its own DataTransfer instead of reusing the supplied object.
+      paste.clipboardData?.setData("text/plain", value);
+      return field.dispatchEvent(paste);
+    }, text);
+    // Synthetic events do not perform the browser's default insertion.
+    if (insert) await this.root.page().keyboard.insertText(text);
+  }
+
+  async expectAdded(count: number) {
+    await expect(this.rows).toHaveCount(count);
+    await expect(this.students).toHaveValue("");
+    await expect(this.students).toBeFocused();
+  }
+
+  async searchPupils(query: string) {
+    await this.root.getByTestId("roster-search").fill(query);
+  }
+
+  async expectOnlyPupil(name: string, state: "active" | "removed") {
+    await expect(this.rows).toHaveCount(1);
+    const pupil = this.rows.getByTestId("roster-pupil");
+    await expect(pupil).toHaveValue(name);
+    if (state === "removed") await expect(pupil).toBeDisabled();
+    else await expect(pupil).toBeEnabled();
+  }
+
+  async toggleFilteredPupil() {
+    await this.rows.getByTestId("roster-toggle").click();
+  }
+
+  async saveChangesByKeyboard(name: string) {
     await this.name.fill(name);
-    await this.students.fill(students.join("\n"));
     await this.submit.press("Enter");
   }
 

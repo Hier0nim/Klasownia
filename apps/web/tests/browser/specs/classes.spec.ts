@@ -1,3 +1,5 @@
+import { expect } from "@playwright/test";
+import type { createBackup } from "../../../src/app/backup.ts";
 import { lessonBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
 
@@ -11,7 +13,8 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await classes.expectSaveFeedback();
   const editor = await classes.editByKeyboard("8A");
   await editor.expectNameFocused();
-  await editor.saveChangesByKeyboard("8B", ["Ada", "Bartek"]);
+  await editor.correctPupil("Ala", "Ada");
+  await editor.saveChangesByKeyboard("8B");
   await classes.expectOptionsFocused("8B");
 
   await classes.launchLosikByKeyboard("8B");
@@ -36,6 +39,108 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await classes.expectDeleted("8B");
   await losik.open();
   await losik.expectPresentStudents(["Ada", "Bartek"]);
+});
+
+test("a filtered phone edit keeps pupil IDs and leaves lesson copies unchanged", async ({
+  workspace,
+  classes,
+}) => {
+  const backup = lessonBackup((state) => {
+    // This hidden field must remain valid and round-trip exactly when a different pupil changes.
+    Object.assign(state.classes[0].students[1], {
+      id: " x=?/\r\n",
+      name: "  Jan\u2028Nowak  ",
+      note: "8A",
+    });
+  });
+  const original: ReturnType<typeof createBackup> = JSON.parse(backup);
+  const [entry] = original.workspace.classes;
+  await workspace.open(backup);
+  await classes.open({ width: 390, height: 844 });
+  const editor = await classes.editByKeyboard(entry.name);
+  await editor.searchPupils("Ala");
+  await editor.expectOnlyPupil("Ala", "active");
+  await editor.correctPupil("Ala", "");
+  await editor.searchPupils("Żaneta");
+  await editor.submitDraft();
+  await editor.expectBlankPupilFocused();
+  await editor.correctPupil("", "Ala");
+  await editor.searchPupils("Ala");
+  await editor.correctPupil("Ala", "Żaneta");
+  await editor.expectOnlyPupil("Żaneta", "active");
+  await editor.toggleFilteredPupil();
+  await editor.expectOnlyPupil("Żaneta", "removed");
+  await editor.toggleFilteredPupil();
+  await editor.expectOnlyPupil("Żaneta", "active");
+  await editor.submitDraft();
+  await editor.expectClosed();
+  await classes.expectSaveFeedback();
+
+  await workspace.reload();
+  const reopened = await classes.editByKeyboard(entry.name);
+  await reopened.searchPupils("Żaneta");
+  await reopened.expectOnlyPupil("Żaneta", "active");
+  await reopened.requestClose();
+  await reopened.expectClosed();
+  await classes.expectOptionsFocused(entry.name);
+
+  await workspace.open();
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
+  const expected = entry.students.map((student) =>
+    student.name === "Ala" ? { ...student, name: "Żaneta" } : student,
+  );
+  expect(expected).toHaveLength(22);
+  expect(saved.workspace.classes.find(({ id }) => id === entry.id)?.students).toEqual(expected);
+  expect(saved.workspace.sources).toEqual(original.workspace.sources);
+});
+
+test("a pasted list and a pending name survive validation and save once", async ({
+  classes,
+  workspace,
+}) => {
+  await classes.open();
+  const editor = await classes.startClass();
+  await editor.pasteNames("Żaneta\tAla;Ala\r\nJan Nowak");
+  await editor.expectAdded(4);
+  await editor.draftRoster(["Ew"]);
+  await editor.pasteNames("a;Tomek");
+  await editor.submitDraft();
+  await editor.expectNameFocused();
+  await editor.expectRoster(["Ewa;Tomek"]);
+  await editor.saveName("8D");
+  await editor.expectClosed();
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
+  const pupils = saved.workspace.classes.find((entry) => entry.name === "8D")?.students;
+  expect(pupils?.map((pupil) => pupil.name)).toEqual([
+    "Żaneta",
+    "Ala",
+    "Ala",
+    "Jan Nowak",
+    "Ewa",
+    "Tomek",
+  ]);
+  expect(new Set(pupils?.map((pupil) => pupil.id)).size).toBe(6);
+});
+
+test("a class with ambiguous pupil IDs stays available for backup without rewriting its roster", async ({
+  classes,
+  workspace,
+}) => {
+  const backup = lessonBackup((state) => {
+    state.classes[0].students = [
+      { id: "same", name: "Ala" },
+      { id: "same", name: "Adam" },
+    ];
+  });
+  const original: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await classes.open();
+  const editor = await classes.editByKeyboard(original.workspace.classes[0].name);
+  await editor.expectEditingBlocked();
+  await editor.requestClose();
+  await editor.expectClosed();
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
+  expect(saved.workspace.classes).toEqual(original.workspace.classes);
 });
 
 test("a clean class list follows a save from another tab", async ({ classes, otherClasses }) => {
