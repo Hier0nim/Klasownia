@@ -1,4 +1,11 @@
+import type { Page } from "@playwright/test";
 import { test } from "../fixtures/journey-test.ts";
+
+async function pauseHintClock(page: Page) {
+  const start = Date.UTC(2026, 11, 9);
+  await page.clock.install({ time: start - 1_000 });
+  await page.clock.pauseAt(start);
+}
 
 test.describe(() => {
   test.use({ colorScheme: "light", viewport: { width: 390, height: 844 } });
@@ -11,6 +18,7 @@ test.describe(() => {
     await gramy.open();
     const teams = await gramy.editTeamsByKeyboard();
     const hint = await teams.focusRenameByKeyboard();
+    await hint.expectVisible();
     await hint.dismissByEscape();
     await hint.expectControlFocused();
     await teams.expectOpen();
@@ -35,6 +43,37 @@ test.describe(() => {
     await losik.open();
     await losik.switchToQueueByKeyboard();
     await losik.expectQueueMode();
+  });
+
+  test("confirming a team name restores focus without reopening its hint", async ({
+    page,
+    gramy,
+  }) => {
+    await pauseHintClock(page);
+    await gramy.open();
+    const teams = await gramy.editTeamsByKeyboard();
+    const hint = await teams.focusRenameByKeyboard();
+    await page.clock.runFor(400);
+    await hint.expectVisible();
+    await teams.editFirstTeamName("keyboard");
+    await teams.confirmFirstTeamName();
+    await page.clock.runFor(651);
+    await hint.expectHidden();
+    await hint.expectControlFocused();
+    await teams.closeByEscape();
+    await gramy.expectEditTeamsFocused();
+  });
+
+  test("a stationary pointer does not open the replacement team action hint", async ({
+    page,
+    gramy,
+  }) => {
+    await pauseHintClock(page);
+    await gramy.open();
+    const teams = await gramy.editTeams();
+    const hint = await teams.editFirstTeamName("mouse");
+    await page.clock.runFor(651);
+    await hint.expectPopoverHidden();
   });
 
   test("a reopened class editor focuses the first field above phone width", async ({ classes }) => {
@@ -145,18 +184,59 @@ test.describe(() => {
   });
 });
 
-test("keeps action hints open on hover and dismisses them with Escape", async ({
+test("mouse hints allow crossing to the popover before the leave delay", async ({
   page,
   workspace,
 }) => {
-  await page.clock.install();
+  await pauseHintClock(page);
   const hint = await workspace.openTimerForBoard();
   await hint.hoverControl();
+  await page.clock.runFor(649);
+  await hint.expectHidden();
+  await page.clock.runFor(1);
   await hint.expectVisible();
+  await hint.moveAway();
+  await page.clock.runFor(179);
   await hint.hoverHint();
+  await page.clock.runFor(180);
+  await hint.expectVisible();
+  await hint.moveAway();
+  await page.clock.runFor(179);
+  await hint.expectVisible();
+  await page.clock.runFor(1);
+  await hint.expectHidden();
+  await hint.hoverControl();
+  await page.clock.runFor(650);
   await hint.expectVisible();
   await hint.dismissByEscape();
-  await hint.focusWithoutHover();
+  await hint.moveWithinControl();
+  await page.clock.runFor(650);
+  await hint.expectHidden();
+  await hint.moveAway();
+  await hint.hoverControl();
+  await page.clock.runFor(650);
+  await hint.expectVisible();
+});
+
+test("resize dismisses a keyboard hint without losing board control focus", async ({
+  page,
+  workspace,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 820 });
+  await pauseHintClock(page);
+  const hint = await workspace.openTimerForBoard();
+  await hint.returnByKeyboard();
+  await page.clock.runFor(399);
+  await hint.expectHidden();
+  await page.clock.runFor(1);
+  await hint.expectVisible();
+  await page.keyboard.press("Shift");
+  await hint.expectVisible();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await hint.expectHidden();
+  await hint.expectControlFocused();
+  await hint.returnByKeyboard();
+  await page.clock.runFor(400);
   await hint.expectVisible();
   await hint.dismissByEscape();
   await hint.expectControlFocused();

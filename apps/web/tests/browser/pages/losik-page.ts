@@ -64,7 +64,7 @@ export class LosikPage {
     await expect(hint).toBeAttached();
     await expect(hint).toBeHidden();
     // Advance beyond both the focus and hover delays.
-    await this.page.clock.fastForward(500);
+    await this.page.clock.fastForward(651);
     await expect(hint).toBeHidden();
     await expect(this.drawButton).not.toHaveAttribute("aria-describedby");
   }
@@ -76,6 +76,7 @@ export class LosikPage {
 
   async expectKeyboardHint() {
     await expect(this.drawButton).toBeFocused();
+    await this.page.clock.fastForward(400);
     await expect(this.page.getByTestId("action-hint")).toBeVisible();
     await expect(this.drawButton).toHaveAttribute("aria-describedby", "action-hint");
   }

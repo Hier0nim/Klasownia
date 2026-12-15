@@ -14,19 +14,27 @@ export class ActionHint {
     await this.owner.hover();
   }
 
-  async hoverHint() {
-    await this.hint.hover();
-    // Cross the 180 ms leave delay while the pointer stays on the popover.
-    await this.owner.page().clock.fastForward(200);
+  async moveWithinControl() {
+    await this.owner.hover({ position: { x: 10, y: 10 } });
   }
 
-  async focusWithoutHover() {
+  async hoverHint() {
+    await this.hint.hover();
+  }
+
+  async moveAway() {
     await this.owner.page().mouse.move(1, 1);
-    await this.owner.focus();
+  }
+
+  async returnByKeyboard() {
+    await this.owner.press("Tab");
+    await this.owner.page().keyboard.press("Shift+Tab");
+    await this.expectControlFocused();
   }
 
   async expectVisible() {
     await expect(this.hint).toBeVisible();
+    await expect(this.hint).toHaveRole("tooltip");
     await expect(this.hint).toHaveId("action-hint");
     await expect(this.owner).toHaveAttribute("aria-describedby", "action-hint");
     await expect(this.owner).toHaveAccessibleDescription(/\S/);
@@ -34,7 +42,15 @@ export class ActionHint {
 
   async dismissByEscape() {
     await this.owner.page().keyboard.press("Escape");
+    await this.expectHidden();
+  }
+
+  async expectPopoverHidden() {
     await expect(this.hint).toBeHidden();
+  }
+
+  async expectHidden() {
+    await this.expectPopoverHidden();
     await expect(this.owner).not.toHaveAttribute("aria-describedby");
     await expect(this.owner).toHaveAccessibleDescription("");
   }

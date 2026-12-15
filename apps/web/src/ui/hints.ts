@@ -9,6 +9,8 @@ export function installHints(root: Document) {
   hint.setAttribute("popover", "manual");
   hint.setAttribute("role", "tooltip");
   root.body.append(hint);
+  let navigating = false;
+  let hovered: HTMLElement | null = null;
   let owner: HTMLElement | null = null;
   let pending: HTMLElement | null = null;
   let delay: ReturnType<typeof setTimeout> | undefined;
@@ -48,29 +50,35 @@ export function installHints(root: Document) {
       (box.top > hint.offsetHeight + 12 ? box.top - hint.offsetHeight - 6 : box.bottom + 6) + "px";
   }
 
+  /** A replacement control can receive pointerover without the mouse moving. */
   function enter(event: PointerEvent | FocusEvent) {
-    if (event instanceof PointerEvent && event.pointerType === "touch") return;
+    if (event instanceof PointerEvent && (event.pointerType !== "mouse" || event.buttons)) return;
     if (event.target instanceof Node && hint.contains(event.target)) {
       clearTimeout(leaveDelay);
       return;
     }
     const target = event.target instanceof Element ? event.target.closest("[data-hint]") : null;
     if (!(target instanceof HTMLElement)) return;
-    // A tap can focus a button after pointerover. Only keyboard focus should arm a hint.
-    if (event instanceof FocusEvent && !target.matches(":focus-visible")) return;
+    if (event instanceof PointerEvent) {
+      // Escape dismisses the hint until the mouse leaves this control.
+      if (hovered === target) return;
+      hovered = target;
+    } else if (!navigating || !target.matches(":focus-visible")) return;
     if (target === owner || target === pending) {
       clearTimeout(leaveDelay);
       return;
     }
     hide();
     pending = target;
-    delay = setTimeout(() => show(target), event.type === "focusin" ? 150 : 450);
+    delay = setTimeout(() => show(target), event.type === "focusin" ? 400 : 650);
   }
 
   /** Allow the pointer to cross the gap between a control and its hint. */
   function leave(event: PointerEvent | FocusEvent) {
     const target = event.target;
     const next = event.relatedTarget;
+    if (event.type === "pointerout" && !(next instanceof Node && hovered?.contains(next)))
+      hovered = null;
     const control = owner ?? pending;
     if (
       !(target instanceof Node) ||
@@ -80,7 +88,7 @@ export function installHints(root: Document) {
       return;
     if (event.type === "pointerout") {
       if (next instanceof Node && (control.contains(next) || hint.contains(next))) return;
-      if (control.contains(root.activeElement)) return;
+      if (navigating && control.contains(root.activeElement)) return;
       if (!owner) hide();
       else leaveDelay = setTimeout(hide, 180);
     } else if (
@@ -92,17 +100,29 @@ export function installHints(root: Document) {
     }
   }
 
-  root.addEventListener("pointerover", enter);
+  root.addEventListener("pointermove", enter);
   root.addEventListener("focusin", enter);
   root.addEventListener("pointerout", leave);
   root.addEventListener("focusout", leave);
-  for (const type of ["pointerdown", "scroll", "close"]) root.addEventListener(type, hide, true);
+  root.addEventListener(
+    "pointerdown",
+    () => {
+      navigating = false;
+      hide();
+    },
+    true,
+  );
+  for (const type of ["click", "scroll", "close"]) root.addEventListener(type, hide, true);
+  root.defaultView?.addEventListener("resize", hide);
   root.defaultView?.addEventListener("hashchange", hide);
   root.addEventListener(
     "keydown",
     (event) => {
-      if (event.key !== "Escape") return;
-      if (owner) {
+      if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+      // Activation can restore visible focus without requesting another hint.
+      navigating = /^(Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End)$/.test(event.key);
+      if (navigating) return;
+      if (event.key === "Escape" && owner) {
         event.preventDefault();
         event.stopImmediatePropagation();
       }

@@ -75,16 +75,29 @@ export class TeamEditor {
     }
   }
 
+  private get rename() {
+    return this.cards.first().getByTestId("team-editor-rename");
+  }
+
+  async editFirstTeamName(input: "keyboard" | "mouse") {
+    if (input === "keyboard") await this.rename.press("Enter");
+    else await this.rename.click();
+    await expect(this.cards.first().getByTestId("team-editor-name-input")).toBeFocused();
+    return new ActionHint(this.rename);
+  }
+
+  async confirmFirstTeamName() {
+    await this.cards.first().getByTestId("team-editor-name-input").press("Enter");
+    await expect(this.rename).toBeFocused();
+  }
+
   async focusRenameByKeyboard() {
     await expect(this.root).toBeVisible();
     await this.root.getByTestId("dialog-heading").press("Tab");
     await expect(this.root.getByTestId("dialog-dismiss")).toBeFocused();
     await this.root.page().keyboard.press("Tab");
-    const rename = this.cards.first().getByTestId("team-editor-rename");
-    await expect(rename).toBeFocused();
-    const hint = new ActionHint(rename);
-    await hint.expectVisible();
-    return hint;
+    await expect(this.rename).toBeFocused();
+    return new ActionHint(this.rename);
   }
 
   async expectOpen() {
