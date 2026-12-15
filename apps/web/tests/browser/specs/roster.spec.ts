@@ -3,6 +3,33 @@ import type { createBackup } from "../../../src/app/backup.ts";
 import { lessonBackup, oneOffBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
 
+test("fresh lessons share pupil IDs but keep attendance separate", async ({
+  workspace,
+  losik,
+  sklady,
+}) => {
+  await losik.open();
+  const attendance = await losik.chooser.openAttendance();
+  await attendance.markAbsent("Ala");
+  await attendance.save();
+  expect(await losik.draw()).not.toBe("Ala");
+  await sklady.open();
+  await sklady.draw();
+  const teams = await sklady.expectDrawnTeams(4);
+  expect(teams.flat()).toContain("Ala");
+
+  await workspace.reload();
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+    await workspace.downloadBackup(),
+  );
+  const [entry] = saved.classes;
+  const pupil = entry.students.find(({ name }) => name === "Ala");
+  expect(pupil?.id).toBeTruthy();
+  const roster = { classId: entry.id, label: entry.name, students: entry.students, excluded: [] };
+  expect(saved.sources.sklady).toEqual(roster);
+  expect(saved.sources.losik).toEqual({ ...roster, excluded: [pupil!.id] });
+});
+
 test("a stale roster form keeps its text until the teacher chooses to reload", async ({
   sklady,
   otherClasses,

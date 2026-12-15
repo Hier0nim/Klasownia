@@ -91,8 +91,7 @@ export class SkladyPage {
   }
 
   async draftRoster(students: string[]) {
-    await this.page.getByTestId("roster-paste").click();
-    const dialog = new RosterDialog(this.page.getByTestId("workspace-dialog"));
+    const dialog = await this.chooser.startNew();
     await dialog.draftRoster(students);
     return dialog;
   }

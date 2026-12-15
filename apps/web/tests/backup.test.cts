@@ -426,26 +426,183 @@ test("reusing a form proposal does not mutate the last committed document", asyn
   assert.equal((await storage.open()).workspace.state.timer.rounds, 5);
 });
 
-test("only the original sample with unique generated IDs counts as untouched", async () => {
+test("fresh HTTP copies retain generated IDs without sharing student objects", async () => {
+  const { initialWorkspace, seedDemoRosters } = await import("../src/app/storage.ts");
+  const { initialState } = await import("../src/features/ocenomat/model.ts");
   const { isUntouchedDemo } = await import("../src/app/teaching-documents.ts");
-  const session = await (await browser()).open();
-  const sample = { workspace: session.workspace.state, ocenomat: session.cabinet.state };
-  assert.equal(isUntouchedDemo(sample), true);
-  for (const edit of [
-    ({ workspace }) => (workspace.classes[0].students[0].name = "Ada"),
-    ({ workspace }) => (workspace.classes[0].students[0].id = workspace.classes[0].students[1].id),
-    ({ workspace }) => (workspace.classes[0].students[0].id = "custom"),
-    ({ workspace }) => (workspace.classes[0].students[0].id = "a0g43q4z5hb"),
-    ({ workspace }) => (workspace.classes[0].archived = true),
-    ({ workspace }) => workspace.timer.clock.left--,
-    ({ ocenomat }) => (ocenomat.machines[0].tasks[0].title = "Nowe zadanie"),
-    ({ ocenomat }) => (ocenomat.machines[0].round = { number: 1, boxes: [] }),
-    ({ ocenomat }) => (ocenomat.activeId = null),
-  ]) {
-    const changed = structuredClone(sample);
-    edit(changed);
-    assert.equal(isUntouchedDemo(changed), false);
+  const workspace = initialWorkspace(true);
+  const students = workspace.classes[0].students;
+  students.forEach((student, i) => {
+    student.id = ((i + 1) / 29).toString(36).slice(2);
+  });
+  seedDemoRosters(workspace);
+  const { losik, sklady } = workspace.sources;
+  assert.equal(isUntouchedDemo({ workspace, ocenomat: initialState() }, "fresh"), true);
+  assert.notEqual(losik.excluded, sklady.excluded);
+  for (const [i, student] of students.entries()) {
+    assert.equal(new Set([student, losik.students[i], sklady.students[i]]).size, 3);
   }
+});
+
+test("a fresh lesson edit retires the marker and reaches another tab independently", async (t) => {
+  const { openDB } = await import("idb");
+  const storage = await browser();
+  const session = await storage.open();
+  const {
+    classes: [entry],
+    sources,
+  } = session.workspace.state;
+  const roster = { classId: entry.id, label: entry.name, students: entry.students, excluded: [] };
+  assert.deepEqual(sources, { losik: roster, sklady: roster });
+  assert.equal(new Set(entry.students.map(({ id }) => id)).size, entry.students.length);
+  const observer = await storage.open();
+  sources.losik.students[0].name = "Ada";
+  sources.losik.excluded.push(entry.students[1].id);
+  assert.notEqual(entry.students[0].name, "Ada");
+  assert.deepEqual(sources.sklady, roster);
+  assert.equal(await session.workspace.save(), "saved");
+  assert.equal(
+    await observer.adoptNewerSave(
+      () => true,
+      () => {},
+    ),
+    true,
+  );
+  assert.deepEqual(observer.workspace.state.sources, sources);
+  const db = await openDB(storage.name);
+  t.after(() => db.close());
+  assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
+});
+
+test("restoring an identical example retires the marker without exporting browser preferences", async (t) => {
+  const { openDB } = await import("idb");
+  const { parseBackup } = await import("../src/app/backup.ts");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const preferences = new Map([["klasownia-theme", "light"]]);
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => preferences.get(key),
+      setItem: (key, value) => preferences.set(key, value),
+    },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "localStorage", original);
+    else delete globalThis.localStorage;
+  });
+  const storage = await browser();
+  const session = await storage.open();
+  const db = await openDB(storage.name);
+  t.after(() => db.close());
+  const file = await session.exportBackup();
+  assert.deepEqual(file, {
+    format: "klasownia",
+    version: 1,
+    savedAt: file.savedAt,
+    workspace: session.workspace.state,
+    ocenomat: session.cabinet.state,
+  });
+  assert.equal(await session.workspace.save(), "saved");
+  assert.equal(await db.get("snapshots", "untouched-demo"), 1);
+  preferences.set("klasownia-theme", "dark");
+  assert.equal(await session.restore(parseBackup(JSON.stringify(file))), "saved");
+  assert.deepEqual((await storage.open()).workspace.state, file.workspace);
+  assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
+  assert.equal(preferences.get("klasownia-theme"), "dark");
+});
+
+for (const origin of ["fresh", "legacy"]) {
+  test(`only unique generated IDs and exact ${origin} example contents match`, async () => {
+    const { isUntouchedDemo } = await import("../src/app/teaching-documents.ts");
+    const session = await (await browser()).open();
+    const sample = { workspace: session.workspace.state, ocenomat: session.cabinet.state };
+    if (origin === "legacy") sample.workspace.sources = {};
+    assert.equal(isUntouchedDemo(sample, origin), true);
+    assert.equal(isUntouchedDemo(sample, origin === "legacy" ? "fresh" : "legacy"), false);
+    for (const edit of [
+      ({ workspace }) => (workspace.classes[0].students[0].name = "Ada"),
+      ({ workspace }) =>
+        (workspace.classes[0].students[0].id = workspace.classes[0].students[1].id),
+      ({ workspace }) => (workspace.classes[0].students[0].id = "custom"),
+      ({ workspace }) => (workspace.classes[0].students[0].id = "a0g43q4z5hb"),
+      ({ workspace }) => (workspace.classes[0].archived = true),
+      ({ workspace }) => workspace.timer.clock.left--,
+      ({ ocenomat }) => (ocenomat.machines[0].tasks[0].title = "Nowe zadanie"),
+      ({ ocenomat }) => (ocenomat.machines[0].tasks[0].id = ocenomat.machines[0].id),
+      ({ ocenomat }) => (ocenomat.machines[0].round = { number: 1, boxes: [] }),
+      ({ ocenomat }) => (ocenomat.activeId = null),
+    ]) {
+      const changed = structuredClone(sample);
+      edit(changed);
+      assert.equal(isUntouchedDemo(changed, origin), false);
+    }
+  });
+}
+
+for (const [description, edit, matchesFresh = false] of [
+  ["manually copied to both lessons", () => {}, true],
+  ["copied to one lesson", ({ sources }) => delete sources.sklady],
+  [
+    "given a different copied ID",
+    ({ sources }) => (sources.losik.students[0].id = crypto.randomUUID()),
+  ],
+  [
+    "given a duplicate copied ID",
+    ({ sources }) => (sources.sklady.students[0].id = sources.sklady.students[1].id),
+  ],
+  [
+    "edited for attendance",
+    ({ sources }) => sources.sklady.excluded.push(sources.sklady.students[0].id),
+  ],
+]) {
+  test(`an old example ${description} stays unchanged and unmarked`, async (t) => {
+    const { openDB } = await import("idb");
+    const { isUntouchedDemo } = await import("../src/app/teaching-documents.ts");
+    const session = await (await browser()).open();
+    const data = { workspace: session.workspace.state, ocenomat: session.cabinet.state };
+    edit(data.workspace);
+    assert.equal(isUntouchedDemo(data, "fresh"), matchesFresh);
+    const storage = await legacyBrowser(JSON.stringify({ version: 1, ...data }), 1);
+    const converted = await storage.open();
+    assert.deepEqual(converted.workspace.state, data.workspace);
+    assert.deepEqual((await storage.open()).workspace.state, data.workspace);
+    const db = await openDB(storage.name);
+    t.after(() => db.close());
+    assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
+  });
+}
+
+for (const key of ["restore-revision", "untouched-demo"]) {
+  test(`legacy data with unexpected ${key} metadata cannot gain or retain a marker`, async (t) => {
+    const { initialWorkspace } = await import("../src/app/storage.ts");
+    const { initialState } = await import("../src/features/ocenomat/model.ts");
+    const { openDB } = await import("idb");
+    const snapshot = { version: 1, workspace: initialWorkspace(true), ocenomat: initialState() };
+    const storage = await legacyBrowser(JSON.stringify(snapshot), 1);
+    const old = await openDB(storage.name);
+    await old.put("snapshots", 1, key);
+    old.close();
+    assert.deepEqual((await storage.open()).workspace.state, snapshot.workspace);
+    const db = await openDB(storage.name);
+    t.after(() => db.close());
+    assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
+  });
+}
+
+test("metadata without documents does not trigger a fresh example", async (t) => {
+  const { openDB } = await import("idb");
+  const storage = await browser();
+  const first = await storage.open();
+  const backup = await first.exportBackup();
+  const db = await openDB(storage.name);
+  t.after(() => db.close());
+  await db.clear("documents");
+  await db.delete("snapshots", "revision");
+  const session = await storage.open();
+  assert.ok(session.damaged);
+  assert.equal(await db.count("documents"), 0);
+  assert.equal(await session.restore({ ...backup, savedAt: Date.now() }), "saved");
+  assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
 });
 
 test("an untouched legacy demo loses its local marker on the first edit", async () => {
@@ -461,6 +618,8 @@ test("an untouched legacy demo loses its local marker on the first edit", async 
   const session = await storage.open();
   const db = await openDB(storage.name);
   assert.equal(await db.get("snapshots", "untouched-demo"), 1);
+  assert.deepEqual(session.workspace.state.sources, {});
+  assert.deepEqual((await storage.open()).workspace.state, sample.workspace);
   session.workspace.state.classes[0].name = "8B";
   assert.equal(await session.workspace.save(), "saved");
   assert.equal(await db.get("snapshots", "untouched-demo"), undefined);
@@ -800,6 +959,14 @@ test("a failed first-run write retries both sample data sets together", async ()
   }
   const resumed = await storage.open();
   assert.equal(resumed.workspace.state.classes[0].id, "demo");
+  assert.deepEqual(
+    resumed.workspace.state.sources.losik.students,
+    resumed.workspace.state.classes[0].students,
+  );
+  assert.deepEqual(
+    resumed.workspace.state.sources.sklady.students,
+    resumed.workspace.state.classes[0].students,
+  );
   assert.ok(resumed.cabinet.state.machines[0].demo);
 });
 
@@ -963,6 +1130,8 @@ test("first snapshot startup leaves pre-release records untouched", async () => 
   );
   assert.ok(session.cabinet.state.machines[0].demo);
   const database = await openDB(storage.name);
+  assert.deepEqual(session.workspace.state.sources, {});
+  assert.equal(await database.get("snapshots", "untouched-demo"), undefined);
   assert.deepEqual(await database.get("records", key), row);
   database.close();
 });

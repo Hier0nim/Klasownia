@@ -14,7 +14,7 @@ import {
   type TeachingData,
   type TeachingDocument,
 } from "./teaching-documents.ts";
-import { initialWorkspace } from "./storage.ts";
+import { initialWorkspace, seedDemoRosters } from "./storage.ts";
 import { decodeWorkspace, parseSavedJson, record } from "./workspace-data.ts";
 import type { SavedClass } from "./workspace-schema.ts";
 import { updateTimer } from "../features/cyk/timing.ts";
@@ -140,7 +140,7 @@ async function loadTeachingData(tx: Transaction<"readwrite">) {
   const revision = await readRevision(tx);
   const legacy = await meta.get("teaching");
   const rows = await documents.getAll();
-  if (rows.length || (legacy === undefined && revision)) {
+  if (rows.length || (legacy === undefined && (await meta.count()))) {
     try {
       if (legacy !== undefined) throw new Error("Conflicting teaching saves");
       return { revision, data: assembleDocuments(rows, revision) };
@@ -149,16 +149,25 @@ async function loadTeachingData(tx: Transaction<"readwrite">) {
     }
   }
   let data: TeachingData;
-  let firstRun = true;
+  let firstRun = false;
   if (legacy === undefined) {
     data = { workspace: initialWorkspace(true), ocenomat: initialCabinets() };
+    // An upgrade can leave pre-release records even when both teaching stores are empty.
+    if (tx.db.objectStoreNames.length === tx.objectStoreNames.length) {
+      seedDemoRosters(data.workspace);
+      firstRun = isUntouchedDemo(data, "fresh");
+    }
   } else {
     try {
       if (typeof legacy !== "string") throw new Error("Invalid teaching snapshot");
       const snapshot = parseSavedJson(legacy);
       data = decode(snapshot);
       firstRun =
-        revision === 1 && sameJson(snapshot, { version: 1, ...data }) && isUntouchedDemo(data);
+        revision === 1 &&
+        // The original save had only the snapshot and its revision.
+        (await meta.count()) === 2 &&
+        sameJson(snapshot, { version: 1, ...data }) &&
+        isUntouchedDemo(data, "legacy");
     } catch {
       return { revision, damaged: typeof legacy === "string" ? legacy : JSON.stringify(legacy) };
     }
@@ -169,6 +178,7 @@ async function loadTeachingData(tx: Transaction<"readwrite">) {
   if (!sameJson(data, checked)) throw new Error("Incomplete conversion");
   // A restore or any later edit retires the marker, even if the sample IDs survive.
   if (firstRun) await meta.put(1, "untouched-demo");
+  else await meta.delete("untouched-demo");
   await meta.put(initialRevision, "revision");
   if (legacy !== undefined) await meta.delete("teaching");
   return { revision: initialRevision, data: checked };
@@ -255,7 +265,7 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
             const changed = await saveDocuments(tx, restore ? null : base, next, latest + 1);
             if (restore) await store.delete("teaching");
             if (changed) {
-              if (latest === 1) await store.delete("untouched-demo");
+              if (restore || latest === 1) await store.delete("untouched-demo");
               await store.put(latest + 1, "revision");
               if (restore) await store.put(latest + 1, "restore-revision");
             }

@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { initialState as initialCabinets, validateState } from "../features/ocenomat/model.ts";
 import type { ParsedBackup } from "./backup.ts";
-import { initialWorkspace } from "./storage.ts";
+import { initialWorkspace, seedDemoRosters } from "./storage.ts";
 import { decodeWorkspace, parseSavedJson, record } from "./workspace-data.ts";
 
 export type TeachingData = Pick<ParsedBackup, "workspace" | "ocenomat">;
@@ -142,8 +142,10 @@ export function sameJson(left: unknown, right: unknown) {
   return stableJson(left) === stableJson(right);
 }
 
-/** Only ignore unique generated IDs in an otherwise exact first-run save. */
-export function isUntouchedDemo(data: TeachingData) {
+/** Match only the example created by this storage path, ignoring unique generated IDs.
+ * Legacy users could copy the class into both lessons themselves.
+ */
+export function isUntouchedDemo(data: TeachingData, origin: "legacy" | "fresh") {
   const reference = { workspace: initialWorkspace(true), ocenomat: initialCabinets() };
   const students = data.workspace.classes[0]?.students;
   const cabinet = data.ocenomat.machines[0];
@@ -169,6 +171,7 @@ export function isUntouchedDemo(data: TeachingData) {
   )
     return false;
   roster.forEach((student, i) => (student.id = studentIds[i]));
+  if (origin === "fresh") seedDemoRosters(reference.workspace);
   reference.ocenomat.activeId = expected.id = cabinet.id;
   expected.tasks.forEach((task, i) => (task.id = cabinet.tasks[i].id));
   return sameJson(reference, data);

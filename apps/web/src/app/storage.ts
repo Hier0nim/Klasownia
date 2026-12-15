@@ -67,3 +67,16 @@ export function initialWorkspace(sample: boolean): Workspace {
     },
   };
 }
+
+/** Copy the example class into both lessons before the first save, retaining pupil IDs. */
+export function seedDemoRosters(workspace: Workspace) {
+  const entry = workspace.classes[0];
+  for (const tool of ["losik", "sklady"] as const) {
+    workspace.sources[tool] = {
+      classId: entry.id,
+      label: entry.name,
+      students: structuredClone(entry.students),
+      excluded: [],
+    };
+  }
+}
