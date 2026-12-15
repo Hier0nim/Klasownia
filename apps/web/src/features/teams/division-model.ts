@@ -6,35 +6,56 @@ export function groupCount(groups: Division, total: number) {
   return Math.min(total, groups.mode === "size" ? Math.ceil(total / groups.size) : groups.count);
 }
 
-/** Draw balanced teams. @param groups Current division and locked placements. @param students Present students. */
-export function drawDivision(groups: Division, students: Student[]) {
+/** Place pinned pupils first, then fill the smallest teams in the supplied order.
+ * @param groups Settings and existing placements. @param students Present pupils in roster or draw order.
+ */
+function allocate(groups: Division, students: Student[]) {
   const count = groupCount(groups, students.length);
-  if (!count) return false;
-  const assignments = new Map(
-    groups.teams.flatMap((team, index) => team.members.map((member) => [member.id, index])),
-  );
   const teams: Team[] = Array.from({ length: count }, (_, index) => ({
     name: groups.teams[index]?.name || "Drużyna " + (index + 1),
     color: groups.teams[index]?.color ?? index,
     members: [],
   }));
-  const remaining = [];
-  for (const student of shuffle(students)) {
-    const index = assignments.get(student.id);
-    if (index !== undefined && groups.locked.includes(student.id) && teams[index])
+  const pins = new Set(groups.locked);
+  const places = new Map<string, number>();
+  groups.teams.slice(0, count).forEach((team, index) => {
+    for (const member of team.members) if (pins.has(member.id)) places.set(member.id, index);
+  });
+  const remaining: Student[] = [];
+  const retained = new Set<string>();
+  for (const student of students) {
+    const index = places.get(student.id);
+    if (index === undefined) remaining.push(student);
+    else {
       teams[index].members.push(student);
-    else remaining.push(student);
+      retained.add(student.id);
+    }
   }
   for (const student of remaining) {
     teams
       .reduce((first, team) => (team.members.length < first.members.length ? team : first))
       .members.push(student);
   }
-  groups.teams = teams;
-  groups.locked = groups.locked.filter(
-    (key) =>
-      students.some((student) => student.id === key) && (assignments.get(key) ?? count) < count,
-  );
+  return { teams, locked: groups.locked.filter((id) => retained.has(id)) };
+}
+
+/** Forecast team sizes without shuffling or changing saved placements.
+ * @param groups Proposed settings and existing teams. @param students Present pupils.
+ */
+export function divisionPreview(groups: Division, students: Student[]) {
+  const { teams } = allocate(groups, students);
+  const sizes = teams.map((team) => team.members.length);
+  return {
+    count: sizes.length,
+    min: sizes.length ? Math.min(...sizes) : 0,
+    max: sizes.length ? Math.max(...sizes) : 0,
+  };
+}
+
+/** Draw balanced teams. @param groups Current division and locked placements. @param students Present students. */
+export function drawDivision(groups: Division, students: Student[]) {
+  if (!students.length) return false;
+  Object.assign(groups, allocate(groups, shuffle(students)));
   return true;
 }
 

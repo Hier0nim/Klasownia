@@ -3,12 +3,13 @@ import { Button, Stepper } from "../../ui/controls.tsx";
 import { Field, Panel, ToolMark } from "../../ui/patterns.tsx";
 import { Roster } from "../classes/views.tsx";
 import { teamPaint } from "./team-colors.ts";
-import { groupCount } from "./division-model.ts";
+import { divisionPreview } from "./division-model.ts";
 import "./division.css";
 
 /** Configure a team draw and present its results. */
 export function Division(
   props: import("../classes/views.tsx").RosterProps & {
+    students: import("../../app/workspace-schema.ts").Student[];
     groups: import("../../app/workspace-schema.ts").Division;
     returnToGame?: boolean;
   },
@@ -17,8 +18,7 @@ export function Division(
   const countMode = () => groups.mode === "count";
   const key = () => (countMode() ? "group-count" : "group-size");
   const ready = () => groups.teams.length > 0;
-  const count = createMemo(() => groupCount(groups, props.count));
-  const size = createMemo(() => Math.floor(props.count / count()));
+  const preview = createMemo(() => divisionPreview(groups, props.students));
   return (
     <div class={"columns" + (ready() ? " running-layout" : "")}>
       <aside class="stack setup">
@@ -50,11 +50,11 @@ export function Division(
                 />
               )}
             </Show>
-            {!!count() && (
+            {!!preview().count && (
               <p class="muted" id="group-summary" data-testid="division-preview">
-                Grup: <span data-testid="division-preview-count">{count()}</span> · Osób w grupie:{" "}
-                {size()}
-                {props.count % count() ? "–" + (size() + 1) : ""}
+                Grup: <span data-testid="division-preview-count">{preview().count}</span> · Osób w
+                grupie: {preview().min}
+                {preview().min !== preview().max ? "–" + preview().max : ""}
               </p>
             )}
             <Button
