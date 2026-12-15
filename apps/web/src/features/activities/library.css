@@ -17,7 +17,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.lesson-row:has([aria-current="true"]) {
+  background: color-mix(in srgb, var(--kl-paint-sky) 14%, transparent);
+  padding-inline: 8px;
+  border-radius: var(--kl-radius-control);
+  border: 0;
+}
 .lesson-row small {
+  flex: none;
   color: var(--kl-muted);
   font-size: 0.875rem;
 }
@@ -32,10 +39,43 @@
 }
 .library-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--kl-divider) 56%, transparent);
 }
-.library-tabs [aria-pressed="true"] {
-  background: var(--kl-action);
-  color: var(--kl-ink-on-paint);
+.library-tabs .kl-button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--kl-target-compact);
+  padding: 4px;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--kl-muted);
+  font-size: clamp(0.81rem, 3.55vw, 0.93rem);
+}
+.library-tabs .kl-button[aria-pressed="true"] {
+  background: var(--kl-panel);
+  color: var(--kl-ink);
+  box-shadow: 0 1px 3px #151b221c;
+}
+@media (min-width: 700px) {
+  dialog.kl-dialog:has(.lesson-list) {
+    inline-size: min(43rem, calc(100% - 40px));
+  }
+}
+@media (max-width: 699px) {
+  .lesson-row small {
+    max-width: 5rem;
+    font-size: 0.8rem;
+  }
+  .lesson-row .lesson-open {
+    font-size: 0.96rem;
+  }
+  .dialog-layout:has(.library-tabs) .dialog-actions .kl-button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+    font-size: 0.94rem;
+  }
 }

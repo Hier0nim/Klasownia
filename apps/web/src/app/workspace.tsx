@@ -38,6 +38,7 @@ import {
   type Activity,
   type ActivityTool,
 } from "../features/activities/model.ts";
+import { focusNavigation, type ToolNavigation } from "./navigation.ts";
 import { mountRoute, type RouteSnapshot } from "./routes.tsx";
 import { drawDivision, updateDivisionAttendance } from "../features/teams/division-model.ts";
 import { requireId, requireElement } from "../ui/dom.ts";
@@ -105,6 +106,7 @@ const [now, setNow] = createSignal(Date.now());
 let disposeTeamEditor: (() => void) | null = null;
 let disposeLibrary: (() => void) | null = null;
 let ocenomat: ReturnType<typeof initializeOcenomat>;
+let navigation: ToolNavigation;
 let decidingRoute = false;
 let renderedHash = location.hash;
 let renderedEntry = window.navigation?.currentEntry?.key;
@@ -122,6 +124,7 @@ function reportSave(result: keyof typeof saveNotices) {
   const message = saveNotices[result];
   if (label.textContent === message) return;
   label.textContent = message;
+  label.toggleAttribute("data-warning", result !== "saved");
   if (result === "damaged" || result === "unavailable") announce(message);
 }
 /** Show a short local confirmation in the status region. */
@@ -1379,7 +1382,7 @@ function render() {
     route.update?.(snapshot);
   } else {
     route?.dispose();
-    route = mountRoute(main, snapshot, routeCallbacks);
+    route = mountRoute(main, snapshot, { ...routeCallbacks, navigation });
     routeActivity = record?.id;
   }
   if (!focused) return;
@@ -1406,7 +1409,7 @@ function commit() {
   render();
 }
 /** Enlarge the activity and request fullscreen. @param opener Control to focus on exit. */
-function startBoard(opener: HTMLElement) {
+export function startBoard(opener: HTMLElement) {
   previousBoardFocus = opener;
   board = true;
   document.body.classList.add("board");
@@ -1437,18 +1440,20 @@ function endBoard(restoreFocus = true) {
   board = false;
   document.body.classList.remove("board");
   delete document.body.dataset.klMode;
-  if (requestedFullscreen && document.fullscreenElement === document.documentElement) {
-    document.exitFullscreen().catch(() => {});
-  }
+  const leavingFullscreen =
+    requestedFullscreen && document.fullscreenElement === document.documentElement;
   requestedFullscreen = false;
   if (status.textContent === boardWindowNotice) status.hidden = true;
 
-  if (restoreFocus) {
-    const opener = previousBoardFocus?.isConnected
-      ? previousBoardFocus
-      : main.querySelector<HTMLElement>("[data-action=board]");
-    opener?.focus({ preventScroll: true });
-  }
+  // Firefox restores the original viewport only after leaving fullscreen.
+  const page = currentPage;
+  const opener = previousBoardFocus;
+  const restore = () => {
+    if (restoreFocus && !board && page === currentPage && !document.querySelector("dialog[open]"))
+      focusNavigation(opener, "board");
+  };
+  if (leavingFullscreen) document.exitFullscreen().then(restore, restore);
+  else restore();
 }
 
 /** Restore normal layout if the browser itself exits fullscreen. */
@@ -1481,7 +1486,7 @@ async function restoreRenderedRoute() {
 async function navigate(linkHash?: string) {
   if (decidingRoute) return;
   const leavingOcenomat = currentPage === "ocenomat";
-  if (pageFor(linkHash ?? location.hash) !== currentPage && (leavingOcenomat || hasInlineDraft())) {
+  if (pageFor(linkHash ?? location.hash) !== currentPage && needsLeaveDecision()) {
     const startHash = location.hash;
     decidingRoute = true;
     try {
@@ -1511,10 +1516,21 @@ async function navigate(linkHash?: string) {
   else if (next !== "ocenomat") requireId("main").focus({ preventScroll: true });
   recheckStorage();
 }
+/** Protect pending work before changing history from a phone menu or navigation link. */
+function needsLeaveDecision() {
+  return currentPage === "ocenomat" || hasInlineDraft();
+}
+
+/** Menu destinations follow the same leave guard as native links. */
+export function goToTool(hash: "#/" | "#/klasy") {
+  if (needsLeaveDecision()) void navigate(hash);
+  else location.hash = hash;
+}
+
 /** Keep the current history entry when a teacher cancels leaving a draft. */
 function guardDraftLink(event: MouseEvent) {
   if (
-    (currentPage !== "ocenomat" && !hasInlineDraft()) ||
+    !needsLeaveDecision() ||
     event.defaultPrevented ||
     event.button ||
     event.altKey ||
@@ -1750,16 +1766,14 @@ async function submitForm(event: SubmitEvent) {
   }
 }
 /** Connect the shell, native dialogs, and route listeners. */
-export function initialize(ocenomatView: typeof ocenomat) {
+export function initialize(ocenomatView: typeof ocenomat, actions: ToolNavigation) {
+  navigation = actions;
   ocenomat = ocenomatView;
   main = requireId("activity-view");
   dialog = requireId<HTMLDialogElement>("dialog");
   status = requireId("status");
-  if (persistence.damaged !== null || !persistence.readable) {
-    const message = saveNotices[persistence.damaged !== null ? "damaged" : "unavailable"];
-    requireId("local-label").textContent = message;
-    announce(message);
-  }
+  if (persistence.damaged !== null || !persistence.readable)
+    reportSave(persistence.damaged !== null ? "damaged" : "unavailable");
   requireId("app").addEventListener("click", guardDraftLink);
   const dispatch = (event: MouseEvent) => {
     const control =
@@ -1819,6 +1833,8 @@ export function initialize(ocenomatView: typeof ocenomat) {
     }
     if (!shouldRestore || !opener) return;
     if (opener.getClientRects().length && !opener.matches(":disabled")) opener.focus();
+    else if (opener.closest(".phone-options, .top") || opener.matches(".phone-back"))
+      focusNavigation(null);
     else restoreRouteFocus(opener, opener.closest("[data-court-card]")?.id);
   });
   window.addEventListener("hashchange", () => void navigate());

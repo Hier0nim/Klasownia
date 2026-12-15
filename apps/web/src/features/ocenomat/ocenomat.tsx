@@ -1,6 +1,7 @@
 import { createMemo, createSignal, flush, For } from "solid-js";
 import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
-import { Field, PageHeading } from "../../ui/patterns.tsx";
+import { focusNavigation, navigationLayout, type ToolNavigation } from "../../app/navigation.ts";
+import { Field, PageHeading, ToolMenu } from "../../ui/patterns.tsx";
 import {
   uid,
   blankTask,
@@ -348,7 +349,7 @@ function clearDraft() {
 }
 
 /** Mount the draft form and keep row edits beside their controls. */
-function Editor() {
+function Editor(props: { navigation: ToolNavigation }) {
   return (
     <section
       id="editor-view"
@@ -357,21 +358,22 @@ function Editor() {
       aria-labelledby="editor-title"
       hidden={view() !== "editor"}
     >
-      <Button
-        variant="text"
-        class="back-button"
-        id="editor-back"
-        data-testid="set-editor-back"
-        onClick={goHome}
-      >
-        <span aria-hidden="true" class="back-arrow">
-          ←
-        </span>{" "}
-        {editor().fromLesson ? "Wróć do skrytek" : "Zestawy"}
-      </Button>
-      <h1 id="editor-title" tabindex="-1">
-        {editor().creating ? "Nowy zestaw" : "Edytuj zestaw"}
-      </h1>
+      <header class="edit-set-head">
+        <Button
+          variant="text"
+          class="back-button"
+          id="editor-back"
+          data-testid="set-editor-back"
+          onClick={goHome}
+          aria-label={editor().fromLesson ? "Wróć do skrytek" : "Wróć do zestawów"}
+        >
+          <EditorIcon path="M20 12H4m7-7-7 7 7 7" />
+        </Button>
+        <h1 id="editor-title" tabindex="-1">
+          {editor().creating ? "Nowy zestaw" : "Edytuj zestaw"}
+        </h1>
+        <ToolMenu tool="ocenomat" headingId="editor-title" navigation={props.navigation} />
+      </header>
       <form id="editor-form" novalidate onSubmit={saveEditor}>
         <div class="panel set-fields">
           <Field id="edit-name" label="Nazwa">
@@ -514,7 +516,12 @@ function Editor() {
 }
 
 /** Mount the cabinet library, editor, board and native dialogs. */
-export function Ocenomat() {
+export function Ocenomat(props: { navigation: ToolNavigation }) {
+  const setActions = [
+    { testId: "locker-edit-set", label: "Edytuj zestaw", onClick: editActiveLesson },
+    { testId: "locker-add-set", label: "Nowy zestaw", onClick: () => openEditor() },
+    { testId: "locker-new-round", label: newLockerRound, onClick: resetRound },
+  ];
   const machine = createMemo(active);
   const boxes = createMemo(() => machine()?.round?.boxes ?? []);
   const remaining = createMemo(() => boxes().filter((box) => !box.opened).length);
@@ -528,7 +535,7 @@ export function Ocenomat() {
         aria-labelledby="library-title"
         hidden={view() !== "library"}
       >
-        <PageHeading tool="ocenomat" headingId="library-title" />
+        <PageHeading tool="ocenomat" headingId="library-title" navigation={props.navigation} />
         <section class="panel">
           <div class="section-head">
             <h2>Zestawy</h2>
@@ -547,7 +554,7 @@ export function Ocenomat() {
           </div>
         </section>
       </section>
-      <Editor />
+      <Editor navigation={props.navigation} />
       <section
         data-testid="locker-board"
         class={["view lesson-view", { few: boxes().length <= 6 }]}
@@ -562,6 +569,8 @@ export function Ocenomat() {
             library="Zestawy"
             name={machine()?.name}
             board
+            navigation={props.navigation}
+            phoneActions={setActions}
             onLibrary={browseSets}
           />
         </div>
@@ -582,14 +591,9 @@ export function Ocenomat() {
             >
               Kto wybiera?
             </Button>
-            <Options
-              id="lesson-menu"
-              label="Opcje zestawu"
-              actions={[
-                { testId: "locker-new-round", label: newLockerRound, onClick: resetRound },
-                { testId: "locker-edit-set", label: "Edytuj zestaw", onClick: editActiveLesson },
-              ]}
-            />
+            {navigationLayout() === "desktop" && (
+              <Options id="lesson-menu" label="Opcje zestawu" actions={setActions} />
+            )}
           </div>
         </div>
         <div class="demo-notice" hidden={!machine()?.demo}>
@@ -1131,8 +1135,7 @@ async function openBox(id: string, opener: HTMLButtonElement) {
 }
 /** Hide the contextual lesson options. */
 function closeMenu() {
-  const menu = el("lesson-menu");
-  if (menu?.matches(":popover-open")) menu.hidePopover();
+  el("ocenomat-view").querySelector<HTMLElement>(".options-panel:popover-open")?.hidePopover();
 }
 /** Start a fresh randomized round after confirmation. */
 async function resetRound() {
@@ -1182,12 +1185,10 @@ export function initialize() {
           !d.contains(focused)
         )
           return;
-        if (
-          opener?.isConnected &&
-          !opener.closest("[hidden]") &&
-          !document.querySelector("dialog[open]")
-        )
-          opener.focus();
+        if (!opener || document.querySelector("dialog[open]")) return;
+        if (opener.getClientRects().length) opener.focus();
+        else if (opener.matches(".options-trigger, .top a"))
+          focusNavigation(null, view() === "lesson" ? "set" : "home");
       }),
     );
   document.addEventListener("keydown", (e) => {

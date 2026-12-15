@@ -1,4 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
+import { ToolMenu } from "./tool-menu.ts";
 import { SetConfirmation } from "./set-confirmation.ts";
 
 /** Task numbers follow the teacher's list, starting at one. */
@@ -126,6 +127,15 @@ export class SetEditor {
   async requestHistoryBack() {
     // The app handles the history event before the teacher approves navigation.
     await this.root.page().evaluate(() => history.back());
+    return this.confirmation("discard");
+  }
+
+  get menu() {
+    return new ToolMenu(this.root.getByTestId("tool-menu"));
+  }
+
+  async requestClassesFromMenu() {
+    await this.menu.requestClasses();
     return this.confirmation("discard");
   }
 

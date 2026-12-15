@@ -27,6 +27,10 @@ export class LessonLibrary {
     await expect(rows.getByTestId("lesson-name")).toHaveText(names);
   }
 
+  async expectCurrent(name: string) {
+    await expect(this.row(name).getByTestId("lesson-open")).toHaveAttribute("aria-current", "true");
+  }
+
   async openOptions(name: string) {
     await this.row(name).getByTestId("options-trigger").press("Enter");
   }

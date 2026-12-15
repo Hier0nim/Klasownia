@@ -6,6 +6,7 @@ import { For, createMemo, createStore, reconcile } from "solid-js";
 import { formatTime, secondsLeft } from "../features/cyk/clock.ts";
 import { Illustration } from "../ui/art.tsx";
 import { PageHeading } from "../ui/patterns.tsx";
+import type { ToolNavigation } from "./navigation.ts";
 import { tools, type Tool } from "./tools.ts";
 import { Classes, type ClassActions } from "../features/classes/views.tsx";
 import type { Clock, SavedClass, Tournament } from "./workspace-schema.ts";
@@ -91,6 +92,7 @@ type ActivitySnapshot = Heading &
 export type RouteSnapshot = HomeSnapshot | { tool: "klasy" } | ActivitySnapshot;
 
 type RouteCallbacks = {
+  navigation: ToolNavigation;
   now: () => number;
   classes: ClassActions;
   classList: () => SavedClass[];
@@ -131,7 +133,14 @@ export function mountRoute(host: HTMLElement, initial: RouteSnapshot, callbacks:
   const dispose = render(
     () => (
       <>
-        {tool !== "home" && <PageHeading {...props} tool={tool} />}
+        {tool !== "home" && (
+          <PageHeading
+            {...props}
+            tool={tool}
+            navigation={callbacks.navigation}
+            onAddClass={tool === "klasy" ? callbacks.classes.add : undefined}
+          />
+        )}
         <RouteView state={props} callbacks={callbacks} />
       </>
     ),

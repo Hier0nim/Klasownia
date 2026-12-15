@@ -2,6 +2,7 @@ import { createSignal, flush } from "solid-js";
 import { Button, DialogFrame } from "../ui/controls.tsx";
 import { requireId } from "../ui/dom.ts";
 import { parseBackup, type ParsedBackup } from "./backup.ts";
+import { focusNavigation } from "./navigation.ts";
 import { persistence } from "./browser-storage.ts";
 
 /** Download JSON or the original bytes of a damaged save. */
@@ -15,7 +16,7 @@ function download(contents: string, prefix: string) {
 }
 
 /** Offer a backup or restore. The Ocenomat editor can block restore while it has unsaved work. */
-export function BackupControl(props: {
+export function createBackupDialog(props: {
   damaged: string | null;
   ocenomat: () => { isDirty: () => boolean; isSaving: () => boolean };
 }) {
@@ -24,11 +25,12 @@ export function BackupControl(props: {
   const [message, setMessage] = createSignal("");
   const [dirty, setDirty] = createSignal(false);
   const [restoring, setRestoring] = createSignal(false);
-  let dialog!: HTMLDialogElement, fileField!: HTMLInputElement, trigger!: HTMLButtonElement;
+  let dialog!: HTMLDialogElement, fileField!: HTMLInputElement, trigger!: HTMLElement;
   let revision = 0;
 
   /** Refresh backup scope whenever the teacher opens the dialog. */
-  function open() {
+  function open(opener: HTMLElement) {
+    trigger = opener;
     setBackup(null);
     setMessage("");
     setDirty(props.ocenomat().isDirty() || props.ocenomat().isSaving());
@@ -111,18 +113,9 @@ export function BackupControl(props: {
     return `Ta kopia zastąpi klasy, aktywności i zestawy Ocenomatu. Klasy: ${selected.workspace.classes.length}. Zestawy: ${sets}. Motyw się nie zmieni.`;
   }
 
-  return (
-    <>
-      <button
-        class="backup-link kl-focus"
-        data-testid="backup-open"
-        type="button"
-        ref={trigger}
-        onClick={open}
-        aria-haspopup="dialog"
-      >
-        Kopia zapasowa
-      </button>
+  return {
+    open,
+    Dialog: () => (
       <dialog
         ref={dialog}
         class="kl-dialog dialog"
@@ -133,7 +126,7 @@ export function BackupControl(props: {
         }}
         onClose={() => {
           revision++;
-          trigger.focus();
+          focusNavigation(trigger, "backup");
         }}
       >
         <div class="dialog-layout">
@@ -213,6 +206,6 @@ export function BackupControl(props: {
           </DialogFrame>
         </div>
       </dialog>
-    </>
-  );
+    ),
+  };
 }

@@ -27,11 +27,45 @@
   max-width: 760px;
   margin-inline: auto;
 }
+.edit-set-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px -8px;
+}
+.edit-set-head .back-button.kl-button {
+  margin: 0;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+}
+.edit-set-head .back-button.kl-button svg {
+  width: 23px;
+  height: 23px;
+}
 .editor-view h1 {
-  margin-bottom: 18px;
-  font-size: var(--kl-size-title, 2rem);
-  letter-spacing: -0.045em;
+  margin: 0;
+  flex: 1;
+  font-size: 1.8rem;
   overflow-wrap: anywhere;
+  letter-spacing: -0.045em;
+}
+#locker-heading {
+  display: contents;
+}
+@media (max-width: 699px) {
+  .edit-set-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    margin: 0 -14px 12px;
+    padding: 6px 12px 6px 4px;
+    background: var(--kl-canvas);
+    border-bottom: 1px solid var(--kl-divider);
+  }
+  .editor-view h1 {
+    font-size: 1.32rem;
+  }
 }
 .editor-view .panel + .panel {
   margin-top: 12px;

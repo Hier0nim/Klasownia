@@ -37,12 +37,23 @@ function BrandMark() {
   );
 }
 
+const system = window.matchMedia("(prefers-color-scheme: dark)");
+const [systemDark, setSystemDark] = createSignal(system.matches);
+const [override, setOverride] = createSignal(readTheme());
+const dark = () => (override() ? override() === "dark" : systemDark());
+/** Apply the selected theme immediately and save it locally. */
+export function toggleTheme() {
+  const value = dark() ? "light" : "dark";
+  setOverride(value);
+  try {
+    localStorage.setItem(themeKey, value);
+  } catch {
+    /* Keep the selection for this page when browser storage is unavailable. */
+  }
+}
+
 /** Keep the document theme in sync with this browser's saved preference. */
 function ThemeToggle() {
-  const system = window.matchMedia("(prefers-color-scheme: dark)");
-  const [systemDark, setSystemDark] = createSignal(system.matches);
-  const [override, setOverride] = createSignal(readTheme());
-  const dark = () => (override() ? override() === "dark" : systemDark());
   const label = () => (dark() ? "Włącz jasny motyw" : "Włącz ciemny motyw");
 
   createEffect(override, (value) => {
@@ -60,17 +71,6 @@ function ThemeToggle() {
     if (event.key === themeKey || event.key === null) setOverride(readTheme());
   }
 
-  /** Apply the selected theme immediately and save it locally. */
-  function toggle() {
-    const value = dark() ? "light" : "dark";
-    setOverride(value);
-    try {
-      localStorage.setItem(themeKey, value);
-    } catch {
-      /* Keep the selection for this page when browser storage is unavailable. */
-    }
-  }
-
   system.addEventListener("change", onSystemChange);
   window.addEventListener("storage", onStorage);
   onCleanup(() => {
@@ -85,7 +85,7 @@ function ThemeToggle() {
       data-testid="theme-toggle"
       aria-label={label()}
       title={label()}
-      onClick={toggle}
+      onClick={toggleTheme}
     >
       <svg
         class="icon"

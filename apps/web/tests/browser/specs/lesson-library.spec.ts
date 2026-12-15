@@ -20,6 +20,7 @@ test("the lesson library retains keyboard focus after rename, archive and deleti
   );
   await sklady.open();
   const library = await sklady.openLibraryByKeyboard();
+  await library.expectCurrent("Pierwszy");
   await library.openOptions("Drugi");
   await library.expectRenameFocused("Drugi");
   await library.startFocusedRename();

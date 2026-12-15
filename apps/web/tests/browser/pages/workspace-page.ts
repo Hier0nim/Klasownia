@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { ToolMenu } from "../components/tool-menu.ts";
 import { Launcher } from "../components/launcher.ts";
 import { ActionHint } from "../components/action-hint.ts";
 import { BackupDialog } from "../components/backup-dialog.ts";
@@ -37,16 +38,29 @@ export class WorkspacePage {
   }
 
   async expectTheme(theme: "dark" | "light") {
-    await expect(this.page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(this.page.getByTestId("workspace-root")).toHaveAttribute("data-theme", theme);
   }
 
-  async openBackupByKeyboard() {
-    await this.page.getByTestId("backup-open").press("Enter");
-    return new BackupDialog(this.page);
+  toolMenu(tool: "cyk" | "gramy") {
+    return new ToolMenu(this.page.getByTestId(`page-heading-${tool}`).getByTestId("tool-menu"));
+  }
+
+  async exitBoard() {
+    await this.page.getByTestId("board-exit").press("Enter");
+    await expect(this.page.getByTestId("board-exit")).toBeHidden();
   }
 
   async expectBackupFocused() {
     await expect(this.page.getByTestId("backup-open")).toBeFocused();
+  }
+
+  async expectHomeLinkFocused() {
+    await expect(this.page.getByTestId("home-link")).toBeFocused();
+  }
+
+  async returnFromTimerByKeyboard() {
+    await this.page.getByTestId("page-heading-cyk").getByTestId("tool-back").press("Enter");
+    await expect(this.page.getByTestId("launcher")).toBeVisible();
   }
 
   async openTimerForBoard() {

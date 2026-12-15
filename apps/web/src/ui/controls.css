@@ -273,33 +273,6 @@ textarea.kl-field {
 .lesson-open:hover strong {
   text-decoration: underline;
 }
-.lesson-switch.kl-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  max-width: 100%;
-  margin-top: 0.2rem;
-  padding: 0.35rem 0.7rem;
-  font-size: 0.9rem;
-  text-align: start;
-}
-.lesson-switch strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.lesson-switch span {
-  color: var(--kl-muted);
-  font-weight: 500;
-}
-.lesson-switch::after {
-  content: "";
-  flex: none;
-  width: 0.44rem;
-  height: 0.44rem;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-2px) rotate(45deg);
-}
 .kl-form-message.kl-error {
   flex-basis: 100%;
   margin: 0;

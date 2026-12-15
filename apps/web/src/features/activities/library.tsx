@@ -160,6 +160,10 @@ function ActivityLibrary(props: LibraryProps) {
   function row(record: Activity) {
     const current = record.id === props.current();
     const name = activityName(props.tool, record);
+    const label = record.roster?.label;
+    // Generated copies and numbered lessons already include the class name.
+    const showClass =
+      label && name !== label && !name.startsWith(label + " (") && !name.startsWith(label + " · ");
     const actions = [
       { testId: "lesson-rename", label: "Zmień nazwę", onClick: () => rename(record) },
       { testId: "lesson-archive", label: "Archiwizuj", onClick: () => archive(record) },
@@ -174,6 +178,7 @@ function ActivityLibrary(props: LibraryProps) {
                 type="button"
                 class="lesson-open kl-focus"
                 data-testid="lesson-open"
+                aria-current={current ? "true" : undefined}
                 onClick={() =>
                   record.archived || record.data.stage === "finished"
                     ? inspect(record)
@@ -182,15 +187,12 @@ function ActivityLibrary(props: LibraryProps) {
               >
                 <strong data-testid="lesson-name">{name}</strong>
                 <span>
-                  {[
-                    record.roster?.label !== name && record.roster?.label,
-                    activityProgress(props.tool, record),
-                  ]
+                  {[showClass && label, activityProgress(props.tool, record)]
                     .filter(Boolean)
                     .join(" / ")}
                 </span>
               </button>
-              {current && <small>Teraz otwarte</small>}
+              {current && <small>Otwarte</small>}
               {!record.archived && (
                 <Options id={"lesson-" + record.id} label={"Opcje: " + name} actions={actions} />
               )}

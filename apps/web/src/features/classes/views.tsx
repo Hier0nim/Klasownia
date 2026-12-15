@@ -29,19 +29,7 @@ export function Classes(props: { classes: SavedClass[]; actions: ClassActions })
   const archived = createMemo(() => props.classes.filter((entry) => entry.archived));
   return (
     <div class="stack">
-      <Panel
-        title="Zapisane klasy"
-        action={
-          <Button
-            id="add-class"
-            data-testid="class-add"
-            variant="primary"
-            onClick={props.actions.add}
-          >
-            Dodaj klasę
-          </Button>
-        }
-      >
+      <Panel title="Zapisane klasy">
         <ul class="rows">
           <For each={active()} keyed={(entry) => entry.id}>
             {(entry) => (

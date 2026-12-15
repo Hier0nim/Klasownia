@@ -15,7 +15,7 @@ export class OcenomatPage {
   constructor(page: Page) {
     this.page = page;
     this.board = page.getByTestId("locker-board");
-    this.options = this.board.getByTestId("options-menu");
+    this.options = this.board.getByTestId("options-menu").filter({ visible: true });
     this.switcher = this.board.getByTestId("lesson-switch-ocenomat");
     this.doors = this.board.getByTestId("locker-door");
   }

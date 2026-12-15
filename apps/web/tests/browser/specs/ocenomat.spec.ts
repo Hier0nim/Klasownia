@@ -71,10 +71,30 @@ test("cancelling Ocenomat Back keeps the draft; accepting leaves in one step", a
   await ocenomat.expectClassesRoute();
 });
 
-test("a new locker round clears opened doors only after confirmation", async ({ board }) => {
+test("the phone menu protects unsaved set changes before leaving for classes", async ({
+  board,
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const editor = await board.editCurrentSet();
+  const draft = "Ułamki i procenty";
+  await editor.draftName(draft);
+  const leave = await editor.requestClassesFromMenu();
+  await leave.dismissByEscape();
+  await editor.menu.expectClosedWithTriggerFocused();
+  await board.expectRoute();
+  await editor.expectName(draft);
+  const discard = await editor.requestClassesFromMenu();
+  await discard.confirm();
+  await board.expectClassesRoute();
+});
+
+test("a new locker round clears opened doors only after confirmation", async ({ board, page }) => {
+  await page.setViewportSize({ width: 699, height: 900 });
   await board.expectDoors({ opened: 1, closed: 1 });
   const first = await board.requestRoundByKeyboard();
   await first.expectCancelFocused();
+  await page.setViewportSize({ width: 700, height: 900 });
   await first.dismissByEscape();
   await board.expectOptionsFocused();
   await board.expectDoors({ opened: 1, closed: 1 });

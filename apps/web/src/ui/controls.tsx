@@ -161,7 +161,7 @@ export interface OptionAction {
   testId?: string;
   id?: string;
   label: string;
-  onClick: () => void;
+  onClick: (trigger: HTMLButtonElement) => void;
 }
 
 /** Use a native popover and return focus to its trigger before applying an action. */
@@ -232,7 +232,7 @@ export function Options(props: { id: string; label: string; actions: OptionActio
             onClick={() => {
               if (panel.matches(":popover-open")) panel.hidePopover();
               trigger.focus({ preventScroll: true });
-              action.onClick();
+              action.onClick(trigger);
             }}
           >
             {action.label}
