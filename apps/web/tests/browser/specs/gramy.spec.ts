@@ -17,7 +17,15 @@ test("keeps score controls focused at expiry and saves the corrected score", asy
   await court.confirmCurrentMatch();
   await court.expectPickerFocused();
   await court.startClock();
+  const launcher = await workspace.returnToLauncher();
+  await launcher.expectGame("live");
+  await launcher.launch("gramy");
+  await court.expectClockRunning();
   await gramy.pauseByKeyboard();
+  await gramy.expectPaused();
+  await workspace.returnToLauncher();
+  await launcher.expectGame("paused");
+  await launcher.launch("gramy");
   await gramy.expectPaused();
   await gramy.resumeByKeyboard();
   await court.expectClockRunning();

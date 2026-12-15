@@ -60,6 +60,13 @@
   --kl-error: light-dark(#a33a32, #ffaaa0);
 }
 
+body[data-page="home"] {
+  --kl-canvas: light-dark(#f8f8f5, #181c21);
+  --kl-ink: light-dark(#242e36, #f4f4f3);
+  --kl-radius-control: 12px;
+  --kl-radius-panel: 20px;
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
 }

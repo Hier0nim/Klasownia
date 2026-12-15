@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { Launcher } from "../components/launcher.ts";
 import { ActionHint } from "../components/action-hint.ts";
 import { BackupDialog } from "../components/backup-dialog.ts";
 
@@ -14,6 +15,13 @@ export class WorkspacePage {
   async open(backup?: string) {
     await this.page.goto("/school/");
     if (backup !== undefined) await this.restoreBackup(backup);
+  }
+
+  async returnToLauncher() {
+    await this.page.getByTestId("home-link").click();
+    const launcher = this.page.getByTestId("launcher");
+    await expect(launcher).toBeVisible();
+    return new Launcher(launcher);
   }
 
   async reload() {

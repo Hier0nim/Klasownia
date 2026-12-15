@@ -152,7 +152,13 @@ test("Cyk advances while Gramy is open and keeps its phase after reload", async 
   await workspace.reload();
   await cyk.expectRest(1, 3);
   await cyk.expectReading("00:09");
+  const launcher = await workspace.returnToLauncher();
+  await launcher.expectCountdown("0:09");
+  await launcher.focusTimer();
   await timerClock.advance(2_500);
+  await launcher.expectCountdown("0:07");
+  await launcher.expectTimerFocused();
+  await launcher.launch("cyk");
   await cyk.pause();
   await settings.draftWorkSeconds(3);
   const restart = await cyk.requestResume();
@@ -163,4 +169,13 @@ test("Cyk advances while Gramy is open and keeps its phase after reload", async 
   await confirmedRestart.confirm();
   await cyk.expectRunning();
   await cyk.expectReading("00:03");
+  await workspace.returnToLauncher();
+  await launcher.focusTimer();
+  await timerClock.advance(3_000);
+  await launcher.expectCountdown("0:09");
+  await timerClock.advance(60_000);
+  await launcher.expectIdleTimer();
+  await launcher.expectTimerFocused();
+  await launcher.launch("cyk");
+  await cyk.expectFinished();
 });

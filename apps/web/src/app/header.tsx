@@ -14,22 +14,25 @@ function readTheme(): ThemePreference | null {
   }
 }
 
-/** Draw the Klasownia board logo. */
+/** School bell with ringing lines that follow the current theme. */
 function BrandMark() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect
-        x="3"
-        y="3"
-        width="18"
-        height="14"
-        rx="2"
-        fill="var(--kl-action)"
-        stroke="currentColor"
-        stroke-width="1.8"
-      />
-      <path d="M3 20h11" fill="none" stroke="currentColor" stroke-width="1.8" />
-      <rect x="16.5" y="19" width="4.5" height="2" rx="1" fill="currentColor" />
+    <svg aria-hidden="true" viewBox="0 0 32 32">
+      <g
+        stroke="#29343b"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        fill="none"
+        stroke-width="2.25"
+      >
+        <g transform="rotate(13 16 16)">
+          <circle cx="16" cy="5.5" r="3" fill="#fffdf3" />
+          <circle cx="16" cy="24" r="5" fill="#fb9a79" />
+          <path d="M4 24v-2C10 17 3 6 16 6s6 11 12 16v2Z" fill="#ffda59" />
+          <path d="M11.5 14q0-3 3-4" stroke="#fffdf3" stroke-width="2.4" />
+        </g>
+        <path stroke="currentColor" d="m3 5 3 3m-4 4h3" />
+      </g>
     </svg>
   );
 }

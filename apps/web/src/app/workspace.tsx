@@ -1264,7 +1264,11 @@ function tick() {
   const matchChanged = expireMatchClocks(state.game, time);
   if (cykChanged || matchChanged) void workspace.settleClocks(time).then(recheckStorage);
   setNow(time);
-  if ((currentPage === "gramy" && matchChanged) || (currentPage === "cyk" && cykChanged)) render();
+  if (
+    (currentPage === "gramy" && matchChanged) ||
+    ((currentPage === "cyk" || currentPage === "home") && cykChanged)
+  )
+    render();
 }
 /** Focus the replacement control, its court card, or the main landmark.
  * @param control Previously focused control.
@@ -1297,6 +1301,7 @@ function routeSnapshot(
 ): RouteSnapshot {
   switch (tool) {
     case "home":
+      return { tool, clock: state.timer.clock, stage: state.game.stage };
     case "klasy":
       return { tool };
     case "cyk":
@@ -1498,6 +1503,7 @@ async function navigate(linkHash?: string) {
   if (next === "sklady" && currentPage !== next) teamDestination ??= state.teamDestination;
   if (next !== "sklady" && clearTeamDestination()) save();
   currentPage = next;
+  document.body.dataset.page = next;
   if (board) endBoard(false);
   render();
   window.scrollTo(0, 0);

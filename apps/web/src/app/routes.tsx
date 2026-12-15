@@ -2,32 +2,74 @@ import { Game, type GameCommands } from "../features/gramy/game.tsx";
 import { Timer } from "../features/cyk/timer.tsx";
 import type { createTimerCommands } from "../features/cyk/commands.ts";
 import { render } from "@solidjs/web";
-import { For, createStore, reconcile } from "solid-js";
-import { PageHeading, ToolMark } from "../ui/patterns.tsx";
+import { For, createMemo, createStore, reconcile } from "solid-js";
+import { formatTime, secondsLeft } from "../features/cyk/clock.ts";
+import { Illustration } from "../ui/art.tsx";
+import { PageHeading } from "../ui/patterns.tsx";
 import { tools, type Tool } from "./tools.ts";
 import { Classes, type ClassActions } from "../features/classes/views.tsx";
-import type { SavedClass } from "./workspace-schema.ts";
+import type { Clock, SavedClass, Tournament } from "./workspace-schema.ts";
 import { Division } from "../features/teams/division.tsx";
 import { Picker } from "../features/losik/picker.tsx";
 
-/** Open any tool directly from the launcher. */
-function Launcher() {
-  const keys = Object.keys(tools) as Tool[];
+type HomeSnapshot = { tool: "home"; clock: Clock; stage: Tournament["stage"] };
+
+/** Show accepted activity state without opening a lesson or starting another clock. */
+function Launcher(props: { state: HomeSnapshot; now: () => number }) {
+  const keys: Tool[] = ["losik", "sklady", "gramy", "cyk", "ocenomat", "klasy"];
+  const remaining = createMemo(() => {
+    const clock = props.state.clock;
+    return clock.ends ? secondsLeft(clock, props.now()) : 0;
+  });
   return (
     <>
       <h1 class="kl-title launcher-title" data-testid="launcher-heading">
         Narzędzia
       </h1>
-      <nav class="tool-grid" aria-label="Narzędzia lekcyjne">
+      <nav class="tool-grid" data-testid="launcher" aria-label="Narzędzia lekcyjne">
         <For each={keys}>
           {(key) => {
             const [name, description] = tools[key];
             return (
-              <a class="tile kl-focus" data-testid={"launch-" + key} href={"#/" + key}>
-                <ToolMark class="tool-mark" tool={key} />
+              <a
+                class="tile kl-focus"
+                data-tool={key}
+                data-testid={"launch-" + key}
+                href={"#/" + key}
+              >
+                <Illustration tool={key} />
+                <svg
+                  class="tile-arrow"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14m-6-6 6 6-6 6" />
+                </svg>
                 <span class="tile-body">
                   <strong>{name}</strong>
-                  <small>{description}</small>
+                  {key === "cyk" && remaining() > 0 ? (
+                    <span class="activity-note">
+                      Trwa{" "}
+                      <span data-testid="countdown">
+                        {formatTime(remaining()).replace(/^0/, "")}
+                      </span>
+                    </span>
+                  ) : key === "gramy" && props.state.stage === "live" ? (
+                    <span class="activity-note" data-testid="game-live">
+                      Wróć do gry
+                    </span>
+                  ) : key === "gramy" && props.state.stage === "paused" ? (
+                    <span class="activity-note" data-testid="game-paused">
+                      Gra wstrzymana
+                    </span>
+                  ) : (
+                    <small>{description}</small>
+                  )}
                 </span>
               </a>
             );
@@ -46,7 +88,7 @@ type ActivitySnapshot = Heading &
     | ({ tool: "gramy" } & Omit<Parameters<typeof Game>[0], "commands" | "now">)
     | ({ tool: "cyk" } & Omit<Parameters<typeof Timer>[0], "commands" | "now">)
   );
-export type RouteSnapshot = { tool: "home" } | { tool: "klasy" } | ActivitySnapshot;
+export type RouteSnapshot = HomeSnapshot | { tool: "klasy" } | ActivitySnapshot;
 
 type RouteCallbacks = {
   now: () => number;
@@ -63,7 +105,7 @@ function RouteView(props: { state: RouteSnapshot; callbacks: RouteCallbacks }) {
   const { now, game, timer } = props.callbacks;
   switch (state.tool) {
     case "home":
-      return <Launcher />;
+      return <Launcher state={state} now={now} />;
     case "klasy":
       return <Classes classes={props.callbacks.classList()} actions={props.callbacks.classes} />;
     case "losik":
@@ -83,7 +125,7 @@ function RouteView(props: { state: RouteSnapshot; callbacks: RouteCallbacks }) {
 export function mountRoute(host: HTMLElement, initial: RouteSnapshot, callbacks: RouteCallbacks) {
   const tool = initial.tool;
   const [props, setProps] =
-    initial.tool === "home" || initial.tool === "klasy"
+    initial.tool === "klasy"
       ? ([initial, undefined] as const)
       : createStore<RouteSnapshot>(structuredClone(initial));
   const dispose = render(

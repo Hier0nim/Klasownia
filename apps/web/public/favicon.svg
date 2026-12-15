@@ -1,11 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#1f6f5c" />
-  <path
-    d="M11 8v16M22 8l-8 8 8 8"
-    fill="none"
-    stroke="#f7f4ed"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    stroke-width="2.5"
-  />
+  <g stroke="#29343b" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-width="2.65">
+    <g transform="rotate(13 16 16)">
+      <circle cx="16" cy="24" r="5" fill="#fb9a79" />
+      <path d="M3 23v-2C10 16 3 4 16 4s6 12 13 17v2Z" fill="#ffda59" />
+    </g>
+  </g>
 </svg>

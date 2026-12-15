@@ -10,6 +10,7 @@ import { persistence } from "./browser-storage.ts";
 import { SaveNotice } from "./save-notice.tsx";
 import "../theme/base.css";
 import "./layout.css";
+import "./launcher.css";
 import "../features/ocenomat/ocenomat.css";
 
 /** Mount the shared app shell before connecting existing activity logic. */
