@@ -88,6 +88,7 @@ let requestedFullscreen = false;
 /** Status shown when the browser keeps a projected view inside its window. */
 const boardWindowNotice = "Pełny ekran jest niedostępny. Tablica działa w oknie.";
 let toastTimeout: ReturnType<typeof setTimeout> | undefined;
+let feedbackFrame = 0;
 let dialogAction: DialogAction | null = null;
 let dialogUsesWorkspaceSave = true;
 let dialogCompletion: { message?: string; resetForm?: () => void };
@@ -127,7 +128,18 @@ function reportSave(result: keyof typeof saveNotices) {
   label.toggleAttribute("data-warning", result !== "saved");
   if (result === "damaged" || result === "unavailable") announce(message);
 }
-/** Show a short local confirmation in the status region. */
+/** Leave a blank frame so a repeated result produces a new live region update. */
+function describeResult(message: string) {
+  const feedback = requireId("activity-feedback");
+  cancelAnimationFrame(feedbackFrame);
+  feedback.textContent = "";
+  feedbackFrame = requestAnimationFrame(() => {
+    feedbackFrame = requestAnimationFrame(() => {
+      feedback.textContent = message;
+    });
+  });
+}
+/** Show a warning or a change that needs visible confirmation. */
 function announce(message: string) {
   clearTimeout(toastTimeout);
   status.hidden = false;
@@ -354,7 +366,7 @@ function refreshSource(tool: ActivityTool) {
   if (tool === "losik") updateAttendance(state.picker, participants(tool));
   save();
   render();
-  announce("Odświeżono listę uczestników.");
+  describeResult("Odświeżono listę uczestników.");
 }
 /** Return true if a tool's class has newer roster data. */
 function hasRosterChange(list: Roster) {
@@ -546,12 +558,7 @@ function editClass(key?: string, tool?: ActivityTool) {
       if (!name || !students.length) return "Wpisz nazwę i co najmniej jedno imię.";
       const next = { ...entry, id: entry?.id ?? id(), name, students };
       if (!list || entry) {
-        return saveClassChange(
-          next.id,
-          entry,
-          next,
-          entry ? "Zapisano zmiany." : "Zapisano klasę.",
-        ).then((result) =>
+        return saveClassChange(next.id, entry, next).then((result) =>
           result === "stale"
             ? { message: newerSaveConflict, reload: () => reloadClass(key) }
             : result === "saved"
@@ -568,7 +575,7 @@ function editClass(key?: string, tool?: ActivityTool) {
       return "";
     },
     list && !entry ? "workspace" : "item",
-    list && !entry ? { message: "Zapisano klasę." } : undefined,
+    { message: entry ? "Zapisano zmiany." : "Zapisano klasę." },
   );
 }
 
@@ -580,13 +587,13 @@ async function saveClassChange(
   key: string,
   before: (typeof state.classes)[number] | undefined,
   after: (typeof state.classes)[number] | undefined,
-  success: string,
+  notice?: string,
 ) {
   const result = await workspace.saveClass(key, before, after);
   recheckStorage();
   if (result === "saved") {
     replaceClasses(state.classes);
-    announce(success);
+    if (notice) announce(notice);
   }
   return result;
 }
@@ -766,7 +773,7 @@ function editParticipants(tool: ActivityTool) {
 function drawGroups() {
   if (!drawDivision(state.groups, participants("sklady"))) return;
   commit();
-  announce("Wylosowano składy.");
+  describeResult("Wylosowano składy.");
 }
 /** Update drawn teams after an attendance change without reshuffling their members. */
 function adjustGroupAttendance() {
@@ -823,7 +830,7 @@ function editTeams(forGame = false) {
           }),
         () => {
           dialog.close();
-          announce(forGame ? "Zapisano drużyny." : "Zapisano składy.");
+          describeResult(forGame ? "Zapisano drużyny." : "Zapisano składy.");
         },
       );
     },
@@ -1775,7 +1782,7 @@ async function submitForm(event: SubmitEvent) {
       },
       () => {
         close();
-        if (message) announce(message);
+        if (message) describeResult(message);
       },
     );
   } else if (form.id === "group-form") {

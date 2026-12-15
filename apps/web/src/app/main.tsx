@@ -69,7 +69,14 @@ function App() {
         class="kl-dialog dialog"
         aria-labelledby="dialog-title"
       ></dialog>
-      <div id="status" class="alert" role="status" hidden></div>
+      <div
+        id="activity-feedback"
+        data-testid="activity-feedback"
+        class="sr-only"
+        role="status"
+        aria-atomic="true"
+      />
+      <div id="status" data-testid="workspace-status" class="alert" role="status" hidden />
     </>
   );
 }

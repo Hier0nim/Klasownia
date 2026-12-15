@@ -10,6 +10,18 @@ export class ClassesPage {
     this.page = page;
   }
 
+  private get workspace() {
+    return this.page.getByTestId("workspace-root");
+  }
+
+  private get feedback() {
+    return this.workspace.getByTestId("activity-feedback");
+  }
+
+  private get toast() {
+    return this.workspace.getByTestId("workspace-status");
+  }
+
   private get addButton() {
     return this.page.getByTestId("class-add");
   }
@@ -47,6 +59,21 @@ export class ClassesPage {
   async add(name: string, students: string[]) {
     const editor = await this.startClass();
     await editor.saveClass(name, students);
+  }
+
+  async expectNoSaveFeedback() {
+    await expect(this.feedback).toBeEmpty();
+    await expect(this.toast).toBeHidden();
+  }
+
+  async expectSaveFeedback() {
+    await expect(this.feedback).toMatchAriaSnapshot("- status: /.+/");
+    await expect(this.toast).toBeHidden();
+  }
+
+  async expectArchiveToast() {
+    await expect(this.toast).toBeVisible();
+    await expect(this.toast).toHaveText(/\S/);
   }
 
   async expectClassVisible(name: string) {

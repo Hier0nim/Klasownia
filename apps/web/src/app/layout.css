@@ -442,6 +442,23 @@ main:focus {
   background: var(--kl-raised);
   box-shadow: 0 8px 32px #0002;
 }
+@media (max-width: 699px) {
+  #status {
+    top: 72px;
+    bottom: auto;
+    pointer-events: none;
+  }
+}
+.board #status {
+  top: 8px;
+  bottom: auto;
+  left: 8px;
+  transform: none;
+  max-width: calc(100vw - 180px);
+  padding: 6px 10px;
+  font-size: 0.81rem;
+  pointer-events: none;
+}
 .save-notice {
   display: flex;
   flex-wrap: wrap;

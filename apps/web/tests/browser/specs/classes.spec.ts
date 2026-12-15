@@ -8,6 +8,7 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await classes.open();
   await classes.add("8A", ["Ala", "Bartek"]);
   await classes.expectAddFocused();
+  await classes.expectSaveFeedback();
   const editor = await classes.editByKeyboard("8A");
   await editor.expectNameFocused();
   await editor.saveChangesByKeyboard("8B", ["Ada", "Bartek"]);
@@ -22,6 +23,7 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
 
   await classes.open();
   await classes.archiveByKeyboard("8B");
+  await classes.expectArchiveToast();
   await classes.expectAddFocused();
   await classes.inspectArchiveByKeyboard("8B");
   await classes.expectArchivedRoster(["Ada", "Bartek"]);
@@ -63,6 +65,7 @@ test("a conflicting class can load the newer version without leaving the editor"
 
   await editor.submitDraft();
   await editor.expectSaveConflict();
+  await otherClasses.expectNoSaveFeedback();
   await editor.expectName("Robocza klasa");
   await editor.cancelReload();
   await editor.expectReloadFocused();
