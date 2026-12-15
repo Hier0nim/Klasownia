@@ -28,6 +28,7 @@ import { createAttendance } from "../features/classes/attendance-model.ts";
 import { RosterEditor } from "../features/classes/roster-editor.tsx";
 import { canEditRoster, readRoster, refreshedStudents } from "../features/classes/roster-model.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
+import { quickTeams, replayDraft } from "../features/gramy/draft.ts";
 import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
 import { mountTeamEditor } from "../features/teams/team-editor.tsx";
@@ -57,14 +58,7 @@ import {
   updateDivisionAttendance,
 } from "../features/teams/division-model.ts";
 import { requireId, requireElement } from "../ui/dom.ts";
-import type {
-  LockerSession,
-  Roster,
-  Student,
-  Team,
-  Tournament,
-  Workspace,
-} from "./workspace-schema.ts";
+import type { LockerSession, Roster, Student, Team, Workspace } from "./workspace-schema.ts";
 import type { initialize as initializeOcenomat } from "../features/ocenomat/ocenomat.tsx";
 
 /** Read the text produced by a native form control. @param data Submitted form. @param key Control name. */
@@ -182,7 +176,7 @@ function participants(tool: string, draft = state) {
   const list = source(tool, draft);
   return list.students.filter((student) => !list.excluded.includes(student.id));
 }
-/** Start an independent draft with the tool's current settings. @param key New activity ID. */
+/** Reset game rules, but keep draw and division settings. @param key New activity ID. */
 function freshActivity<K extends ActivityTool>(
   tool: K,
   key: string,
@@ -199,7 +193,7 @@ function freshActivity(
 ): Activity {
   const data =
     tool === "gramy"
-      ? { ...draft.game, teams: [], matches: [], courtChoices: {}, stage: "setup" as const }
+      ? initialGame()
       : tool === "sklady"
         ? { ...draft.groups, teams: [], locked: [] }
         : { ...draft.picker, drawn: [], queue: [], served: [], current: "" };
@@ -332,33 +326,11 @@ function nextActivityName(tool: ActivityTool, roster?: Roster) {
   return name;
 }
 
-/** Games reuse their own snapshot for the same class, including during a replay. */
-function newGameRoster(previous: Roster | undefined, filter?: string) {
-  if (filter === undefined || previous?.classId === filter) return structuredClone(previous);
-  const entry = findClass(filter);
-  return entry && classRoster(entry);
-}
-
-/** Start another lesson without changing the saved class. */
+/** New games use only an explicitly selected class. Draws and divisions can reuse their list. */
 function newActivity(tool: ActivityTool, filter?: string) {
-  const previous = activityRecord(state, tool);
-  const roster =
-    tool === "gramy"
-      ? newGameRoster(previous.roster, filter)
-      : newLessonRoster(state.classes, previous.roster, filter);
+  const previous = tool === "gramy" ? undefined : state.sources[tool];
+  const roster = newLessonRoster(state.classes, previous, filter);
   const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
-  if (
-    tool === "gramy" &&
-    previous.data.stage === "finished" &&
-    (filter === undefined || filter === (previous.roster?.classId || ""))
-  ) {
-    (next.data as Tournament).teams = state.game.teams.map((team) => ({
-      ...team,
-      members: team.members
-        .filter((member) => !member.temporary)
-        .map((member) => ({ ...member, absent: false })),
-    }));
-  }
   switchActivity(tool, next);
   if (dialog.open) dialog.close();
   commit();
@@ -1148,7 +1120,32 @@ const routeCallbacks = {
     },
     editTeams: () => editTeams(true),
     requestTeams: requestGameTeams,
-    newGame: () => newActivity("gramy"),
+    quickMatch() {
+      if (state.game.stage !== "setup" || state.game.teams.length) return;
+      state.game.teams = quickTeams();
+      commit();
+      flush();
+      requireId("game-edit-teams").focus();
+    },
+    newGame() {
+      if (board) endBoard(false);
+      newActivity("gramy");
+      flush();
+      requireId("game-quick").focus();
+    },
+    replay() {
+      if (state.game.stage !== "finished") return;
+      if (board) endBoard(false);
+      const draft = replayDraft(activityRecord(state, "gramy"));
+      switchActivity("gramy", {
+        ...draft,
+        id: id(),
+        name: nextActivityName("gramy", draft.roster),
+      });
+      commit();
+      flush();
+      requireId("game-edit-teams").focus();
+    },
   },
 };
 

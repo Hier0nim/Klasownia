@@ -31,17 +31,61 @@ export class GramyPage {
     await this.page.goto("/school/#/gramy");
   }
 
+  private get settingsToggle() {
+    return this.page.getByTestId("game-meta-toggle");
+  }
+
   async expectSetupVisible() {
-    await expect(this.name).toBeVisible();
+    await expect(this.settingsToggle).toBeVisible();
+  }
+
+  async newGameByKeyboard() {
+    await this.page.getByTestId("game-new").press("Enter");
+    await expect(this.page.getByTestId("game-quick")).toBeFocused();
+  }
+
+  async expectChooser() {
+    await expect(this.name).toBeHidden();
+    await expect(this.page.getByTestId("game-team")).toHaveCount(0);
+    for (const id of ["game-quick", "game-draw-teams", "game-edit-teams"]) {
+      await expect(this.page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+    }
+  }
+
+  async quickMatch(input: "touch" | "keyboard") {
+    const quick = this.page.getByTestId("game-quick");
+    if (input === "touch") await quick.tap();
+    else await quick.press("Enter");
+    await this.expectEditTeamsFocused();
+  }
+
+  async replayByKeyboard() {
+    await this.page.getByTestId("game-replay").press("Enter");
+    await this.expectEditTeamsFocused();
+  }
+
+  async expectSingleMatch(minutes: number) {
+    await expect(this.page.getByTestId("game-team")).toHaveCount(2);
+    await expect(this.courts).toHaveCount(0);
+    await expect(this.page.getByTestId("game-duration")).toHaveCount(0);
+    await expect(this.page.getByTestId("game-minutes")).toHaveValue(String(minutes));
+    await expect(this.page.getByTestId("game-start")).toBeInViewport({ ratio: 1 });
+  }
+
+  async expectScores(home: number, away: number) {
+    const court = this.page.getByTestId("game-court");
+    await expect(court.getByTestId("court-tally")).toHaveText([String(home), String(away)]);
   }
 
   async requestTeams(name: string, classId: string) {
+    await this.settingsToggle.press("Enter");
     await this.name.fill(name);
     await this.classSelect.selectOption(classId);
     await this.page.getByTestId("game-draw-teams").click();
   }
 
   async typeDraftName(name: string) {
+    await this.settingsToggle.press("Enter");
     await this.name.fill("");
     await this.name.pressSequentially(name);
   }
