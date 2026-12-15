@@ -893,6 +893,7 @@ function configureLockerTurns() {
             <select
               class="kl-field"
               id="locker-roster"
+              data-testid="locker-roster"
               name="locker-roster"
               onChange={(event) => setKey(event.currentTarget.value)}
             >
@@ -912,6 +913,7 @@ function configureLockerTurns() {
             <select
               class="kl-field"
               id="locker-turn-mode"
+              data-testid="locker-turn-mode"
               name="locker-turn-mode"
               disabled={!key()}
             >
@@ -924,7 +926,7 @@ function configureLockerTurns() {
             </select>
           </Field>
           <details id="locker-attendance" hidden={!key()}>
-            <summary>Obecność</summary>
+            <summary data-testid="locker-attendance">Obecność</summary>
             <Show when={attendance()} keyed>
               {(choices) => <AttendanceChoices {...choices} />}
             </Show>
@@ -1003,7 +1005,7 @@ function showFullQueue(queue: string[], students: Student[]) {
             <span class="queue-number" aria-hidden="true">
               {index() + 1}
             </span>
-            <span>{names.get(key)}</span>
+            <span data-testid="queue-pupil">{names.get(key)}</span>
             {index() === 0 && <span class="queue-current-label">Teraz</span>}
           </li>
         )}

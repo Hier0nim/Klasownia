@@ -29,7 +29,12 @@ export function PageHeading(props: {
     <header class="page-head" data-testid={"page-heading-" + props.tool}>
       <ToolMark class="app-icon" tool={props.tool} />
       <div class="page-context">
-        <h1 class="kl-title" id={props.headingId} tabindex={props.headingId ? "-1" : undefined}>
+        <h1
+          class="kl-title"
+          id={props.headingId}
+          data-testid="tool-title"
+          tabindex={props.headingId ? "-1" : undefined}
+        >
           {name}
         </h1>
         {props.library ? (

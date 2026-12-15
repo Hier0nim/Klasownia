@@ -31,6 +31,7 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
     <div
       class="lesson-picker-slot"
       id="lesson-picker"
+      data-testid="locker-turns"
       ref={host}
       hidden={!session()?.students.length}
     >
@@ -40,7 +41,14 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
             <ToolMark class="lesson-picker-icon" tool="losik" />
             <div aria-live="polite">
               <div class="draw-result locker-draw-result">
-                <p class="lesson-picker-name draw-winner">
+                <p
+                  class="lesson-picker-name draw-winner"
+                  data-testid={
+                    inQueue() && !current() && session()?.served.length
+                      ? "locker-queue-finished"
+                      : "locker-turn-result"
+                  }
+                >
                   <Show
                     when={current()}
                     fallback={
@@ -61,6 +69,7 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
               <>
                 <Button
                   id="locker-next"
+                  data-testid={queue().length === 1 ? "locker-finish-queue" : "locker-next-person"}
                   variant="primary"
                   title="Zakończ kolej tej osoby"
                   onClick={() => run("next")}
@@ -77,13 +86,19 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
                     Na koniec kolejki
                   </Button>
                 )}
-                <Button id="locker-queue" variant="text" onClick={() => run("queue")}>
+                <Button
+                  id="locker-queue"
+                  data-testid="locker-queue"
+                  variant="text"
+                  onClick={() => run("queue")}
+                >
                   Pokaż kolejkę
                 </Button>
               </>
             ) : (
               <Button
                 id="locker-draw"
+                data-testid={inQueue() ? "locker-draw-queue" : "locker-draw-person"}
                 variant="primary"
                 title={
                   !inQueue() && !remaining()

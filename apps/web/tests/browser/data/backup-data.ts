@@ -1,7 +1,7 @@
 import { createBackup } from "../../../src/app/backup.ts";
 import { initialWorkspace } from "../../../src/app/storage.ts";
 
-export const cabinet = {
+const cabinet = {
   activeId: "fractions",
   machines: [
     {
@@ -46,4 +46,17 @@ export function gameBackup(names: string[]) {
   return lessonBackup((state) => {
     state.game.teams = names.map((name) => ({ name, members: [] }));
   });
+}
+
+/** Two independently editable sets with the same initial tasks. */
+export function twoSetBackup() {
+  return JSON.stringify(
+    createBackup(initialWorkspace(true), {
+      ...cabinet,
+      machines: [
+        ...cabinet.machines,
+        { ...cabinet.machines[0], id: "geometry", name: "Geometria" },
+      ],
+    }),
+  );
 }

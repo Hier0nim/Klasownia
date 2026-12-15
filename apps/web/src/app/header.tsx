@@ -120,7 +120,7 @@ export function Header() {
           <a class="kl-button home-link" data-testid="home-link" data-nav="home" href="#/">
             Narzędzia
           </a>
-          <a class="kl-button" data-nav="klasy" href="#/klasy">
+          <a class="kl-button" data-nav="klasy" data-testid="classes-link" href="#/klasy">
             Moje klasy
           </a>
           <ThemeToggle />

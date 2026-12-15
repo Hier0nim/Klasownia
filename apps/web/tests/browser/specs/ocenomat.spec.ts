@@ -1,0 +1,249 @@
+import { expect } from "@playwright/test";
+import { lessonBackup, twoSetBackup } from "../data/backup-data.ts";
+import { test } from "../fixtures/ocenomat-test.ts";
+
+test("Ocenomat opens the assigned QR and saves opened doors", async ({ board }) => {
+  await board.expectDoors({ opened: 1, closed: 1 });
+  const reveal = await board.revealDoor(2, "keyboard");
+  await reveal.expectTask("Dzielenie", "https://example.org/dzielenie");
+  await reveal.dismissByEscape();
+  await board.expectOpenedDoorFocused(2);
+  await board.reload();
+  await board.expectDoors({ opened: 2, closed: 0 });
+});
+
+test("validates Ocenomat draft fields and preserves edits when leaving is cancelled", async ({
+  board,
+}) => {
+  const editor = await board.editCurrentSet();
+  await editor.addTask();
+  await editor.expectUrlFocused(3);
+  await editor.draftUrl(3, "javascript:alert(1)");
+  await editor.submitDraft();
+  await editor.expectInvalidUrl(3);
+  const url = "example.org/trzecie";
+  await editor.draftUrl(3, url);
+  await editor.cancelLeaving();
+  await editor.expectUrl(3, url);
+  await editor.removeLastTaskAndUndo();
+  await editor.expectUrl(3, url);
+  await editor.saveTaskChangesByKeyboard(3);
+  await board.expectDoors({ opened: 0, closed: 3 });
+});
+
+test("cancelling Ocenomat Back keeps the draft; accepting leaves in one step", async ({
+  workspace,
+  classes,
+  ocenomat,
+}) => {
+  await workspace.open(lessonBackup());
+  await classes.open();
+  await classes.expectClassVisible("7B · przykład");
+  await ocenomat.open();
+  const editor = await ocenomat.editCurrentSet();
+  const original = "https://example.org/dodawanie";
+  await editor.expectUrl(1, original);
+  const firstDraft = "example.org/nowe-zadanie";
+  await editor.draftUrl(1, firstDraft);
+  await editor.expectUrlFocused(1);
+  const back = await editor.requestHistoryBack();
+  await back.trySaveByKeyboard();
+  await back.expectOpen();
+  await back.dismissByEscape();
+  await ocenomat.expectRoute();
+  await editor.expectUrlFocused(1);
+  await editor.expectUrl(1, firstDraft);
+
+  const discard = await editor.requestHistoryBack();
+  await discard.confirm();
+  await ocenomat.expectClassesRoute();
+  await ocenomat.returnByHistoryForward();
+  const reopened = await ocenomat.editCurrentSet();
+  await reopened.expectUrl(1, original);
+  const secondDraft = "example.org/inne-zadanie";
+  await reopened.draftUrl(1, secondDraft);
+  const link = await reopened.requestClasses();
+  await link.dismissByEscape();
+  await reopened.expectClassesLinkFocused();
+  await reopened.expectUrl(1, secondDraft);
+  const leave = await reopened.requestClasses();
+  await leave.confirm();
+  await ocenomat.expectClassesRoute();
+});
+
+test("a new locker round clears opened doors only after confirmation", async ({ board }) => {
+  await board.expectDoors({ opened: 1, closed: 1 });
+  const first = await board.requestRoundByKeyboard();
+  await first.expectCancelFocused();
+  await first.dismissByEscape();
+  await board.expectOptionsFocused();
+  await board.expectDoors({ opened: 1, closed: 1 });
+  const next = await board.requestRoundByKeyboard();
+  await next.confirmByKeyboard();
+  await board.expectDoors({ opened: 0, closed: 2 });
+  await board.expectBoardTitleFocused();
+  await board.reload();
+  await board.expectDoors({ opened: 0, closed: 2 });
+});
+
+test("a locker opened in another tab updates without moving keyboard focus", async ({
+  board,
+  otherBoard,
+}) => {
+  await board.focusClosedDoor(2);
+  await otherBoard.revealDoor(2);
+  await board.expectDoors({ opened: 2, closed: 0 });
+  await board.expectOpenedDoorFocused(2);
+  await board.expectNoReloadPrompt();
+});
+
+test("a newer locker save waits for the current QR reveal to close", async ({
+  board,
+  otherBoard,
+}) => {
+  const reveal = await board.revealDoor(1);
+  await otherBoard.revealDoor(2);
+  await board.expectDoors({ opened: 1, closed: 1 });
+  await reveal.expectTask("Dodawanie", "https://example.org/dodawanie");
+  await reveal.dismissByEscape();
+  await board.expectDoors({ opened: 2, closed: 0 });
+  await board.expectOpenedDoorFocused(1);
+});
+
+test.describe(() => {
+  test.use({ lockerBackup: twoSetBackup() });
+
+  test("two tabs keep their own set selection and can save different sets", async ({
+    board,
+    otherBoard,
+  }) => {
+    await otherBoard.selectSet("Geometria");
+    await board.expectSelectedSet("Ułamki");
+    await otherBoard.expectSelectedSet("Geometria");
+    const fractions = await board.editCurrentSet();
+    await fractions.draftName("Nowe ułamki");
+    const geometry = await otherBoard.editCurrentSet();
+    await geometry.draftName("Nowa geometria");
+    await fractions.submitDraft();
+    await board.expectSelectedSet("Nowe ułamki");
+    await geometry.submitDraft();
+    await otherBoard.expectSelectedSet("Nowa geometria");
+    await otherBoard.reload();
+    await otherBoard.expectSelectedSet("Nowa geometria");
+    await otherBoard.expectEditableSet("Nowe ułamki");
+  });
+});
+
+test("a conflicting set stays editable and can load the newer version in the form", async ({
+  board,
+  otherBoard,
+}) => {
+  const draft = await otherBoard.editCurrentSet();
+  await draft.draftName("Roboczy zestaw");
+  const editor = await board.editCurrentSet();
+  await editor.draftName("Zapisany zestaw");
+  await editor.submitDraft();
+  await board.expectSelectedSet("Zapisany zestaw");
+  await draft.submitDraft();
+  await draft.expectConflict();
+  await otherBoard.expectNoReloadPrompt();
+  await draft.draftName("Roboczy zestaw 2");
+  await draft.trySavingNameByKeyboard();
+  await draft.expectConflict();
+  await otherBoard.expectNoReloadPrompt();
+  await draft.cancelReload();
+  await draft.expectName("Roboczy zestaw 2");
+  await draft.discardAndReload();
+  await draft.expectName("Zapisany zestaw");
+  await otherBoard.expectNoReloadPrompt();
+  await draft.draftName("Poprawiony zestaw");
+  await draft.submitDraft();
+  await otherBoard.expectSelectedSet("Poprawiony zestaw");
+});
+
+test.describe(() => {
+  test.use({ missNotifications: true });
+
+  test("editing from an older board opens the latest set even if the notification was missed", async ({
+    board,
+    otherBoard,
+  }) => {
+    const editor = await board.editCurrentSet();
+    const link = "https://example.org/nowe-zadanie";
+    await editor.draftUrl(1, link);
+    await editor.saveTaskChanges();
+    await board.expectDoors({ opened: 0, closed: 2 });
+    await otherBoard.expectDoors({ opened: 1, closed: 1 });
+    const latest = await otherBoard.editCurrentSet();
+    await latest.expectUrl(1, link);
+  });
+});
+
+test("an idle board picks up a new round without asking to reload", async ({
+  board,
+  otherBoard,
+}) => {
+  await otherBoard.focusClosedDoor(2);
+  await board.startNewRound();
+  await otherBoard.expectDoors({ opened: 0, closed: 2 });
+  await otherBoard.expectNoReloadPrompt();
+  await otherBoard.expectBoardTitleFocused();
+});
+
+test("returning from the set editor picks up a newer round automatically", async ({
+  board,
+  otherBoard,
+}) => {
+  const editor = await otherBoard.editCurrentSet();
+  await board.startNewRound();
+  await board.expectDoors({ opened: 0, closed: 2 });
+  await editor.returnToBoard();
+  await otherBoard.expectDoors({ opened: 0, closed: 2 });
+  await otherBoard.expectNoReloadPrompt();
+});
+
+test("locker turns keep keyboard focus as queue actions change and render pupil names as text", async ({
+  workspace,
+  ocenomat,
+}) => {
+  const pupil = "<b>Ala</b>";
+  await workspace.open(
+    lessonBackup((state) => {
+      state.classes[0].students = [
+        { id: "pupil", name: pupil },
+        { id: "absent", name: "Bartek" },
+      ];
+    }),
+  );
+  await ocenomat.open();
+  const turns = await ocenomat.configureQueue("demo", "Bartek");
+  await turns.drawByKeyboard();
+  await turns.expectLastPupil(pupil);
+  await turns.finishByKeyboard();
+  await turns.expectFinished();
+});
+
+test("a locker opening keeps the pupil queue until its set is deleted", async ({
+  board,
+  classes,
+}) => {
+  const turns = await board.configureQueue("demo");
+  await turns.drawQueue();
+  const queue = await turns.inspectQueue(22);
+  const reveal = await board.revealDoor(2);
+  await reveal.close();
+  await board.reload();
+  expect(await turns.inspectQueue(22)).toEqual(queue);
+
+  const editor = await board.editSavedSet("Ułamki");
+  const deletion = await editor.requestDeletion();
+  await deletion.dismissByEscape();
+  await editor.expectDeleteFocused();
+  const confirmed = await editor.requestDeletion();
+  await confirmed.confirm();
+  await board.expectDeletionNotice();
+  await board.reload();
+  await board.expectEmptyLibrary();
+  await classes.open();
+  await classes.expectClassVisible("7B · przykład");
+});

@@ -15,7 +15,7 @@ export function MachineList(props: {
         const opened = () => machine().round?.boxes.filter((box) => box.opened).length || 0;
         const count = () => machine().tasks.length;
         return (
-          <article class="kl-row set-row">
+          <article class="kl-row set-row" data-testid="set-row">
             <span
               class="set-color"
               style={{ "--set-color": COLORS[machine().color].color }}
@@ -24,9 +24,10 @@ export function MachineList(props: {
             <button
               type="button"
               class="lesson-open kl-focus"
+              data-testid="set-open"
               onClick={() => props.open(machine().id)}
             >
-              <strong>{machine().name}</strong>
+              <strong data-testid="set-name">{machine().name}</strong>
               <span>
                 {opened()
                   ? "Otwarte skrytki: " + opened() + " z " + count()
@@ -38,6 +39,7 @@ export function MachineList(props: {
             <Button
               variant="text"
               aria-label={"Edytuj zestaw " + machine().name}
+              data-testid="set-edit"
               onClick={() => props.edit(machine().id)}
             >
               Edytuj
@@ -111,6 +113,7 @@ export function RevealDialog(props: { task?: RevealedTask; close: () => void }) 
           <>
             <a
               id="task-link"
+              data-testid="locker-task-link"
               class="kl-button kl-button--text"
               href={props.task?.url}
               target="_blank"
@@ -118,15 +121,23 @@ export function RevealDialog(props: { task?: RevealedTask; close: () => void }) 
             >
               Otwórz zadanie
             </a>
-            <Button variant="primary" id="reveal-done" onClick={props.close}>
+            <Button
+              variant="primary"
+              id="reveal-done"
+              data-testid="locker-reveal-close"
+              onClick={props.close}
+            >
               Zamknij
             </Button>
           </>
         }
       >
-        <p id="reveal-name">{props.task?.title}</p>
+        <p id="reveal-name" data-testid="locker-task-name">
+          {props.task?.title}
+        </p>
         <div
           class="qr-container"
+          data-testid="locker-task-qr"
           role="img"
           aria-label={"Kod QR do zadania ze skrytki " + props.task?.number}
           innerHTML={props.task?.qr ?? ""}

@@ -352,11 +352,18 @@ function Editor() {
   return (
     <section
       id="editor-view"
+      data-testid="set-editor"
       class="view editor-view"
       aria-labelledby="editor-title"
       hidden={view() !== "editor"}
     >
-      <Button variant="text" class="back-button" id="editor-back" onClick={goHome}>
+      <Button
+        variant="text"
+        class="back-button"
+        id="editor-back"
+        data-testid="set-editor-back"
+        onClick={goHome}
+      >
         <span aria-hidden="true" class="back-arrow">
           ←
         </span>{" "}
@@ -371,6 +378,7 @@ function Editor() {
             <input
               class="kl-field"
               id="edit-name"
+              data-testid="set-name-input"
               maxlength="45"
               placeholder="np. Klasa 2 - matematyka"
               autocomplete="off"
@@ -415,7 +423,7 @@ function Editor() {
             <For each={tasks()}>{(task, index) => <TaskRow task={task} index={index} />}</For>
           </div>
           <div class="add-task-actions">
-            <Button id="add-task" onClick={addTask}>
+            <Button id="add-task" data-testid="set-task-add" onClick={addTask}>
               <EditorIcon path="M12 5v14M5 12h14" />
               Dodaj zadanie
             </Button>
@@ -460,6 +468,7 @@ function Editor() {
             variant="text"
             class="danger"
             id="delete-machine"
+            data-testid="set-delete"
             aria-disabled={isEditorSaveBlocked() ? "true" : undefined}
             onClick={deleteMachine}
           >
@@ -476,6 +485,7 @@ function Editor() {
             <Button
               hidden={!canReloadDraft()}
               aria-disabled={editorBusy() ? "true" : undefined}
+              data-testid={saveProblem() === "conflict" ? "set-reload-conflict" : "set-reload"}
               onClick={loadEditor}
             >
               Wczytaj nowszy zapis
@@ -484,6 +494,7 @@ function Editor() {
               type="submit"
               variant="primary"
               id="save-machine"
+              data-testid="set-save"
               aria-disabled={isEditorSaveBlocked() ? "true" : undefined}
               aria-describedby={saveProblem() ? "editor-save-warning" : undefined}
             >
@@ -513,6 +524,7 @@ export function Ocenomat() {
       <div id="app-error" class="app-error" role="alert" hidden />
       <section
         class="view library-view"
+        data-testid="set-library"
         aria-labelledby="library-title"
         hidden={view() !== "library"}
       >
@@ -527,7 +539,7 @@ export function Ocenomat() {
           <div id="machine-list" hidden={empty()}>
             <MachineList machines={state().machines} open={openLesson} edit={editSavedSet} />
           </div>
-          <div class="empty-state" hidden={!empty()}>
+          <div class="empty-state" data-testid="set-library-empty" hidden={!empty()}>
             <p class="muted">Dodaj linki do zadań, aby utworzyć skrytki z kodami QR.</p>
             <Button variant="primary" onClick={() => openEditor()}>
               Nowy zestaw
@@ -537,6 +549,7 @@ export function Ocenomat() {
       </section>
       <Editor />
       <section
+        data-testid="locker-board"
         class={["view lesson-view", { few: boxes().length <= 6 }]}
         aria-labelledby="lesson-title"
         hidden={view() !== "lesson"}
@@ -555,7 +568,7 @@ export function Ocenomat() {
         <div class="locker-lesson-bar">
           <div>
             <strong class="board-set-name">{machine()?.name}</strong>
-            <p id="lesson-progress" aria-live="polite">
+            <p id="lesson-progress" data-testid="locker-progress" aria-live="polite">
               Pozostało skrytek: {remaining()} z {boxes().length}
             </p>
           </div>
@@ -563,6 +576,7 @@ export function Ocenomat() {
             <Button
               variant="text"
               id="lesson-losik"
+              data-testid="locker-configure-turns"
               title="Wybierz osoby do kolejki lub losowania"
               onClick={lockerTurnPicker.configure}
             >
@@ -572,8 +586,8 @@ export function Ocenomat() {
               id="lesson-menu"
               label="Opcje zestawu"
               actions={[
-                { label: newLockerRound, onClick: resetRound },
-                { label: "Edytuj zestaw", onClick: editActiveLesson },
+                { testId: "locker-new-round", label: newLockerRound, onClick: resetRound },
+                { testId: "locker-edit-set", label: "Edytuj zestaw", onClick: editActiveLesson },
               ]}
             />
           </div>
@@ -615,7 +629,12 @@ export function Ocenomat() {
           <Button onClick={resetRound}>{newLockerRound}</Button>
         </div>
       </section>
-      <dialog id="sets-dialog" class="kl-dialog dialog" aria-labelledby="sets-title">
+      <dialog
+        id="sets-dialog"
+        data-testid="set-picker"
+        class="kl-dialog dialog"
+        aria-labelledby="sets-title"
+      >
         <div class="dialog-layout">
           <DialogFrame
             id="sets-title"
@@ -645,21 +664,36 @@ export function Ocenomat() {
           </DialogFrame>
         </div>
       </dialog>
-      <dialog id="reveal-dialog" class="reveal-dialog kl-dialog" aria-labelledby="reveal-heading">
+      <dialog
+        id="reveal-dialog"
+        data-testid="locker-reveal"
+        class="reveal-dialog kl-dialog"
+        aria-labelledby="reveal-heading"
+      >
         <RevealDialog task={revealed()} close={() => el("reveal-dialog").close()} />
       </dialog>
-      <dialog id="confirm-dialog" class="small-dialog kl-dialog" aria-labelledby="confirm-title">
+      <dialog
+        id="confirm-dialog"
+        data-testid="set-confirmation"
+        class="small-dialog kl-dialog"
+        aria-labelledby="confirm-title"
+      >
         <div class="dialog-layout">
           <DialogFrame
             id="confirm-title"
             title={confirmation().title}
             actions={
               <>
-                <Button id="confirm-no" onClick={() => settleConfirm(false)}>
+                <Button
+                  id="confirm-no"
+                  data-testid="set-cancel"
+                  onClick={() => settleConfirm(false)}
+                >
                   {confirmation().cancel}
                 </Button>
                 <Button
                   variant={confirmation().danger ? "danger" : "primary"}
+                  data-testid={confirmation().danger ? "set-confirm-discard" : "set-confirm"}
                   onClick={() => settleConfirm(true)}
                 >
                   {confirmation().action}
@@ -671,9 +705,22 @@ export function Ocenomat() {
           </DialogFrame>
         </div>
       </dialog>
-      <div class="alert toast" id="toast" role="status" aria-live="polite" hidden>
+      <div
+        class="alert toast"
+        id="toast"
+        data-testid="set-notification"
+        role="status"
+        aria-live="polite"
+        hidden
+      >
         <span id="toast-text" />
-        <Button variant="text" id="toast-undo" hidden onClick={undoTaskRemoval}>
+        <Button
+          variant="text"
+          id="toast-undo"
+          data-testid="set-task-undo"
+          hidden
+          onClick={undoTaskRemoval}
+        >
           Cofnij
         </Button>
       </div>
@@ -692,12 +739,13 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
     task.title && !(editorDraft().demo && /^Zadanie pokazowe/.test(task.title)),
   );
   return (
-    <div class="task-row">
+    <div class="task-row" data-testid="set-task">
       <div class="task-row-top">
         <label for={urlId()}>Zadanie {number()}</label>
         <Button
           variant="icon"
           class="remove-task"
+          data-testid="set-task-remove"
           data-remove={props.index()}
           aria-label={"Usuń zadanie " + number()}
           title={"Usuń zadanie " + number()}
@@ -710,6 +758,7 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
         class="kl-field"
         id={urlId()}
         type="text"
+        data-testid="set-task-url"
         inputmode="url"
         autocomplete="off"
         autocapitalize="none"
@@ -725,7 +774,7 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
           updateDraftStatus();
         }}
       />
-      <p id={errorId()} class="field-error" hidden />
+      <p id={errorId()} data-testid="set-task-error" class="field-error" hidden />
       <details class="task-title-details" open={titleOpen}>
         <summary>Nazwa zadania (opcjonalnie)</summary>
         <label class="sr-only" for={titleId()}>
