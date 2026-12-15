@@ -12,12 +12,14 @@ export class OcenomatPage {
   private readonly options: Locator;
   private readonly switcher: Locator;
   private readonly doors: Locator;
+  readonly turns: LockerTurns;
 
   constructor(page: Page) {
     this.page = page;
     this.board = page.getByTestId("locker-board");
     this.options = this.board.getByTestId("options-menu").filter({ visible: true });
     this.switcher = this.board.getByTestId("lesson-switch-ocenomat");
+    this.turns = new LockerTurns(this.board.getByTestId("locker-turns"));
     this.doors = this.board.getByTestId("locker-door");
   }
 
@@ -186,6 +188,6 @@ export class OcenomatPage {
     await settings.selectMode("queue");
     if (absent !== undefined) await settings.attendance.markAbsent(absent);
     await settings.attendance.save();
-    return new LockerTurns(this.board.getByTestId("locker-turns"));
+    return this.turns;
   }
 }

@@ -900,7 +900,7 @@ function configureLockerTurns() {
   const session = lockerSession;
   const setId = Object.keys(lockerSessions).find((key) => lockerSessions[key] === session);
   if (!setId) return;
-  const settings = createTurnSettings(session, state.classes, participants("losik"));
+  const settings = createTurnSettings(session, state, participants("losik"));
   openDialog(
     "Kto wybiera skrytkę?",
     () => <TurnSettings settings={settings} />,

@@ -27,7 +27,7 @@ export function TurnSettings(props: { settings: ReturnType<typeof createTurnSett
             <For each={settings.sources}>
               {([key, source]) => (
                 <option value={key} selected={settings.key() === key}>
-                  {source.label}
+                  {source.option ?? source.label}
                 </option>
               )}
             </For>

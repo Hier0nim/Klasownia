@@ -270,7 +270,7 @@ test("locker turns draw only the filtered pupil and the guest added with Enter a
   await workspace.open(searchableLesson());
   await ocenomat.open();
   const settings = await ocenomat.openTurnSettings();
-  await settings.selectLosik();
+  await settings.selectLosik("initial");
   const { attendance } = settings;
   await attendance.toggleMatches();
   await attendance.search("Ada");
@@ -357,4 +357,46 @@ test("a locker opening keeps the pupil queue until its set is deleted", async ({
   await board.expectEmptyLibrary();
   await classes.open();
   await classes.expectClassVisible("7B · przykład");
+});
+
+test("a changed class keeps the saved queue until the teacher refreshes the roster", async ({
+  workspace,
+  ocenomat,
+}) => {
+  await workspace.open(
+    lessonBackup((state) => {
+      const ada = { id: "a", name: "Ada" };
+      const ola = { id: "o", name: "Ola" };
+      const guest = { id: "g", name: "Jan", temporary: true };
+      state.classes[0].students = [{ id: "n", name: "Mira" }, ola, { id: "a", name: "Adela" }];
+      state.lockerSessions = {
+        fractions: {
+          ...state.picker,
+          roundId: "opened",
+          rosterKey: "class:demo",
+          rosterLabel: state.classes[0].name,
+          mode: "queue",
+          roster: [ada, ola],
+          guests: [guest],
+          students: [ada, guest],
+          queue: [guest.id, ada.id],
+        },
+      };
+    }),
+  );
+  await ocenomat.open();
+  const saved = await ocenomat.openTurnSettings();
+  await saved.attendance.expectPresence("Ada", true);
+  await saved.attendance.save();
+  await ocenomat.reload();
+  expect(await ocenomat.turns.inspectQueue(2)).toEqual(["Jan", "Ada"]);
+  const settings = await ocenomat.openTurnSettings();
+  await settings.refreshClass("demo");
+  await settings.attendance.expectPresence("Adela", true);
+  await settings.attendance.expectPresence("Ola", false);
+  await settings.attendance.expectPresence("Mira", true);
+  await settings.expectNoResetWarning();
+  await settings.attendance.save();
+  await ocenomat.reload();
+  expect(await ocenomat.turns.inspectQueue(3)).toEqual(["Jan", "Adela", "Mira"]);
 });

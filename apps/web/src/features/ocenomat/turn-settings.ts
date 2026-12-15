@@ -1,10 +1,11 @@
 import { createSignal } from "solid-js";
-import type { LockerSession, SavedClass, Student } from "../../app/workspace-schema.ts";
+import type { LockerSession, Student, Workspace } from "../../app/workspace-schema.ts";
+import { activityName, activityRecord } from "../activities/model.ts";
 import { createAttendance } from "../classes/attendance-model.ts";
 import { uniqueStudentIds } from "../classes/roster-model.ts";
 import { updateAttendance } from "../losik/turns.ts";
 
-type Source = { label?: string; students: Student[] };
+type Source = { label?: string; students: Student[]; option?: string; refreshOf?: string };
 
 /** Without a full snapshot, the selected subset already includes present guests. */
 function savedRoster(session: LockerSession) {
@@ -14,35 +15,74 @@ function savedRoster(session: LockerSession) {
   return session.students.filter((person) => !guestIds.has(person.id));
 }
 
-/** Keep one attendance draft per source until the settings dialog closes.
- * @param session Saved turns for the open round.
- * @param classes Available classes, including archived ones.
- * @param pupils Present participants in the active Losik lesson.
- */
-export function createTurnSettings(
-  session: LockerSession,
-  classes: SavedClass[],
-  pupils: Student[],
-) {
+/** Ignore property order and unrelated metadata from older backups. */
+function sameRoster(saved: Student[], live: Student[]) {
+  return (
+    saved.length === live.length &&
+    saved.every((person, index) => {
+      const next = live[index];
+      return (
+        person.id === next.id &&
+        person.name === next.name &&
+        person.temporary === next.temporary &&
+        person.absent === next.absent
+      );
+    })
+  );
+}
+
+/** Show a changed source separately so opening the dialog never replaces saved pupils. */
+function rosterChoices(session: LockerSession, state: Workspace, pupils: Student[]) {
   const rosters = new Map<string, Source>();
-  for (const entry of classes) {
+  for (const entry of state.classes) {
     if (!entry.archived && entry.students.length)
       rosters.set("class:" + entry.id, { label: entry.name, students: entry.students });
   }
-  if (pupils.length) rosters.set("losik", { label: "Uczestnicy z Losika", students: pupils });
-  const { rosterKey, roundId } = session;
-  if (rosterKey && !rosters.has(rosterKey)) {
-    rosters.set(rosterKey, {
-      label: session.rosterLabel,
-      students: savedRoster(session),
+  if (pupils.length) {
+    // activityRecord initializes missing indexes. Keep that write out of the workspace.
+    const lesson = activityRecord({ ...state, activities: { ...state.activities } }, "losik");
+    rosters.set("losik:" + lesson.id, {
+      label: "Losik · " + activityName("losik", lesson),
+      students: pupils,
     });
   }
+  const { rosterKey, rosterLabel } = session;
+  if (!rosterKey) return rosters;
+  const live = rosters.get(rosterKey);
+  const students = savedRoster(session);
+  if (live && live.label === rosterLabel && sameRoster(students, live.students)) {
+    rosters.set(rosterKey, { label: rosterLabel, students });
+  } else {
+    rosters.set(rosterKey, {
+      label: rosterLabel,
+      students,
+      option: (rosterLabel ?? live?.label ?? "Uczestnicy") + " (zapisana lista)",
+    });
+    // Only a live class: or losik: key can have a refresh option. Never persist its prefix.
+    if (live)
+      rosters.set("refresh:" + rosterKey, {
+        ...live,
+        option: "Odśwież: " + live.label,
+        refreshOf: rosterKey,
+      });
+  }
+  return rosters;
+}
 
+/** Keep one attendance draft per option until the settings dialog closes.
+ * @param session Saved turns for the open round.
+ * @param state Classes and active lesson in the current workspace.
+ * @param pupils Present participants in the active Losik lesson.
+ */
+export function createTurnSettings(session: LockerSession, state: Workspace, pupils: Student[]) {
+  const rosters = rosterChoices(session, state, pupils);
+  const { rosterKey, roundId } = session;
   const drafts = new Map<string, ReturnType<typeof createAttendance>>();
   const [key, setKey] = createSignal(rosterKey);
   const [mode, setMode] = createSignal(session.mode);
-  const previousGuests = () => (key() && key() === rosterKey ? (session.guests ?? []) : []);
-  const settingsChanged = () => key() !== rosterKey || (!!key() && mode() !== session.mode);
+  const identity = () => rosters.get(key())?.refreshOf ?? key();
+  const previousGuests = () => (key() && identity() === rosterKey ? (session.guests ?? []) : []);
+  const modeChanged = () => !!key() && mode() !== session.mode;
   const hasProgress = session.drawn.length || session.queue.length || session.served.length;
 
   /** A missing source disables turns. A null draft marks repeated IDs in an enabled source. */
@@ -50,21 +90,26 @@ export function createTurnSettings(
     const source = rosters.get(key());
     if (!source) return;
     if (!drafts.has(key())) {
-      const selected = key() === rosterKey ? session.students : source.students;
-      if (key() === rosterKey && !uniqueStudentIds(selected)) return null;
-      drafts.set(
-        key(),
-        createAttendance(
-          [...source.students, ...previousGuests()],
-          new Set(selected.map((person) => person.id)),
-        ),
+      const saved = identity() === rosterKey;
+      if (saved && !uniqueStudentIds(session.students)) return null;
+      const selected = new Set(
+        (saved ? session.students : source.students).map((person) => person.id),
       );
+      if (source.refreshOf) {
+        const previous = savedRoster(session);
+        if (!uniqueStudentIds([...previous, ...previousGuests()])) return null;
+        const known = new Set(previous.map((person) => person.id));
+        for (const pupil of source.students) if (!known.has(pupil.id)) selected.add(pupil.id);
+      }
+      drafts.set(key(), createAttendance([...source.students, ...previousGuests()], selected));
     }
     return drafts.get(key());
   }
 
   function changed() {
-    return settingsChanged() || [...drafts.values()].some((draft) => draft?.changed());
+    return (
+      key() !== rosterKey || modeChanged() || [...drafts.values()].some((draft) => draft?.changed())
+    );
   }
 
   /** Apply only the selected source to the cloned proposal, never the live round. */
@@ -82,11 +127,11 @@ export function createTurnSettings(
         : [];
     if (key() && !students.length) return "Zaznacz co najmniej jedną osobę albo wyłącz losowanie.";
     const nextMode = key() ? mode() : target.mode;
-    if (key() !== target.rosterKey || nextMode !== target.mode) {
+    if (identity() !== target.rosterKey || nextMode !== target.mode) {
       Object.assign(target, { drawn: [], queue: [], served: [], current: "" });
     } else updateAttendance(target, students);
     Object.assign(target, {
-      rosterKey: key(),
+      rosterKey: identity(),
       rosterLabel: source?.label,
       roster: source?.students,
       guests: [...previousGuests(), ...added],
@@ -105,6 +150,6 @@ export function createTurnSettings(
     attendance,
     changed,
     apply,
-    warnReset: () => Boolean(hasProgress && settingsChanged()),
+    warnReset: () => Boolean(hasProgress && (identity() !== rosterKey || modeChanged())),
   };
 }

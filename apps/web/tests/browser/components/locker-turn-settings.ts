@@ -14,8 +14,16 @@ export class LockerTurnSettings {
     await this.root.getByTestId("locker-roster").selectOption(`class:${id}`);
   }
 
-  async selectLosik() {
-    await this.root.getByTestId("locker-roster").selectOption("losik");
+  async selectLosik(id: string) {
+    await this.root.getByTestId("locker-roster").selectOption(`losik:${id}`);
+  }
+
+  async refreshClass(id: string) {
+    await this.root.getByTestId("locker-roster").selectOption(`refresh:class:${id}`);
+  }
+
+  async expectNoResetWarning() {
+    await expect(this.root.getByTestId("locker-reset-warning")).toHaveCount(0);
   }
 
   async selectMode(mode: "single" | "queue") {
