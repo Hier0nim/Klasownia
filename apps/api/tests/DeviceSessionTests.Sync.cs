@@ -350,7 +350,7 @@ public sealed partial class DeviceSessionTests
     }
 
     [Fact]
-    public async Task MutationRequiresExplicitBaselineGenerationAndExactlyOneChangeAsync()
+    public async Task MutationRequiresExplicitBaselineGenerationAndDistinctChangesAsync()
     {
         var id = await CreateWorkspaceAsync();
         using var client = await SyncClientAsync(id);
@@ -360,7 +360,11 @@ public sealed partial class DeviceSessionTests
             new { save.WorkspaceId, save.MutationId, save.Changes, save.Generation },
             new { save.WorkspaceId, save.MutationId, save.Changes, save.BaseCursor },
             save with { Changes = [] },
-            save with { Changes = [save.Changes[0], Replace(id, "index").Changes[0]] },
+            save with { Changes = [save.Changes[0], save.Changes[0]] },
+            save with { Changes = [save.Changes[0], new("index", 0, 1, "not-json")] },
+            Batch(id, 0, save.Changes[0], new Removal("timer", 1)),
+            Batch(id, 0, new Removal("timer", 0)),
+            Batch(id, 0, new { Key = "timer", ExpectedRevision = 1, Version = 1, Contents = "{}", Deleted = true }),
             save with { Changes = [null!] },
         })
         {
@@ -393,5 +397,10 @@ public sealed partial class DeviceSessionTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, overQuota.StatusCode);
         var replacement = await SyncJsonAsync(client.PostAsJsonAsync(Mutations, Replace(id, "timer", text, 1), Token));
         Assert.Equal(2, replacement.GetProperty("cursor").GetInt64());
+        var exchange = Batch(id, 2, new Edit("index", 0, 1, text), new Removal("locker:0", 1));
+        var result = await SyncJsonAsync(client.PostAsJsonAsync(Mutations, exchange, Token));
+        Assert.Equal(3, result.GetProperty("cursor").GetInt64());
+        using var tooMuch = await client.PostAsJsonAsync(Mutations, Replace(id, "class:another"), Token);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooMuch.StatusCode);
     }
 }

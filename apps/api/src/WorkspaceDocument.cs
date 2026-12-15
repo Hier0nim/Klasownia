@@ -16,6 +16,7 @@ internal sealed class WorkspaceDocument
     public string Key { get; private init; } = null!;
     public int Version { get; private init; } = 1;
     public long Revision { get; private init; }
+    public DateTime? DeletedUtc { get; private init; }
 
     public byte[] Nonce { get; private init; } = [];
     public byte[] Tag { get; private init; } = [];
@@ -42,6 +43,15 @@ internal sealed class WorkspaceDocument
         Ciphertext = new byte[plaintext.Length];
         cipher.Encrypt(Nonce, plaintext, Ciphertext, Tag, AssociatedData());
     }
+
+    /// <summary>Replace a live row with a revision marker, retaining none of the encrypted payload.</summary>
+    public static WorkspaceDocument Tombstone(Workspace workspace, string key, DateTime deletedUtc) => new()
+    {
+        WorkspaceId = workspace.Id,
+        Key = key,
+        Revision = workspace.Cursor,
+        DeletedUtc = deletedUtc,
+    };
 
     public byte[] Read(Workspace workspace, IDataProtectionProvider provider)
     {

@@ -13,7 +13,7 @@ internal static class SyncEndpoints
 {
     private const int DocumentLimit = 5 * 1024 * 1024;
     private const int WorkspaceLimit = 100 * 1024 * 1024;
-    // Each UTF-8 byte can take six bytes in the outer JSON string (\uXXXX).
+    // Bound the entire batch, allowing even one maximally escaped 5 MiB document (\uXXXX).
     private const int RequestLimit = 6 * DocumentLimit + 4096;
 
     public static void MapSyncEndpoints(this WebApplication app)
@@ -96,16 +96,17 @@ internal static class SyncEndpoints
         {
             return invalid;
         }
-        var documents = new List<ReadDocument>();
-        var rows = db.Documents.AsNoTracking().Where(d => d.WorkspaceId == workspace.Id && d.Revision > (after ?? 0));
+        var documents = new List<object>();
+        var rows = db.Documents.AsNoTracking().Where(d => d.WorkspaceId == workspace.Id);
+        rows = after is long cursor ? rows.Where(d => d.Revision > cursor) : rows.Where(d => d.DeletedUtc == null);
         await foreach (var row in rows.AsAsyncEnumerable().WithCancellation(cancellationToken))
         {
-            documents.Add(new(row.Key, row.Version, row.Revision, Encoding.UTF8.GetString(row.Read(workspace, keys))));
+            documents.Add(row.DeletedUtc.HasValue
+                ? new { row.Key, row.Revision, Deleted = true }
+                : new { row.Key, row.Version, row.Revision, Contents = Encoding.UTF8.GetString(row.Read(workspace, keys)) });
         }
         return Results.Ok(new { workspaceId, generation, workspace.Cursor, documents });
     }
-
-    private sealed record ReadDocument(string Key, int Version, long Revision, string Contents);
 
     private static async Task<IResult> MutateAsync(HttpRequest request, KlasowniaDbContext db, DeviceSessions sessions,
         IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
@@ -125,7 +126,7 @@ internal static class SyncEndpoints
             limit.MaxRequestBodySize = RequestLimit;
         }
         Mutation? input;
-        byte[] contents;
+        var contents = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         try
         {
             input = await request.ReadFromJsonAsync<Mutation>(Mutation.JsonOptions, cancellationToken);
@@ -133,15 +134,22 @@ internal static class SyncEndpoints
             {
                 return Results.BadRequest();
             }
-            var text = input.Changes[0].Contents;
-            if (Encoding.UTF8.GetByteCount(text) > DocumentLimit)
+            foreach (var change in input.Changes)
             {
-                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
-            }
-            contents = Encoding.UTF8.GetBytes(text);
-            if (!Mutation.ValidContents(contents))
-            {
-                return Results.BadRequest();
+                if (change.Contents is not { } text)
+                {
+                    continue;
+                }
+                if (Encoding.UTF8.GetByteCount(text) > DocumentLimit)
+                {
+                    return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                }
+                var bytes = Encoding.UTF8.GetBytes(text);
+                if (!Mutation.ValidContents(bytes))
+                {
+                    return Results.BadRequest();
+                }
+                contents.Add(change.Key, bytes);
             }
         }
         catch (JsonException)
@@ -152,11 +160,11 @@ internal static class SyncEndpoints
         return await CommitAsync(input, contents, db, sessions, keys, clock, cancellationToken);
     }
 
-    private static async Task<IResult> CommitAsync(Mutation input, byte[] contents, KlasowniaDbContext db,
-        DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
+    private static async Task<IResult> CommitAsync(Mutation input, Dictionary<string, byte[]> contents,
+        KlasowniaDbContext db, DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock,
+        CancellationToken cancellationToken)
     {
-        // Hash the typed input, not transport whitespace or JSON field order.
-        var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(input));
+        var hash = input.Hash();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var workspace = await CurrentAsync(db, sessions, cancellationToken);
         if (workspace is null)
@@ -180,23 +188,30 @@ internal static class SyncEndpoints
         {
             return invalid;
         }
-        var change = input.Changes[0];
+        var changedKeys = input.Changes.Select(c => c.Key).ToArray();
         var documents = db.Documents.Where(d => d.WorkspaceId == id);
-        var revision = await documents.Where(d => d.Key == change.Key).Select(d => d.Revision)
-            .SingleOrDefaultAsync(cancellationToken);
-        if (revision != change.ExpectedRevision)
+        var current = await documents.Where(d => changedKeys.Contains(d.Key))
+            .Select(d => new { d.Key, d.Revision, Deleted = d.DeletedUtc != null })
+            .ToDictionaryAsync(d => d.Key, StringComparer.Ordinal, cancellationToken);
+        var conflicts = new List<Conflict>();
+        foreach (var change in input.Changes)
         {
-            return Results.Conflict(new
+            current.TryGetValue(change.Key, out var row);
+            var revision = row?.Revision ?? 0;
+            var deleted = row?.Deleted ?? false;
+            if (revision != change.ExpectedRevision || (change.Deleted && deleted))
             {
-                Code = "revisionConflict",
-                workspace.Generation,
-                Conflicts = new[] { new { change.Key, revision, Deleted = false } },
-            });
+                conflicts.Add(new(change.Key, revision, deleted));
+            }
+        }
+        if (conflicts.Count > 0)
+        {
+            return Results.Conflict(new { Code = "revisionConflict", workspace.Generation, conflicts });
         }
         // GCM stores the tag separately, so ciphertext length equals the UTF-8 payload size.
-        var otherBytes = await documents.Where(d => d.Key != change.Key)
+        var otherBytes = await documents.Where(d => d.DeletedUtc == null && !changedKeys.Contains(d.Key))
             .SumAsync(d => (long)d.Ciphertext.Length, cancellationToken);
-        if (otherBytes + contents.Length > WorkspaceLimit)
+        if (otherBytes + contents.Values.Sum(bytes => bytes.LongLength) > WorkspaceLimit)
         {
             return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
         }
@@ -205,14 +220,20 @@ internal static class SyncEndpoints
             return Results.Conflict(new { Code = "cursorExhausted" });
         }
         workspace.Cursor++;
-        var replacement = new WorkspaceDocument(workspace, keys, change.Key, contents);
-        db.Entry(replacement).State = revision == 0 ? EntityState.Added : EntityState.Modified;
+        var now = clock.GetUtcNow().UtcDateTime;
+        foreach (var change in input.Changes)
+        {
+            var replacement = change.Deleted
+                ? WorkspaceDocument.Tombstone(workspace, change.Key, now)
+                : new WorkspaceDocument(workspace, keys, change.Key, contents[change.Key]);
+            db.Entry(replacement).State = current.ContainsKey(change.Key) ? EntityState.Modified : EntityState.Added;
+        }
         db.MutationReceipts.Add(new MutationReceipt
         {
             WorkspaceId = id,
             MutationId = input.MutationId,
             Cursor = workspace.Cursor,
-            CommittedUtc = clock.GetUtcNow().UtcDateTime,
+            CommittedUtc = now,
             ProtectedHash = protector.Protect(hash),
         });
         await db.SaveChangesAsync(cancellationToken);
@@ -220,11 +241,13 @@ internal static class SyncEndpoints
         return Accepted(input, workspace.Cursor);
     }
 
+    private sealed record Conflict(string Key, long Revision, bool Deleted);
+
     private static IResult Accepted(Mutation input, long cursor) => Results.Ok(new
     {
         input.MutationId,
         input.Generation,
         cursor,
-        Revisions = new[] { new { input.Changes[0].Key, Revision = cursor } },
+        Revisions = input.Changes.Select(change => new { change.Key, Revision = cursor }),
     });
 }

@@ -189,6 +189,9 @@ namespace Klasownia.Api.Migrations
                         .IsRequired()
                         .HasColumnType("BLOB");
 
+                    b.Property<DateTime?>("DeletedUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<byte[]>("Nonce")
                         .IsRequired()
                         .HasColumnType("BLOB");
