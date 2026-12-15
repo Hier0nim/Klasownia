@@ -1,7 +1,7 @@
 import { For, Show, createSignal, flush } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
 import { trackDraft } from "../../ui/dismiss.ts";
-import { Button, DialogFrame, Options } from "../../ui/controls.tsx";
+import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
 import {
   activityLabels,
   activityName,
@@ -24,6 +24,9 @@ interface LibraryProps {
   live: () => boolean;
   canCopy: () => boolean;
   close: () => void;
+  /** Null while saving, an error on failure, otherwise empty. */
+  creationStatus: () => string | null;
+  resetCreation: () => void;
   create: (classId?: string) => void;
   copy: () => void;
   open: (record: Activity) => void;
@@ -89,10 +92,12 @@ function ActivityLibrary(props: LibraryProps) {
 
   /** Refresh row summaries after a local edit. */
   function refresh() {
+    props.resetCreation();
     setRecords(props.records());
   }
 
   function rename(record: Activity) {
+    props.resetCreation();
     setEditing(record.id);
     flush();
     trackDraft(nameInput.form!);
@@ -238,6 +243,14 @@ function ActivityLibrary(props: LibraryProps) {
             title={labels.title}
             actions={
               <>
+                {props.creationStatus() === null && (
+                  <span role="status" data-testid="lesson-saving">
+                    Zapisywanie…
+                  </span>
+                )}
+                {props.creationStatus() && (
+                  <FormMessage id="lesson-save-message" message={props.creationStatus() ?? ""} />
+                )}
                 <Button data-testid="lesson-close" onClick={props.close}>
                   Zamknij
                 </Button>

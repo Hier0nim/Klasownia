@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
 import { lessonBackup, oneOffBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
@@ -129,6 +129,36 @@ test("a new Losik draw uses today's class and reopening the old draw restores it
   expect(next?.data).toEqual({ mode: "single", current: "", drawn: [], queue: [], served: [] });
 });
 
+test("Losik keeps the current draw when creation fails and saves only the retry", async ({
+  page,
+  workspace,
+  losik,
+}) => {
+  await workspace.open(
+    lessonBackup((state) => {
+      state.classes[0].name = "8A";
+      state.sources.losik.label = "7A";
+      const winner = state.sources.losik.students[0];
+      winner.name = "Kaja";
+      state.picker.current = winner.id;
+      state.picker.drawn = [winner.id];
+    }),
+  );
+  await losik.open();
+  const library = await losik.openLibraryByKeyboard();
+  await abortNextSave(page);
+  await library.requestCreation();
+  await library.expectCreationFailed();
+  await library.expectCurrent("7A");
+  await losik.expectWinner("Kaja");
+  await library.create();
+  await workspace.reload();
+  const history = await losik.openLibraryByKeyboard();
+  await history.expectLessons(["8A", "7A"]);
+  await history.expectCurrent("8A");
+  await losik.expectNoWinner();
+});
+
 test("Składy copies a division intact but starts a new one-off lesson without attendance or teams", async ({
   workspace,
   sklady,
@@ -168,3 +198,18 @@ test("Składy copies a division intact but starts a new one-off lesson without a
   await previous.openLesson("Próba 2");
   await sklady.expectSavedDraw(teams);
 });
+
+/** Abort one IndexedDB write after the revision request succeeds but before commit. */
+async function abortNextSave(page: Page) {
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (this.name === "snapshots" && key === "revision") {
+        IDBObjectStore.prototype.put = put;
+        request.addEventListener("success", () => this.transaction.abort());
+      }
+      return request;
+    };
+  });
+}

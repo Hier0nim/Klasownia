@@ -31,8 +31,19 @@ export class LessonLibrary {
     await expect(this.row(name).getByTestId("lesson-open")).toHaveAttribute("aria-current", "true");
   }
 
-  async create() {
+  async requestCreation() {
     await this.root.getByTestId("lesson-create").press("Enter");
+  }
+
+  async expectCreationFailed() {
+    const message = this.root.getByTestId("form-message");
+    await expect(message).toBeVisible();
+    await expect(message).not.toBeEmpty();
+    await expect(this.root.getByTestId("lesson-create")).toBeFocused();
+  }
+
+  async create() {
+    await this.requestCreation();
     await expect(this.root).toBeHidden();
   }
 

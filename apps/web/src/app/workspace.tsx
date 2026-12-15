@@ -27,6 +27,7 @@ import { Attendance } from "../features/classes/attendance.tsx";
 import { createAttendance } from "../features/classes/attendance-model.ts";
 import { RosterEditor } from "../features/classes/roster-editor.tsx";
 import { canEditRoster, readRoster, refreshedStudents } from "../features/classes/roster-model.ts";
+import { updateTimer } from "../features/cyk/timing.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
 import { quickTeams, replayDraft } from "../features/gramy/draft.ts";
 import { createGameCommands } from "../features/gramy/commands.tsx";
@@ -101,7 +102,7 @@ let dialogCompletion: {
   resetForm?: () => void;
   focusAfterSave?: string;
 };
-let submittingForm: HTMLFormElement | null = null;
+let submittingForm: HTMLElement | null = null;
 const [dialogMessage, setDialogMessage] = createSignal("");
 const [dialogProblem, setDialogProblem] = createSignal<DialogProblem>();
 const [confirmingReload, setConfirmingReload] = createSignal(false);
@@ -249,6 +250,39 @@ function prepareDialog() {
 /** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
 function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
   const index = () => activityIndex(state, tool);
+  const [creationStatus, setCreationStatus] = createSignal<string | null>("");
+
+  /** Keep the existing lesson visible until the new selection and its history commit. */
+  async function saveLesson(next: Activity) {
+    if (submittingForm) return;
+    const owner = requireElement(".dialog-layout", dialog);
+    setCreationStatus(null);
+    const result = await whileSubmitting(owner, async () => {
+      // A queued class or settings edit can replace parts of state when it commits.
+      if (persistence.hasPendingWrite() && (await persistence.hasNewerSave())) return "stale";
+      if (!dialog.open || !dialog.contains(owner)) return;
+      const draft = structuredClone(state);
+      switchActivity(tool, next, draft);
+      return workspace.saveProposal(draft);
+    });
+    if (!result) return;
+    if (result === "saved") {
+      // A tick during the write already queued clock settlement and played any cue.
+      updateTimer(state.timer, now());
+      expireMatchClocks(state.game, now());
+      publishSavedWorkspace(persistence.cabinet.state);
+      if (dialog.contains(owner)) dialog.close();
+      return;
+    }
+    setCreationStatus(
+      result === "stale"
+        ? newerSaveConflict + " Zamknij okno, aby sprawdzić nowszy zapis."
+        : result === "unavailable"
+          ? formSaveFailed
+          : saveNotices[result],
+    );
+  }
+
   prepareDialog();
   disposeDialog = mountLibrary(dialog, {
     tool,
@@ -259,7 +293,9 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
     live: () => tool === "gramy" && state.game.stage === "live",
     canCopy: () => tool === "sklady" && state.groups.teams.length > 0,
     close: () => requestDismiss(dialog),
-    create: (filter) => newActivity(tool, filter),
+    creationStatus,
+    resetCreation: () => setCreationStatus(""),
+    create: (filter) => newActivity(tool, filter, saveLesson),
     copy() {
       if (tool !== "sklady") return;
       const current = activityRecord(state, "sklady");
@@ -270,9 +306,7 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       let name = base;
       let number = 2;
       while (names.has(name)) name = base + " " + number++;
-      switchActivity(tool, copyDivision(current, id(), name));
-      dialog.close();
-      commit();
+      void saveLesson(copyDivision(current, id(), name));
     },
     open(record) {
       const changed = switchActivity(tool, record);
@@ -327,10 +361,11 @@ function nextActivityName(tool: ActivityTool, roster?: Roster) {
 }
 
 /** New games use only an explicitly selected class. Draws and divisions can reuse their list. */
-function newActivity(tool: ActivityTool, filter?: string) {
+function newActivity(tool: ActivityTool, filter?: string, saveLesson?: (next: Activity) => void) {
   const previous = tool === "gramy" ? undefined : state.sources[tool];
   const roster = newLessonRoster(state.classes, previous, filter);
   const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
+  if (tool !== "gramy" && saveLesson) return saveLesson(next);
   switchActivity(tool, next);
   if (dialog.open) dialog.close();
   commit();
@@ -1641,7 +1676,7 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
   }
 }
 /** Keep the form and focus intact while an async action is running. */
-async function whileSubmitting<T>(form: HTMLFormElement, action: () => Promise<T>) {
+async function whileSubmitting<T>(form: HTMLElement, action: () => Promise<T>) {
   const focused = activeControl();
   submittingForm = form;
   dialog.inert = true;
