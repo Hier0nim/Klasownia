@@ -1,9 +1,13 @@
-import { For, createMemo } from "solid-js";
+import { For, createMemo, createSignal } from "solid-js";
 import { Button, Options } from "../../ui/controls.tsx";
 import { Panel, Field } from "../../ui/patterns.tsx";
 import { tools } from "../../app/tools.ts";
 import type { Roster as LessonRoster, SavedClass } from "../../app/workspace-schema.ts";
 import type { ActivityTool } from "../activities/model.ts";
+import { Icon } from "../../ui/icon.tsx";
+import { Illustration } from "../../ui/art.tsx";
+import { selectClasses } from "./directory.ts";
+import "./directory.css";
 import "./roster.css";
 
 const polishCount = new Intl.PluralRules("pl");
@@ -24,94 +28,151 @@ export interface ClassActions {
   launch: (id: string, tool: ActivityTool) => void;
 }
 
-/** Show active and archived class lists separately. */
+/** Show editable classes and read-only archives. @param props Saved lists and their actions. */
 export function Classes(props: { classes: SavedClass[]; actions: ClassActions }) {
-  const active = createMemo(() => props.classes.filter((entry) => !entry.archived));
-  const archived = createMemo(() => props.classes.filter((entry) => entry.archived));
+  // Reset the filter only when a published class list replaces the previous one.
+  const [query, setQuery] = createSignal(() => {
+    props.classes;
+    return "";
+  });
+  const directory = createMemo(() => selectClasses(props.classes, query()));
+  let search!: HTMLInputElement;
   return (
-    <div class="stack">
-      <Panel title="Zapisane klasy">
-        <ul class="rows">
-          <For each={active()} keyed={(entry) => entry.id}>
+    <div class="class-directory">
+      {directory().searchable && (
+        <label class="class-search">
+          <Icon name="search" />
+          <input
+            ref={search}
+            data-testid="class-search"
+            type="search"
+            class="kl-field"
+            aria-label="Szukaj klasy lub ucznia"
+            placeholder="Szukaj klasy lub ucznia"
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+          />
+        </label>
+      )}
+      {!directory().active.length && !directory().archived.length && (
+        <div class="class-empty" role="status">
+          {props.classes.length ? (
+            <>
+              <strong>Nie znaleziono klasy</strong>
+              <Button
+                data-testid="class-search-clear"
+                onClick={() => {
+                  setQuery("");
+                  search.focus();
+                }}
+              >
+                Wyczyść wyszukiwanie
+              </Button>
+            </>
+          ) : (
+            <>
+              <Illustration tool="klasy" />
+              <p>Wpisz lub wklej listę uczniów. Użyjesz jej w Losiku, Składach i Gramy.</p>
+              <Button data-testid="class-add-first" variant="primary" onClick={props.actions.add}>
+                <Icon name="plus" />
+                Dodaj pierwszą klasę
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {!!directory().active.length && (
+        <ul class="class-list" aria-label="Aktywne klasy">
+          <For each={directory().active} keyed={(entry) => entry.id}>
             {(entry) => (
-              <li class="kl-row library-row" data-testid="class-row">
-                <div class="row-summary">
-                  <strong data-testid="class-name">{entry().name}</strong>
-                  <p class="muted">{personCount(entry().students.length)}</p>
-                </div>
-                <div class="kl-actions">
+              <li class="class-row" data-testid="class-row">
+                <button
+                  type="button"
+                  class="class-summary kl-focus"
+                  data-testid="class-summary"
+                  aria-label={
+                    entry().name + " " + personCount(entry().students.length) + ", edytuj klasę"
+                  }
+                  onClick={() => props.actions.edit(entry().id)}
+                >
+                  <strong data-testid="class-name">
+                    {entry().name}
+                    <Icon name="edit" />
+                  </strong>
+                  <span>{personCount(entry().students.length)}</span>
+                </button>
+                <div class="class-tools">
                   <For each={["losik", "sklady", "gramy"] as const}>
                     {(tool) => (
                       <Button
                         data-testid={"class-launch-" + tool}
+                        style={{ "--paint": "var(--kl-paint-" + tools[tool][2] + ")" }}
                         onClick={() => props.actions.launch(entry().id, tool)}
                         aria-label={"Otwórz " + tools[tool][0] + " dla klasy " + entry().name}
                       >
+                        <Illustration tool={tool} />
                         {tools[tool][0]}
                       </Button>
                     )}
                   </For>
-                  <Options
-                    id={"class-" + entry().id}
-                    label={"Opcje klasy: " + entry().name}
-                    actions={[
-                      {
-                        testId: "class-edit",
-                        label: "Edytuj klasę",
-                        onClick: () => props.actions.edit(entry().id),
-                      },
-                      {
-                        testId: "class-archive",
-                        label: "Archiwizuj klasę",
-                        onClick: () => props.actions.toggleArchive(entry().id),
-                      },
-                    ]}
-                  />
                 </div>
+                <Options
+                  id={"class-" + entry().id}
+                  label={"Opcje klasy: " + entry().name}
+                  actions={[
+                    {
+                      testId: "class-edit",
+                      label: "Edytuj klasę",
+                      onClick: () => props.actions.edit(entry().id),
+                    },
+                    {
+                      testId: "class-archive",
+                      label: "Archiwizuj klasę",
+                      onClick: () => props.actions.toggleArchive(entry().id),
+                    },
+                  ]}
+                />
               </li>
             )}
           </For>
         </ul>
-        {!active().length && (
-          <p class="muted">Dodaj klasę, aby korzystać z jej listy w różnych narzędziach.</p>
-        )}
-      </Panel>
-      {!!archived().length && (
-        <Panel title="Archiwum">
-          <ul class="rows">
-            <For each={archived()} keyed={(entry) => entry.id}>
+      )}
+      {!!directory().archived.length && (
+        <section class="class-archive">
+          <h2>Archiwum ({directory().archived.length})</h2>
+          <ul class="class-list">
+            <For each={directory().archived} keyed={(entry) => entry.id}>
               {(entry) => (
-                <li class="kl-row" data-testid="class-row">
+                <li class="class-row" data-testid="class-row">
                   <button
                     type="button"
-                    class="lesson-open"
+                    class="class-summary kl-focus"
                     data-testid="class-details"
                     onClick={() => props.actions.inspect(entry().id)}
                   >
                     <strong data-testid="class-name">{entry().name}</strong>
                     <span>{personCount(entry().students.length)}</span>
                   </button>
-                  <div class="kl-actions">
-                    <Button
-                      onClick={() => props.actions.toggleArchive(entry().id)}
-                      aria-label={"Przywróć klasę " + entry().name}
-                      data-testid="class-restore"
-                    >
-                      Przywróć
-                    </Button>
-                    <Button
-                      variant="text"
-                      onClick={() => props.actions.remove(entry().id)}
-                      data-testid="class-delete"
-                    >
-                      Usuń
-                    </Button>
-                  </div>
+                  <Button
+                    onClick={() => props.actions.toggleArchive(entry().id)}
+                    data-testid="class-restore"
+                    aria-label={"Przywróć klasę " + entry().name}
+                  >
+                    Przywróć
+                  </Button>
+                  <Button
+                    variant="text"
+                    data-testid="class-delete"
+                    aria-label={"Usuń klasę " + entry().name}
+                    onClick={() => props.actions.remove(entry().id)}
+                  >
+                    Usuń
+                  </Button>
                 </li>
               )}
             </For>
           </ul>
-        </Panel>
+        </section>
       )}
     </div>
   );

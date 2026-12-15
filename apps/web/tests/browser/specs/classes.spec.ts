@@ -1,6 +1,6 @@
 import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
-import { lessonBackup } from "../data/backup-data.ts";
+import { classBackup, lessonBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
 
 test("manages a class by keyboard and keeps its lesson after deletion", async ({
@@ -39,6 +39,75 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await classes.expectDeleted("8B");
   await losik.open();
   await losik.expectPresentStudents(["Ada", "Bartek"]);
+});
+
+test("phone search includes archived pupils and resets after class changes", async ({
+  workspace,
+  classes,
+}) => {
+  const longName = "ĄckiZespółBardzoDługaNazwaBezSpacji";
+  const backup = lessonBackup((state) => {
+    state.classes = ["10B", "Łąka", "2A", longName, "Las"].map((name) => ({
+      id: name,
+      name,
+      archived: name === "Las",
+      students: [{ id: "pupil", name: name === "Las" ? "Jan Łódź" : "Ewa" }],
+    }));
+    state.sources = {};
+  });
+  await workspace.open(backup);
+  await classes.open({ width: 320, height: 640 });
+  const ordered = ["2A", "10B", longName, "Łąka", "Las"];
+  await classes.expectDirectory(ordered);
+  await classes.searchClasses("lodz");
+  await classes.clearNoMatches();
+  await classes.expectDirectory(ordered);
+  await classes.searchClasses("jan   łódź");
+  await classes.expectDirectory(["Las"]);
+  await classes.restoreByKeyboard("Las");
+  await classes.expectAddFocused();
+  await classes.expectSearchCleared();
+  await classes.searchClasses("zespo\u0301ł");
+  await classes.expectDirectory([longName]);
+  await classes.expectRowControlsInView(longName);
+  await classes.archiveByKeyboard(longName);
+  await classes.expectAddFocused();
+  await classes.expectSearchCleared();
+  await classes.searchClasses("10b");
+  await classes.resize({ width: 320, height: 480 });
+  const editor = await classes.editSummary("10B");
+  await editor.expectHeadingFocused();
+  await editor.draftName("Żyrafa");
+  await editor.escape();
+  await editor.expectDiscardChoice();
+  await editor.keepEditing();
+  await editor.expectName("Żyrafa");
+  await editor.submitDraft();
+  await classes.expectSummaryFocused("Żyrafa");
+  await classes.expectSearchCleared();
+  await classes.expectDirectory(["2A", "Las", "Łąka", "Żyrafa", longName]);
+});
+
+test("deleting the last archived class reveals the first-class action", async ({
+  workspace,
+  classes,
+}) => {
+  const example = "2C";
+  await workspace.open(classBackup(example));
+  await classes.open();
+  await classes.archiveByKeyboard(example);
+  await classes.expectOnlyArchive(example);
+  await classes.cancelDeletion(example);
+  await classes.deleteArchived(example);
+  await classes.expectClassAbsent(example);
+  await classes.expectAddFocused();
+  const cancelled = await classes.startFirstClass();
+  await cancelled.escape();
+  await classes.expectFirstClassFocused();
+  const editor = await classes.startFirstClass();
+  await editor.saveClass("3B", ["Ala"]);
+  await classes.expectDirectory(["3B"]);
+  await classes.expectAddFocused();
 });
 
 test("a filtered phone edit keeps pupil IDs and leaves lesson copies unchanged", async ({

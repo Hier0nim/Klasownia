@@ -590,7 +590,10 @@ function editClass(key?: string, tool?: ActivityTool) {
       return "";
     },
     list && !entry ? "workspace" : "item",
-    { message: entry ? "Zapisano zmiany." : "Zapisano klasę." },
+    {
+      message: entry ? "Zapisano zmiany." : "Zapisano klasę.",
+      focusAfterSave: !entry && !list && !state.classes.length ? "#add-class" : undefined,
+    },
   );
 }
 
@@ -624,7 +627,7 @@ async function toggleClassArchive(key: string) {
     { ...entry, archived },
     archived ? "Przeniesiono klasę do archiwum." : "Przywrócono klasę.",
   );
-  if (result === "saved") requireId("add-class").focus({ preventScroll: true });
+  if (result === "saved") requireId("add-class").focus();
   else announce(result === "stale" ? newerSaveConflict : saveNotices[result]);
 }
 
@@ -632,7 +635,7 @@ function inspectClass(key: string) {
   const entry = findClass(key);
   if (!entry) return;
   openDialog(entry.name, () => (
-    <ul>
+    <ul class="class-preview">
       <For each={entry.students}>
         {(student) => <li data-testid="class-student">{student.name}</li>}
       </For>
@@ -652,6 +655,7 @@ function removeClass(key: string) {
       return result === "saved" ? "" : result === "stale" ? newerSaveConflict : saveNotices[result];
     },
     "item",
+    { focusAfterSave: state.classes.length === 1 ? "#add-class" : undefined },
   );
 }
 
@@ -1874,8 +1878,11 @@ export function initialize(ocenomatView: typeof ocenomat, actions: ToolNavigatio
     dialogOpener = null;
     clearDialog();
     if (!shouldRestore || !opener) return;
-    if (opener.getClientRects().length && !opener.matches(":disabled")) opener.focus();
-    else if (opener.closest(".phone-options, .top") || opener.matches(".phone-back"))
+    if (opener.getClientRects().length && !opener.matches(":disabled")) {
+      opener.focus();
+      // A rename or a cleared filter can move the already focused row offscreen.
+      if (opener.closest(".class-row")) opener.scrollIntoView({ block: "nearest" });
+    } else if (opener.closest(".phone-options, .top") || opener.matches(".phone-back"))
       focusNavigation(null);
     else restoreRouteFocus(opener, opener.closest("[data-court-card]")?.id);
   });

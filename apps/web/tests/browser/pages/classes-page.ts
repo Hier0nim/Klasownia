@@ -26,6 +26,10 @@ export class ClassesPage {
     return this.page.getByTestId("class-add");
   }
 
+  private get search() {
+    return this.workspace.getByTestId("class-search");
+  }
+
   private get dialog() {
     return this.page.getByTestId("workspace-dialog");
   }
@@ -44,6 +48,66 @@ export class ClassesPage {
   async open(viewport?: { width: number; height: number }) {
     if (viewport) await this.page.setViewportSize(viewport);
     await this.page.goto("/school/#/klasy");
+  }
+
+  async startFirstClass() {
+    await this.workspace.getByTestId("class-add-first").click();
+    return new RosterDialog(this.dialog);
+  }
+
+  async expectFirstClassFocused() {
+    await expect(this.workspace.getByTestId("class-add-first")).toBeFocused();
+  }
+
+  async searchClasses(query: string) {
+    await this.search.fill(query);
+  }
+
+  async expectSearchCleared() {
+    await expect(this.search).toHaveValue("");
+  }
+
+  async clearNoMatches() {
+    await expect(this.workspace.getByTestId("class-row")).toHaveCount(0);
+    await this.workspace.getByTestId("class-search-clear").press("Enter");
+    await expect(this.search).toBeFocused();
+    await this.expectSearchCleared();
+  }
+
+  async expectDirectory(names: string[]) {
+    await expect(this.workspace.getByTestId("class-name")).toHaveText(names);
+  }
+
+  async expectOnlyArchive(name: string) {
+    await expect(this.search).toHaveCount(0);
+    await expect(this.workspace.getByTestId("class-add-first")).toHaveCount(0);
+    await expect(this.workspace.getByTestId("class-summary")).toHaveCount(0);
+    await expect(this.row(name).getByTestId("class-details")).toBeVisible();
+  }
+
+  async editSummary(name: string) {
+    await this.row(name).getByTestId("class-summary").press("Enter");
+    return new RosterDialog(this.dialog);
+  }
+
+  async expectSummaryFocused(name: string) {
+    const summary = this.row(name).getByTestId("class-summary");
+    await expect(summary).toBeFocused();
+    await expect(summary).toBeInViewport({ ratio: 1 });
+  }
+
+  /** Check that the top row fits without any horizontal scrolling. */
+  async expectRowControlsInView(name: string) {
+    const row = this.row(name);
+    for (const control of [
+      "class-summary",
+      "class-launch-losik",
+      "class-launch-sklady",
+      "class-launch-gramy",
+      "options-trigger",
+    ]) {
+      await expect(row.getByTestId(control)).toBeInViewport({ ratio: 1 });
+    }
   }
 
   async startClass() {
@@ -158,8 +222,20 @@ export class ClassesPage {
     await this.row(name).getByTestId("class-restore").press("Enter");
   }
 
+  async cancelDeletion(name: string) {
+    const opener = this.row(name).getByTestId("class-delete");
+    await opener.press("Enter");
+    await expect(this.dialog.getByTestId("dialog-submit")).toBeVisible();
+    await this.page.keyboard.press("Escape");
+    await expect(opener).toBeFocused();
+  }
+
   async deleteByKeyboard(name: string) {
     await this.archiveByKeyboard(name);
+    await this.deleteArchived(name);
+  }
+
+  async deleteArchived(name: string) {
     await this.row(name).getByTestId("class-delete").press("Enter");
     await this.dialog.getByTestId("dialog-submit").press("Enter");
   }
