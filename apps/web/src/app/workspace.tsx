@@ -22,6 +22,7 @@ import { persistence, recheckStorage } from "./browser-storage.ts";
 import { watchTabSaves } from "./tab-sync.ts";
 import { tools, type Tool } from "./tools.ts";
 import { mountLibrary } from "../features/activities/library.tsx";
+import { refreshedStudents } from "../features/classes/roster-model.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
 import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
@@ -356,8 +357,7 @@ function refreshSource(tool: ActivityTool) {
   if (!list) return;
   const entry = findClass(list.classId);
   if (!entry || entry.archived) return;
-  const temporary = list.students.filter((student) => student.temporary);
-  list.students = [...entry.students.map((student) => ({ ...student })), ...temporary];
+  list.students = refreshedStudents(entry.students, list.students);
   list.label = entry.name;
   list.excluded = list.excluded.filter((key) =>
     list.students.some((student) => student.id === key),
