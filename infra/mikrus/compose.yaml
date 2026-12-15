@@ -11,6 +11,8 @@ services:
       ConnectionStrings__Klasownia: Data Source=/data/klasownia.db
       DataProtection__KeysPath: /keys
       KnownProxy:
+      Brevo__ApiKey:
+      Brevo__SenderEmail:
     volumes:
       - ./data:/data
       - ./keys:/keys

@@ -4,6 +4,11 @@ From the repo root on Linux, use a local Docker Engine and Compose v2.
 The .NET image runs as UID 1654. Give it private directories for SQLite and
 Data Protection keys. Set `KLASOWNIA_PORT` to a free loopback port.
 
+To send email codes, set `Brevo__ApiKey` and `Brevo__SenderEmail` in
+`infra/mikrus/.env` before startup. Use a verified Brevo sender address.
+Keep the file private (mode `600`) and avoid logging `docker compose config`
+output because it includes the key. Without both settings, the API sends no mail.
+
 ```sh
 cd infra/mikrus
 sudo install -d -m 700 -o 1654 -g 1654 data keys
