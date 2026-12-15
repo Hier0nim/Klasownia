@@ -408,26 +408,35 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
   async function saveSet(id: string, before?: CabinetSet, after?: CabinetSet) {
     const expected = structuredClone(before);
     const replacement = structuredClone(after);
+    /** Apply the same edit to the durable and tab-local libraries independently. */
+    function edit(library: CabinetState, set?: CabinetSet) {
+      const machines = replaceItem(library.machines, id, expected, set);
+      if (!machines) return null;
+      const activeId =
+        machines.find((item) => item.id === library.activeId)?.id ?? machines[0]?.id ?? null;
+      return { activeId, machines };
+    }
+
     let conflict: "conflict" | "limit" | undefined;
     const result = await write(
       (base) => {
-        const machines = replaceItem(base.ocenomat.machines, id, expected, replacement);
-        if (!machines || machines.length > MAX_MACHINES) {
-          conflict = machines ? "limit" : "conflict";
+        const ocenomat = edit(base.ocenomat, replacement);
+        if (!ocenomat || ocenomat.machines.length > MAX_MACHINES) {
+          conflict = ocenomat ? "limit" : "conflict";
           return null;
         }
-        const activeId =
-          machines.find((set) => set.id === base.ocenomat.activeId)?.id ?? machines[0]?.id ?? null;
         return {
           workspace: replacement
             ? base.workspace
             : withoutTurns(base.workspace, (setId) => setId === id),
-          ocenomat: { activeId, machines },
+          ocenomat,
         };
       },
       {
         itemEdit: true,
         saved() {
+          const local = edit(cabinet.state, structuredClone(replacement));
+          if (local) cabinet.state = local;
           if (!replacement) delete state.lockerSessions?.[id];
         },
       },

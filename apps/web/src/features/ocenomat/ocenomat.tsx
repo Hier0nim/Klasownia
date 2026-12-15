@@ -166,13 +166,7 @@ async function commit(id: string, before?: CabinetSet, after?: CabinetSet) {
       );
       return false;
     }
-    const current = state();
-    const machines = after
-      ? before
-        ? current.machines.map((machine) => (machine.id === id ? after : machine))
-        : [...current.machines, after]
-      : current.machines.filter((machine) => machine.id !== id);
-    setState({ ...current, machines });
+    setState(storage.state);
     if (!after && selectedId() === id) selectSet(null);
     flush();
     el("app-error").hidden = true;

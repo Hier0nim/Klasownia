@@ -481,6 +481,35 @@ test("a broken box assignment keeps the whole legacy save available for recovery
   assert.throws(() => parseBackup(JSON.stringify(file)), /skrytkę/);
 });
 
+test("workspace proposals keep the accepted cabinet round in the live tab and backup", async () => {
+  const snapshot = legacySnapshot();
+  const storage = await browser(snapshot);
+  const session = await storage.open();
+  const { cabinet, workspace } = session;
+  const [other, original] = snapshot.ocenomat.machines;
+  const opened = structuredClone(original);
+  opened.round.boxes[1].opened = true;
+  assert.equal(await cabinet.saveSet(original.id, original, opened), "saved");
+  const proposal = structuredClone(workspace.state);
+  proposal.timer.rounds = 4;
+  assert.equal(await workspace.saveProposal(proposal), "saved");
+  assert.deepEqual(cabinet.state.machines, [other, opened]);
+
+  const next = structuredClone(opened);
+  next.round.number++;
+  for (const box of next.round.boxes) {
+    box.id = `next-${box.id}`;
+    box.opened = false;
+  }
+  assert.equal(await cabinet.saveSet(original.id, opened, next), "saved");
+  proposal.timer.rounds = 5;
+  assert.equal(await workspace.saveProposal(proposal), "saved");
+  const expected = { activeId: original.id, machines: [other, next] };
+  assert.deepEqual(cabinet.state, expected);
+  assert.deepEqual((await session.exportBackup()).ocenomat, expected);
+  assert.deepEqual((await storage.open()).cabinet.state, expected);
+});
+
 test("deleting an Ocenomat set removes only its turns and leaves both intact on failure", async () => {
   const state = await fixture();
   state.lockerSessions.kept = structuredClone(state.lockerSessions.cabinet);
@@ -495,6 +524,7 @@ test("deleting an Ocenomat set removes only its turns and leaves both intact on 
   } finally {
     reset();
   }
+  assert.deepEqual(deletionTab.cabinet.state, library);
   const other = await storage.open();
   assert.deepEqual(other.cabinet.state, library);
   assert.deepEqual(other.workspace.state, state);
@@ -503,6 +533,8 @@ test("deleting an Ocenomat set removes only its turns and leaves both intact on 
   assert.equal(await other.workspace.save(), "saved");
   assert.equal(await deletionTab.cabinet.saveSet(removed.id, removed), "saved");
 
+  assert.deepEqual(deletionTab.cabinet.state, replacement);
+  assert.deepEqual(deletionTab.workspace.state.classes, state.classes);
   const fresh = await storage.open();
   assert.deepEqual(fresh.workspace.state.lockerSessions, { kept: state.lockerSessions.kept });
   const exported = await fresh.exportBackup();
@@ -809,6 +841,7 @@ test("saving unchanged snapshots leaves another tab's changes saveable", async (
     await second.cabinet.saveSet("new", undefined, cabinetLibrary("new").machines[0]),
     "saved",
   );
+  assert.deepEqual(second.cabinet.state, cabinetLibrary("cabinet", "new"));
   const reopened = await storage.open();
   assert.equal(reopened.workspace.state.classes[0].name, "Druga klasa");
   assert.deepEqual(reopened.cabinet.state, cabinetLibrary("cabinet", "new"));
@@ -879,6 +912,8 @@ test("different saved items can change concurrently; restoring even an identical
     ["saved", "saved", "saved", "saved"],
   );
   assert.equal(await second.cabinet.saveSet(setA.id, setA), "conflict");
+  assert.deepEqual(second.cabinet.state.machines, [setA, { ...setB, name: "Zestaw B" }]);
+  assert.equal(await second.workspace.saveProposal(second.workspace.state), "stale");
   assert.equal(
     await second.workspace.saveClass(classA.id, classA, { ...classA, name: "Stary szkic" }),
     "stale",
