@@ -146,6 +146,7 @@ export class OcenomatPage {
   }
 
   async editCurrentSet() {
+    await expect(this.options).toHaveCount(1);
     await this.options.getByTestId("options-trigger").click();
     await this.options.getByTestId("locker-edit-set").click();
     return this.editor();
