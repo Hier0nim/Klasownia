@@ -6,6 +6,19 @@ export function groupCount(groups: Division, total: number) {
   return Math.min(total, groups.mode === "size" ? Math.ceil(total / groups.size) : groups.count);
 }
 
+/** Warn only when a present pupil has a pinned place on a team the redraw removes.
+ * @param groups Proposed settings and existing placements. @param students Present pupils.
+ */
+export function dropsPinnedTeam(groups: Division, students: Student[]) {
+  const count = groupCount(groups, students.length);
+  if (!count || count >= groups.teams.length || !groups.locked.length) return false;
+  const present = new Set(students.map(({ id }) => id));
+  const pins = new Set(groups.locked);
+  return groups.teams
+    .slice(count)
+    .some((team) => team.members.some(({ id }) => pins.has(id) && present.has(id)));
+}
+
 /** Place pinned pupils first, then fill the smallest teams in the supplied order.
  * @param groups Settings and existing placements. @param students Present pupils in roster or draw order.
  */

@@ -64,3 +64,52 @@ test("draw shuffles the roster but keeps present pins, team details and settings
   );
   assert.deepEqual(settings, { mode: "size", size: 2, count: 2 });
 });
+
+for (const mode of ["count", "size"] as const) {
+  test(`reducing teams by ${mode} detects a lost pin without drawing`, async (t) => {
+    const { dropsPinnedTeam, drawDivision } = await model;
+    const { groups, students } = pinnedPairs();
+    groups.mode = mode;
+    if (mode === "count") groups.count = 1;
+    else groups.size = students.length;
+    groups.locked = ["0", "3"];
+    const before = structuredClone({ groups, students });
+    const random = t.mock.method(Math, "random", () => 0.5);
+
+    assert.equal(dropsPinnedTeam(groups, students), true);
+    assert.deepEqual({ groups, students }, before);
+    assert.equal(random.mock.callCount(), 0);
+
+    assert.equal(drawDivision(groups, students), true);
+    assert.deepEqual(groups.locked, ["0"]);
+    assert.equal(groups.teams.length, 1);
+    assert.deepEqual(
+      groups.teams[0].members.map(({ id }) => id).sort(),
+      students.map(({ id }) => id),
+    );
+  });
+}
+
+test("removing a team ignores absent and unassigned pins and keeps a namesake's pin", async () => {
+  const { dropsPinnedTeam } = await model;
+  const { groups, students } = pinnedPairs();
+  groups.size = students.length;
+  groups.locked = ["0", "8", "missing"];
+  assert.equal(dropsPinnedTeam(groups, students), false);
+});
+
+test("a redraw that keeps every team needs no confirmation", async () => {
+  const { dropsPinnedTeam } = await model;
+  const { groups, students } = pinnedPairs();
+  groups.locked = ["3"];
+  assert.equal(dropsPinnedTeam(groups, students), false);
+});
+
+test("an empty roster cannot trigger a redraw or a pin warning", async () => {
+  const { dropsPinnedTeam, drawDivision } = await model;
+  const { groups } = pinnedPairs();
+  const before = structuredClone(groups);
+  assert.equal(dropsPinnedTeam(groups, []), false);
+  assert.equal(drawDivision(groups, []), false);
+  assert.deepEqual(groups, before);
+});

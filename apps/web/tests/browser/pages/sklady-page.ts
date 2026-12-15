@@ -44,6 +44,29 @@ export class SkladyPage {
     await this.teamCount.getByTestId("step-increase").press("Enter");
   }
 
+  async decreaseTeamCountByKeyboard() {
+    await this.teamCount.getByTestId("step-decrease").press("Enter");
+  }
+
+  private async redraw(action: "dialog-cancel" | "dialog-submit") {
+    const draw = this.page.getByTestId("teams-draw");
+    await draw.press("Enter");
+    const dialog = this.page.getByTestId("workspace-dialog");
+    await expect(dialog.getByTestId("division-pin-warning")).toBeVisible();
+    await dialog.getByTestId(action).click();
+    await expect(dialog).toBeHidden();
+    await expect(draw).toBeFocused();
+  }
+
+  async cancelRedraw() {
+    await this.redraw("dialog-cancel");
+  }
+
+  async confirmRedraw() {
+    await this.redraw("dialog-submit");
+    await expect(this.page.getByTestId("activity-feedback")).not.toBeEmpty();
+  }
+
   async expectPreviewTeamCount(count: number) {
     const preview = this.page.getByTestId("division-preview");
     await expect(preview.getByTestId("division-preview-count")).toHaveText(String(count));

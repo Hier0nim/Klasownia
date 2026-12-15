@@ -51,7 +51,11 @@ import {
 } from "../features/activities/model.ts";
 import { focusNavigation, type ToolNavigation } from "./navigation.ts";
 import { mountRoute, type RouteSnapshot } from "./routes.tsx";
-import { drawDivision, updateDivisionAttendance } from "../features/teams/division-model.ts";
+import {
+  drawDivision,
+  dropsPinnedTeam,
+  updateDivisionAttendance,
+} from "../features/teams/division-model.ts";
 import { requireId, requireElement } from "../ui/dom.ts";
 import type {
   LockerSession,
@@ -784,7 +788,26 @@ function editParticipants(tool: ActivityTool) {
 }
 /** Generate balanced teams from active students, retaining valid locked placements. */
 function drawGroups() {
-  if (!drawDivision(state.groups, participants("sklady"))) return;
+  const students = participants("sklady");
+  if (dropsPinnedTeam(state.groups, students)) {
+    openDialog(
+      "Odpiąć miejsca w usuwanych drużynach?",
+      () => (
+        <p data-testid="division-pin-warning">
+          Osoby z usuwanych drużyn trafią do nowych składów. Pozostałe przypięcia zostaną zachowane.
+        </p>
+      ),
+      "Odepnij i losuj",
+      (_, draft) => {
+        drawDivision(draft.groups, participants("sklady", draft));
+        return "";
+      },
+      "workspace",
+      { message: "Wylosowano składy." },
+    );
+    return;
+  }
+  if (!drawDivision(state.groups, students)) return;
   commit();
   describeResult("Wylosowano składy.");
 }
