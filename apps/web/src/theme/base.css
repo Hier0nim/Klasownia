@@ -178,6 +178,19 @@ dialog.kl-dialog > .dialog-layout {
   gap: 0;
   max-height: calc(100dvh - 26px);
 }
+dialog.kl-dialog > :is(form, .dialog-layout):has(> .dialog-heading) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.dialog-heading + .dialog-body {
+  min-width: 0;
+  padding-top: 8px;
+}
+@media (max-height: 500px) {
+  .dialog-heading ~ :is(.dialog-actions, .discard-choice) {
+    max-height: 55dvh;
+    overflow: auto;
+  }
+}
 .dialog-body {
   min-height: 0;
   overflow: auto;

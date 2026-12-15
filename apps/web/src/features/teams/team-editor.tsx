@@ -1,6 +1,7 @@
 import "./team-editor.css";
 import { For, Show, createSignal, flush } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
+import { trackDraft } from "../../ui/dismiss.ts";
 import { Icon } from "../../ui/icon.tsx";
 import { Button, DialogFrame } from "../../ui/controls.tsx";
 import { teamPaint } from "./team-colors.ts";
@@ -31,6 +32,27 @@ function TeamEditor(props: TeamEditorProps) {
   let pointer: { id: number; student: Student; x: number; y: number } | null = null;
   let nameDraft = "";
   let guestDraft = "";
+
+  // Dragging, unlocking and changing team count need not produce any form input.
+  function snapshot() {
+    return JSON.stringify([
+      teams().map((team) => [
+        team.name,
+        team.color,
+        team.members.map((member) => [member.id, !!member.absent]),
+      ]),
+      [...locked()].sort(),
+    ]);
+  }
+  const initial = snapshot();
+  function changed() {
+    const index = rename();
+    return (
+      snapshot() !== initial ||
+      (index !== null && nameDraft !== teams()[index].name) ||
+      (adding() !== null && guestDraft !== "")
+    );
+  }
 
   function teamOf(id: string | null) {
     return teams().findIndex((team) => team.members.some((member) => member.id === id));
@@ -221,8 +243,15 @@ function TeamEditor(props: TeamEditorProps) {
   }
 
   return (
-    <form ref={host} onSubmit={submit}>
+    <form
+      ref={(form) => {
+        host = form;
+        trackDraft(form, changed);
+      }}
+      onSubmit={submit}
+    >
       <DialogFrame
+        dismissible
         id="team-dialog-title"
         title={session ? "Edytuj drużyny" : "Edytuj składy"}
         actions={
@@ -334,6 +363,7 @@ function TeamEditor(props: TeamEditorProps) {
                         )}
                         <span
                           class="drag-handle"
+                          data-testid="team-drag"
                           data-hint="Przeciągnij do drużyny"
                           onPointerDown={(event) => grab(event, student)}
                           onPointerMove={follow}

@@ -61,7 +61,7 @@
   box-shadow: 0 1px 3px #151b221c;
 }
 @media (min-width: 700px) {
-  dialog.kl-dialog:has(.lesson-list) {
+  dialog.kl-dialog:has(.library-tabs) {
     inline-size: min(43rem, calc(100% - 40px));
   }
 }

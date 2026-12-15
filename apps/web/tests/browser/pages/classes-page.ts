@@ -34,9 +34,19 @@ export class ClassesPage {
     await this.page.goto("/school/#/klasy");
   }
 
-  async add(name: string, students: string[]) {
+  async startClass() {
     await this.addButton.click();
-    await new RosterDialog(this.dialog).saveClass(name, students);
+    return new RosterDialog(this.dialog);
+  }
+
+  async startClassByKeyboard() {
+    await this.addButton.press("Enter");
+    return new RosterDialog(this.dialog);
+  }
+
+  async add(name: string, students: string[]) {
+    const editor = await this.startClass();
+    await editor.saveClass(name, students);
   }
 
   async expectClassVisible(name: string) {
@@ -46,6 +56,14 @@ export class ClassesPage {
 
   async expectClassAbsent(name: string) {
     await expect(this.row(name)).toHaveCount(0);
+  }
+
+  async resize(viewport: { width: number; height: number }) {
+    await this.page.setViewportSize(viewport);
+  }
+
+  async expectNoReloadPrompt() {
+    await expect(this.page.getByTestId("save-notice")).toHaveCount(0);
   }
 
   async expectAddFocused() {

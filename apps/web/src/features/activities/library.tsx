@@ -1,5 +1,6 @@
 import { For, Show, createSignal, flush } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
+import { trackDraft } from "../../ui/dismiss.ts";
 import { Button, DialogFrame, Options } from "../../ui/controls.tsx";
 import {
   activityLabels,
@@ -93,6 +94,7 @@ function ActivityLibrary(props: LibraryProps) {
   function rename(record: Activity) {
     setEditing(record.id);
     flush();
+    trackDraft(nameInput.form!);
     nameInput.focus();
     nameInput.select();
   }
@@ -169,7 +171,11 @@ function ActivityLibrary(props: LibraryProps) {
       { testId: "lesson-archive", label: "Archiwizuj", onClick: () => archive(record) },
     ];
     return (
-      <li class="lesson-row" data-testid="lesson-row">
+      <li
+        class="lesson-row"
+        data-testid="lesson-row"
+        inert={editing() !== null && editing() !== record.id}
+      >
         <Show
           when={editing() === record.id}
           fallback={
@@ -206,6 +212,7 @@ function ActivityLibrary(props: LibraryProps) {
             <input
               ref={nameInput}
               id="lesson-name"
+              name="lesson-name"
               data-testid="lesson-name-input"
               class="kl-field"
               value={name}
@@ -225,12 +232,20 @@ function ActivityLibrary(props: LibraryProps) {
         when={detail()}
         fallback={
           <DialogFrame
+            dismissible
             id="dialog-title"
             title={labels.title}
             actions={
               <>
-                <Button onClick={props.close}>Zamknij</Button>
-                <Button variant="primary" onClick={() => props.create(classId())}>
+                <Button data-testid="lesson-close" onClick={props.close}>
+                  Zamknij
+                </Button>
+                <Button
+                  variant="primary"
+                  data-testid="lesson-create"
+                  disabled={editing() !== null}
+                  onClick={() => props.create(classId())}
+                >
                   {labels.create}
                 </Button>
               </>
@@ -248,11 +263,8 @@ function ActivityLibrary(props: LibraryProps) {
                   <Button
                     data-testid={"lesson-tab-" + value}
                     aria-pressed={section() === value ? "true" : "false"}
-                    onClick={() => {
-                      setSection(value);
-                      setEditing(null);
-                      props.resetRename();
-                    }}
+                    disabled={editing() !== null}
+                    onClick={() => setSection(value)}
                   >
                     {label}
                   </Button>
@@ -265,6 +277,8 @@ function ActivityLibrary(props: LibraryProps) {
             <select
               class="kl-field"
               id="library-class"
+              data-testid="lesson-class-filter"
+              disabled={editing() !== null}
               value={classId()}
               onChange={(event) => setClassId(event.currentTarget.value)}
             >
@@ -280,11 +294,13 @@ function ActivityLibrary(props: LibraryProps) {
                 Bez przypisanej klasy
               </option>
             </select>
-            {records().length > 3 && (
+            {(records().length > 3 || query() !== "") && (
               <label class="kl-label">
                 Szukaj po nazwie
                 <input
                   type="search"
+                  data-testid="lesson-search"
+                  disabled={editing() !== null}
                   class="kl-field"
                   value={query()}
                   onInput={(event) => setQuery(event.currentTarget.value)}
@@ -311,7 +327,11 @@ function ActivityLibrary(props: LibraryProps) {
             </Show>
             {section() === "current" &&
               visible().some((record) => record.id === props.current()) &&
-              props.canCopy() && <Button onClick={props.copy}>Zachowaj kopię</Button>}
+              props.canCopy() && (
+                <Button disabled={editing() !== null} onClick={props.copy}>
+                  Zachowaj kopię
+                </Button>
+              )}
             {section() === "current" && props.live() && (
               <p class="muted">Otwarcie innych trwających rozgrywek lub szkicu wstrzyma zegary.</p>
             )}
@@ -320,6 +340,7 @@ function ActivityLibrary(props: LibraryProps) {
       >
         {(record) => (
           <DialogFrame
+            dismissible
             id="dialog-title"
             title={activityName(props.tool, record())}
             actions={

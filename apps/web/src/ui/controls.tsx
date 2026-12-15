@@ -1,6 +1,7 @@
 import { omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { Workspace } from "../app/workspace-schema.ts";
+import { discardDraft, keepEditing, requestDismiss } from "./dismiss.ts";
 
 /** Return the action that replaces the draft once the dialog is interactive again. */
 export type DialogProblem = { message: string; reload: () => Promise<false | (() => void)> };
@@ -122,20 +123,75 @@ export function Segmented<T extends string>(props: {
 export function DialogFrame(props: {
   id: string;
   title: string;
+  dismissible?: boolean;
   children?: JSX.Element;
   actions?: JSX.Element;
 }) {
+  const heading = (
+    <h2 id={props.id} data-testid="dialog-heading" tabindex="-1">
+      {props.title}
+    </h2>
+  );
   return (
     <>
-      <div class="dialog-body">
-        <h2 id={props.id} data-testid="dialog-heading" tabindex="-1">
-          {props.title}
-        </h2>
+      {props.dismissible && (
+        <div class="dialog-heading">
+          {heading}
+          <button
+            class="dialog-dismiss kl-focus"
+            type="button"
+            aria-label="Zamknij okno"
+            data-testid="dialog-dismiss"
+            onClick={(event) => requestDismiss(event.currentTarget.closest("dialog"))}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M6 18 18 6" />
+            </svg>
+          </button>
+        </div>
+      )}
+      <div class="dialog-body" data-testid={props.dismissible ? "dialog-body" : undefined}>
+        {!props.dismissible && heading}
         {props.children}
       </div>
       {props.actions && (
         <div class="dialog-actions" data-testid="dialog-actions">
           {props.actions}
+        </div>
+      )}
+      {props.dismissible && (
+        <div
+          class="discard-choice"
+          data-testid="dialog-discard-choice"
+          hidden
+          role="group"
+          aria-label="Odrzucić zmiany?"
+        >
+          <strong>Odrzucić zmiany?</strong>
+          <Button
+            type="button"
+            data-testid="dialog-keep"
+            onClick={(event) => keepEditing(event.currentTarget.closest("dialog"))}
+          >
+            Wróć do edycji
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            data-testid="dialog-discard"
+            onClick={(event) => discardDraft(event.currentTarget.closest("dialog"))}
+          >
+            Odrzuć zmiany
+          </Button>
         </div>
       )}
     </>

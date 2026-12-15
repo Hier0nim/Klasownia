@@ -47,9 +47,54 @@ export class LessonLibrary {
     await expect(this.input).toBeFocused();
   }
 
-  async cancelRename(draft: string) {
+  async search(query: string) {
+    await this.root.getByTestId("lesson-search").fill(query);
+  }
+
+  async showCurrent() {
+    await this.root.getByTestId("lesson-tab-current").click();
+  }
+
+  async filterUnassigned() {
+    await this.root.getByTestId("lesson-class-filter").selectOption("");
+  }
+
+  async close() {
+    await this.root.getByTestId("lesson-close").click();
+    await expect(this.root).toBeHidden();
+  }
+
+  async dismissOptions(name: string) {
+    await this.root.page().keyboard.press("Escape");
+    await expect(this.row(name).getByTestId("options-panel")).toBeHidden();
+    await this.expectOptionsFocused(name);
+  }
+
+  async expectListControlsDisabled() {
+    for (const id of [
+      "lesson-class-filter",
+      "lesson-search",
+      "lesson-tab-current",
+      "lesson-tab-archive",
+      "lesson-create",
+    ]) {
+      await expect(this.root.getByTestId(id)).toBeDisabled();
+    }
+  }
+
+  async keepRenameAfterClose(draft: string) {
     await this.input.fill(draft);
+    await this.root.getByTestId("lesson-close").click();
+    const keep = this.root.getByTestId("dialog-keep");
+    await expect(keep).toBeFocused();
+    await keep.press("Enter");
+    await expect(this.input).toHaveValue(draft);
+  }
+
+  async cancelRename() {
     await this.root.getByTestId("dialog-cancel").press("Enter");
+    await expect(this.root.getByTestId("dialog-keep")).toBeFocused();
+    await this.root.getByTestId("dialog-discard").click();
   }
 
   async expectOptionsFocused(name: string) {

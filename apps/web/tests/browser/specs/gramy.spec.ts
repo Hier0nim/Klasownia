@@ -81,6 +81,11 @@ test("removing an empty team keeps pending fields on the surviving teams", async
   await saved.expectName(1, "Niebiescy");
   await saved.expectName(0, guestTeam);
   await saved.expectGuest(0, "Ada");
+  await saved.dragOnlyMemberTo(1);
+  await saved.expectMembers([[], ["Ada"]]);
+  await saved.discardChanges();
+  const reopened = await gramy.editTeams();
+  await reopened.expectMembers([["Ada"], []]);
 });
 
 test("a conflicting team editor preserves its draft and reopens with saved teams", async ({

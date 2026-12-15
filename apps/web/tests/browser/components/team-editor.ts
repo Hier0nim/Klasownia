@@ -13,8 +13,23 @@ export class TeamEditor {
     this.submit = root.getByTestId("dialog-submit");
   }
 
-  async draftNewTeam(name: string) {
+  async addTeam() {
     await this.root.getByTestId("team-editor-add").click();
+  }
+
+  async dragOnlyMemberTo(team: number) {
+    await this.root.getByTestId("team-drag").dragTo(this.cards.nth(team));
+  }
+
+  async discardChanges() {
+    await this.root.getByTestId("dialog-cancel").click();
+    await expect(this.root.getByTestId("dialog-keep")).toBeFocused();
+    await this.root.getByTestId("dialog-discard").click();
+    await expect(this.root).toBeHidden();
+  }
+
+  async draftNewTeam(name: string) {
+    await this.addTeam();
     await this.cards.last().getByTestId("team-editor-name-input").fill(name);
   }
 
@@ -63,6 +78,8 @@ export class TeamEditor {
   async focusRenameByKeyboard() {
     await expect(this.root).toBeVisible();
     await this.root.getByTestId("dialog-heading").press("Tab");
+    await expect(this.root.getByTestId("dialog-dismiss")).toBeFocused();
+    await this.root.page().keyboard.press("Tab");
     const rename = this.cards.first().getByTestId("team-editor-rename");
     await expect(rename).toBeFocused();
     const hint = new ActionHint(rename);

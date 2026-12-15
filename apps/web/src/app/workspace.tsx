@@ -7,6 +7,8 @@ import {
   type DialogAction,
   type DialogProblem,
 } from "../ui/controls.tsx";
+import { installBackdrop } from "../ui/backdrop.ts";
+import { guardDraft, hasDialogDraft, requestDismiss, trackDraft } from "../ui/dismiss.ts";
 import { Field } from "../ui/patterns.tsx";
 import {
   pickStudent,
@@ -96,15 +98,13 @@ const [confirmingReload, setConfirmingReload] = createSignal(false);
 const [timerSaveResult, setTimerSaveResult] = createSignal<keyof typeof saveNotices>("saved");
 const [savingTimerSettings, setSavingTimerSettings] = createSignal(false);
 let dialogOpener: HTMLElement | null = null;
-let disposeForm: (() => void) | null = null;
+let disposeDialog: (() => void) | null = null;
 let main: HTMLElement;
 let dialog: HTMLDialogElement;
 let status: HTMLElement;
 let route: ReturnType<typeof mountRoute> | null = null;
 let routeActivity: string | undefined;
 const [now, setNow] = createSignal(Date.now());
-let disposeTeamEditor: (() => void) | null = null;
-let disposeLibrary: (() => void) | null = null;
 let ocenomat: ReturnType<typeof initializeOcenomat>;
 let navigation: ToolNavigation;
 let decidingRoute = false;
@@ -219,13 +219,26 @@ function applySource(tool: ActivityTool, entry: RosterEntry, draft: Workspace) {
   else switchActivity(tool, existing || freshActivity(tool, id(), "", roster, draft), draft);
 }
 
+/** Release the previous view even if its native close event is still queued. */
+function clearDialog() {
+  disposeDialog?.();
+  disposeDialog = null;
+  dialogAction = null;
+  resetDialogSave();
+  dialog.classList.remove("team-dialog");
+  dialog.setAttribute("aria-labelledby", "dialog-title");
+}
+
+function prepareDialog() {
+  if (!dialog.open) dialogOpener = activeControl();
+  clearDialog();
+}
+
 /** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
 function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
   const index = () => activityIndex(state, tool);
-  dialogOpener = activeControl();
-  dialogAction = null;
-  dialog.replaceChildren();
-  disposeLibrary = mountLibrary(dialog, {
+  prepareDialog();
+  disposeDialog = mountLibrary(dialog, {
     tool,
     classFilter,
     classes: state.classes,
@@ -233,7 +246,7 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
     current: () => index().active.id,
     live: () => tool === "gramy" && state.game.stage === "live",
     canCopy: () => tool === "sklady" && state.groups.teams.length > 0,
-    close: () => dialog.close(),
+    close: () => requestDismiss(dialog),
     create: (filter) => newActivity(tool, filter),
     copy() {
       if (tool !== "sklady") return;
@@ -262,7 +275,14 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
       else record.name = name;
       void runDialogSave(form, () => saveDialogProposal(draft, reload), saved);
     },
-    renameActions: (cancel) => <DialogSaveActions submit="Zapisz" cancel={cancel} />,
+    renameActions: (cancel) => (
+      <DialogSaveActions
+        submit="Zapisz"
+        cancel={() => {
+          if (!guardDraft(dialog, cancel)) cancel();
+        }}
+      />
+    ),
     resetRename: resetDialogSave,
     archive(record) {
       if (record.id === index().active.id) switchActivity(tool, freshActivity(tool, id()));
@@ -280,7 +300,7 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
       commit();
     },
   });
-  dialog.showModal();
+  showDialog();
 }
 
 /** Start another lesson without changing the saved class. */
@@ -356,25 +376,30 @@ function openDialog(
   saveScope: "workspace" | "item" = "workspace",
   completion: typeof dialogCompletion = {},
 ) {
-  if (!dialog.open) dialogOpener = activeControl();
+  prepareDialog();
   dialogAction = action;
   dialogUsesWorkspaceSave = saveScope === "workspace";
   dialogCompletion = completion;
-  resetDialogSave();
-  disposeForm?.();
-  disposeForm = renderSolid(() => {
+  disposeDialog = renderSolid(() => {
     const frame = (
       <DialogFrame
+        dismissible
         id="dialog-title"
         title={title}
-        actions={<DialogSaveActions submit={submit} cancel={() => dialog.close()} />}
+        actions={<DialogSaveActions submit={submit} cancel={() => requestDismiss(dialog)} />}
       >
         {content()}
       </DialogFrame>
     );
     return submit ? <form>{frame}</form> : <div class="dialog-layout">{frame}</div>;
   }, dialog);
-  const heading = requireId("dialog-title");
+  if (submit) trackDraft(requireElement<HTMLFormElement>("form", dialog));
+  showDialog();
+}
+
+/** Focus the heading on phones without bringing up the on-screen keyboard. */
+function showDialog() {
+  const heading = requireElement("h2", dialog);
   const field = dialog.querySelector<HTMLElement>("[autofocus]");
   const initial = matchMedia("(max-width: 600px)").matches ? heading : (field ?? heading);
   if (initial === heading) {
@@ -750,10 +775,7 @@ function adjustGroupAttendance() {
 
 /** Open the team editor. @param forGame Edit Gramy teams instead of the current division. */
 function editTeams(forGame = false) {
-  if (!dialog.open) dialogOpener = activeControl();
-  disposeTeamEditor?.();
-  dialogAction = null;
-  dialog.replaceChildren();
+  prepareDialog();
   dialog.classList.add("team-dialog");
   dialog.setAttribute("aria-labelledby", "team-dialog-title");
   const groups = state.groups;
@@ -764,13 +786,15 @@ function editTeams(forGame = false) {
   const initial: Team[] = teams.length
     ? teams
     : [1, 2].map((number) => ({ name: "Drużyna " + number, members: [] }));
-  disposeTeamEditor = mountTeamEditor(dialog, {
+  disposeDialog = mountTeamEditor(dialog, {
     mode: forGame ? "session" : "groups",
     structure: forGame && game.stage === "setup",
     teams: initial.map((team, index) => ({ ...team, color: team.color ?? index })),
     locked: forGame ? [] : groups.locked,
     newId: id,
-    saveActions: (label) => <DialogSaveActions submit={label} cancel={() => dialog.close()} />,
+    saveActions: (label) => (
+      <DialogSaveActions submit={label} cancel={() => requestDismiss(dialog)} />
+    ),
     save(form, teams, locks) {
       const draft = structuredClone(state);
       // A live fixture references stable team indices, so only setup can change the team count.
@@ -804,8 +828,7 @@ function editTeams(forGame = false) {
       );
     },
   });
-  if (!dialog.open) dialog.showModal();
-  else requireId("team-dialog-title").focus();
+  showDialog();
 }
 
 /** Draw the next person in the standalone Losik tool. */
@@ -1593,9 +1616,6 @@ function handleAction(control: HTMLElement) {
   const { action, tool } = control.dataset;
   const picker = state.picker;
   switch (action) {
-    case "close-dialog":
-      dialog.close();
-      return;
     case "board":
       return board ? endBoard() : startBoard(control);
     case "show-activities":
@@ -1793,11 +1813,14 @@ export function initialize(ocenomatView: typeof ocenomat, actions: ToolNavigatio
   });
   main.addEventListener("submit", submitForm);
   dialog.addEventListener("submit", submitForm);
+  installBackdrop(dialog, () => {
+    if (!confirmingReload() && !hasDialogDraft(dialog)) requestDismiss(dialog);
+  });
   dialog.addEventListener("cancel", (event) => {
     if (submittingForm || confirmingReload()) {
       event.preventDefault();
       if (!submittingForm) keepDialogDraft();
-    }
+    } else if (guardDraft(dialog)) event.preventDefault();
   });
   main.addEventListener("input", (event) => {
     const control = event.target;
@@ -1814,23 +1837,13 @@ export function initialize(ocenomatView: typeof ocenomat, actions: ToolNavigatio
     if (event.key === "Escape" && board && !document.querySelector("dialog[open]")) endBoard();
   });
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
     const opener = dialogOpener;
     const focused = activeControl();
     const shouldRestore =
       !focused || focused === document.body || focused === opener || dialog.contains(focused);
     dialogOpener = null;
-    disposeForm?.();
-    disposeForm = null;
-    dialogAction = null;
-    resetDialogSave();
-    disposeLibrary?.();
-    disposeLibrary = null;
-    if (disposeTeamEditor) {
-      disposeTeamEditor();
-      disposeTeamEditor = null;
-      dialog.classList.remove("team-dialog");
-      dialog.setAttribute("aria-labelledby", "dialog-title");
-    }
+    clearDialog();
     if (!shouldRestore || !opener) return;
     if (opener.getClientRects().length && !opener.matches(":disabled")) opener.focus();
     else if (opener.closest(".phone-options, .top") || opener.matches(".phone-back"))
