@@ -36,12 +36,16 @@ export function duplicateNames(names: string[]) {
   return repeated;
 }
 
+/** Check one roster, not other snapshots that share the same participants. */
+export function uniqueStudentIds(students: Student[]) {
+  return new Set(students.map((student) => student.id)).size === students.length;
+}
+
 /** Legacy backups may contain ambiguous IDs or text a single-line field can't round-trip. */
 export function canEditRoster(students: Student[], className = "") {
-  const ids = new Set(students.map((student) => student.id));
   const unsafe = /[\r\n\uD800-\uDFFF]/u;
   return (
-    ids.size === students.length &&
+    uniqueStudentIds(students) &&
     !unsafe.test(className) &&
     students.every(({ name }) => name.trim() && !unsafe.test(name))
   );

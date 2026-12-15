@@ -148,3 +148,23 @@ export function oneOffBackup() {
     };
   });
 }
+
+/** Ten pupils make the Losik search field available. */
+export function searchableLesson() {
+  return lessonBackup((state) => {
+    const names = [
+      "Ada",
+      "Borys",
+      "Cezary",
+      "Daria",
+      "Ewa",
+      "Iwo",
+      "Mila",
+      "Mirek",
+      "Nina",
+      "Tola",
+    ];
+    const students = names.map((name) => ({ id: `pupil-${name}`, name }));
+    state.sources.losik = { classId: "", label: "Lista 4", students, excluded: [] };
+  });
+}

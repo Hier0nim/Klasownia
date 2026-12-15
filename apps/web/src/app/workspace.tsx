@@ -22,6 +22,8 @@ import { persistence, recheckStorage } from "./browser-storage.ts";
 import { watchTabSaves } from "./tab-sync.ts";
 import { tools, type Tool } from "./tools.ts";
 import { mountLibrary } from "../features/activities/library.tsx";
+import { Attendance } from "../features/classes/attendance.tsx";
+import { createAttendance } from "../features/classes/attendance-model.ts";
 import { RosterEditor } from "../features/classes/roster-editor.tsx";
 import { canEditRoster, readRoster, refreshedStudents } from "../features/classes/roster-model.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
@@ -94,7 +96,11 @@ let toastTimeout: ReturnType<typeof setTimeout> | undefined;
 let feedbackFrame = 0;
 let dialogAction: DialogAction | null = null;
 let dialogUsesWorkspaceSave = true;
-let dialogCompletion: { message?: string; resetForm?: () => void; focusAfterSave?: string };
+let dialogCompletion: {
+  message?: string;
+  resetForm?: () => void;
+  focusAfterSave?: string;
+};
 let submittingForm: HTMLFormElement | null = null;
 const [dialogMessage, setDialogMessage] = createSignal("");
 const [dialogProblem, setDialogProblem] = createSignal<DialogProblem>();
@@ -391,7 +397,7 @@ function openDialog(
   submit?: string,
   action: DialogAction | null = null,
   saveScope: "workspace" | "item" = "workspace",
-  completion: typeof dialogCompletion = {},
+  { changed, ...completion }: typeof dialogCompletion & { changed?: () => boolean } = {},
 ) {
   prepareDialog();
   dialogAction = action;
@@ -410,7 +416,7 @@ function openDialog(
     );
     return submit ? <form>{frame}</form> : <div class="dialog-layout">{frame}</div>;
   }, dialog);
-  if (submit) trackDraft(requireElement<HTMLFormElement>("form", dialog));
+  if (submit) trackDraft(requireElement<HTMLFormElement>("form", dialog), changed);
   showDialog();
 }
 
@@ -767,40 +773,41 @@ function GuestField(props: { id: string }) {
   );
 }
 
-/** Edit today's participants and optionally add one temporary guest to tool. */
+/** Edit this lesson only. An empty selection keeps the roster but excludes everyone. */
 function editParticipants(tool: ActivityTool) {
   const list = state.sources[tool];
   if (!list) return;
+  const attendance = createAttendance(
+    list.students,
+    new Set(participants(tool).map((student) => student.id)),
+  );
+  if (!attendance) {
+    openDialog("Nie można zmienić obecności", () => (
+      <p data-testid="attendance-warning">
+        Lista zawiera powtórzone identyfikatory. Dane pozostały bez zmian. Możesz pobrać kopię
+        zapasową.
+      </p>
+    ));
+    return;
+  }
   openDialog(
     "Obecność",
-    () => (
-      <>
-        <p class="muted">Odznacz nieobecnych na tę aktywność. Lista klasy zostanie bez zmian.</p>
-        <AttendanceChoices
-          students={list.students}
-          present={new Set(participants(tool).map((student) => student.id))}
-        />
-        <GuestField id="guest" />
-      </>
-    ),
+    () => <Attendance draft={attendance} />,
     "Zapisz zmiany",
-    (data, draft) => {
+    (_, draft) => {
+      const choices = attendance.read();
+      if (!choices) return null;
       const list = draft.sources[tool];
-      const present = data.getAll("present");
       list.excluded = list.students
-        .filter((student) => !present.includes(student.id))
+        .filter((student) => !choices.present.has(student.id))
         .map((student) => student.id);
-      const guest = formText(data, "guest").trim();
-      if (guest) {
-        const student = { id: id(), name: guest, temporary: true };
-        list.students.push(student);
-      }
+      list.students.push(...choices.added);
       if (tool === "losik") updateAttendance(draft.picker, participants(tool, draft));
       if (tool === "sklady") updateDivisionAttendance(draft.groups, participants(tool, draft));
       return "";
     },
     "workspace",
-    { message: "Zapisano uczestników." },
+    { changed: attendance.changed, message: "Zapisano uczestników." },
   );
 }
 /** Generate balanced teams from active students, retaining valid locked placements. */

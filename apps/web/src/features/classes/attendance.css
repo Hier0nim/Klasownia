@@ -1,0 +1,173 @@
+.dialog-body:has(.attendance-find) {
+  scrollbar-gutter: stable;
+}
+.attendance {
+  min-width: 0;
+}
+.attendance-head {
+  position: sticky;
+  top: -8px;
+  padding: 6px 0 10px;
+  background: var(--kl-raised);
+  z-index: 1;
+}
+.attend-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.attendance-total {
+  font-size: 0.92em;
+  font-weight: 580;
+  color: var(--kl-muted);
+  white-space: nowrap;
+  margin-left: 2px;
+}
+.attendance-head .kl-button {
+  min-height: 44px;
+  padding-inline: 10px;
+  font-size: 0.91rem;
+}
+.attendance-head .attend-summary .kl-button {
+  padding: 0 2px;
+}
+.attendance-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.attendance-find {
+  flex: 1;
+  position: relative;
+  min-width: 0;
+}
+.attendance-find svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--kl-muted);
+  pointer-events: none;
+}
+.attendance-find input.kl-field {
+  padding-left: 34px;
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  font-size: 1rem;
+}
+.attendance .guest-toggle {
+  gap: 4px;
+  flex: none;
+}
+.attendance .guest-names,
+.attendance-head .kl-error {
+  grid-column: 1/-1;
+  margin: 8px 0 0;
+}
+.attendance .checklist {
+  gap: 6px;
+  /* Keep three columns at 768px even with overlay scrollbars. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 166px), 1fr));
+}
+.dialog .attendance .checklist .kl-choice {
+  min-height: 44px;
+  padding: 6px 9px;
+  border-radius: 11px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--kl-paint-sage) 23%, var(--kl-panel));
+}
+.dialog .attendance .kl-choice:not(:has(:checked)) {
+  border: 1px dashed var(--kl-control-edge);
+  background: var(--kl-canvas);
+  color: var(--kl-muted);
+  text-decoration: line-through;
+}
+/* Leave the focused checkbox below the sticky controls, including guest entry. */
+.attendance .kl-choice input {
+  accent-color: light-dark(#303d46, #c5dbea);
+  scroll-margin-top: calc(62px + var(--guest-clearance, 0px));
+}
+.attendance:has(.guest-names:not([hidden])) {
+  --guest-clearance: calc(2 * var(--kl-target) + 8px);
+}
+.attendance .kl-choice:focus-within {
+  outline: 2px solid var(--kl-focus);
+}
+.attendance .kl-choice span {
+  min-width: 0;
+}
+.attendance .kl-choice small {
+  display: block;
+  color: var(--kl-muted);
+  font-size: 0.875rem;
+}
+@media (min-width: 700px) {
+  dialog.kl-dialog:has(.attendance) {
+    inline-size: min(51rem, calc(100% - 40px));
+  }
+  .attendance-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 20px;
+    align-items: center;
+  }
+  .attendance-head:has(.attendance-find) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .attendance-head:has(.attendance-find) .attend-summary button {
+    min-width: 10em;
+  }
+  .attendance-head .guest-toggle {
+    min-width: 9em;
+  }
+  .attend-summary {
+    gap: 16px;
+  }
+}
+@media (max-width: 699px) {
+  .attendance .checklist {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  dialog.kl-dialog:has(.attendance .checklist > :nth-child(11)) {
+    inset: 0;
+    margin: 0;
+    inline-size: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: none;
+    border-radius: 0;
+    --dialog-pad: 16px;
+  }
+  dialog.kl-dialog:has(.attendance .checklist > :nth-child(11)) > form {
+    height: 100%;
+    max-height: 100%;
+  }
+  .dialog .attendance .checklist .kl-choice {
+    min-height: 48px;
+    gap: 7px;
+  }
+  .attendance .kl-choice input {
+    scroll-margin-top: calc(114px + var(--guest-clearance, 0px));
+  }
+  .attendance-head .attend-summary .kl-button {
+    font-size: 0.875rem;
+  }
+  .attendance .guest-toggle {
+    padding-inline: 8px;
+  }
+  .attendance-tools:has(.attendance-find) .guest-toggle svg {
+    display: none;
+  }
+}
+@media (max-height: 490px) {
+  .attendance textarea.guest-names {
+    min-block-size: var(--kl-target);
+  }
+  .attendance-head {
+    position: static;
+  }
+}

@@ -1,4 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
+import { AttendanceDialog } from "./attendance-dialog.ts";
 
 /** Source actions for the current Losik or Składy lesson. */
 export class RosterChooser {
@@ -11,6 +12,15 @@ export class RosterChooser {
   private async openByKeyboard() {
     await this.root.page().bringToFront();
     await this.root.getByTestId("roster-summary").press("Enter");
+  }
+
+  async openAttendance() {
+    await this.root.getByTestId("attendance-open").click();
+    return new AttendanceDialog(this.root.page().getByTestId("workspace-dialog"));
+  }
+
+  async expectAttendanceFocused() {
+    await expect(this.root.getByTestId("attendance-open")).toBeFocused();
   }
 
   async edit() {
