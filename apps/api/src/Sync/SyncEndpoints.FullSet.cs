@@ -10,7 +10,7 @@ internal static partial class SyncEndpoints
     private const int FullSetRequestLimit = 6 * WorkspaceLimit + 16 * 1024 * 1024;
 
     private static Delegate FullSetHandler(bool restore) => async (HttpRequest request, KlasowniaDbContext db,
-        DeviceSessions sessions, TimeProvider clock, CancellationToken cancellationToken) =>
+        DeviceSessions sessions, TimeProvider clock, SyncHints hints, CancellationToken cancellationToken) =>
     {
         if (CheckBody(request, FullSetRequestLimit) is { } invalid)
         {
@@ -100,6 +100,7 @@ internal static partial class SyncEndpoints
         }
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        hints.Changed(workspace.Id, workspace.Generation, workspace.Cursor);
         return Accepted(workspace.Cursor);
 
         IResult Accepted(long cursor) => Results.Ok(new

@@ -7,6 +7,7 @@ internal sealed class TestLog : ILoggerProvider, ILogger, ISupportExternalScope
 {
     private IExternalScopeProvider? _scopes;
     public ConcurrentQueue<string> Messages { get; } = new();
+    public event Action<string>? Logged;
     public ILogger CreateLogger(string categoryName) => this;
     public void Dispose() { }
     public void SetScopeProvider(IExternalScopeProvider scopeProvider) => _scopes = scopeProvider;
@@ -16,9 +17,11 @@ internal sealed class TestLog : ILoggerProvider, ILogger, ISupportExternalScope
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
         Func<TState, Exception?, string> formatter)
     {
-        Messages.Enqueue(formatter(state, exception) + exception);
+        var message = formatter(state, exception) + exception;
+        Messages.Enqueue(message);
         Capture(state);
         _scopes?.ForEachScope((scope, log) => log.Capture(scope), this);
+        Logged?.Invoke(message);
     }
 
     private void Capture(object? state)

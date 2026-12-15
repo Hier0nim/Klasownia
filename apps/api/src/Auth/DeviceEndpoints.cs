@@ -1,3 +1,4 @@
+using Klasownia.Api.Sync;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -21,11 +22,12 @@ internal static class DeviceEndpoints
         });
         auth.MapDelete("/devices/{id:guid}", RevokeAsync);
         auth.MapPost("/logout", (HttpContext context, DeviceSessions sessions, KlasowniaDbContext db,
-            CancellationToken cancellationToken) => RevokeAsync(sessions.Current.Id, context, sessions, db, cancellationToken));
+            LiveDevices live, CancellationToken cancellationToken) =>
+            RevokeAsync(sessions.Current.Id, context, sessions, db, live, cancellationToken));
     }
 
     private static async Task<IResult> RevokeAsync(Guid id, HttpContext context, DeviceSessions sessions,
-        KlasowniaDbContext db, CancellationToken cancellationToken)
+        KlasowniaDbContext db, LiveDevices live, CancellationToken cancellationToken)
     {
         // A peer may have revoked the caller since cookie validation.
         var current = sessions.Current;
@@ -37,6 +39,7 @@ internal static class DeviceEndpoints
             return Results.NotFound();
         }
 
+        live.Revoke(id);
         if (id == current.Id)
         {
             await context.SignOutAsync();

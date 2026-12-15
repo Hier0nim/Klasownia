@@ -2,7 +2,9 @@ using System.Data.Common;
 using Klasownia.Api;
 using Klasownia.Api.Auth;
 using Klasownia.Api.Sync;
+using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,7 +31,15 @@ builder.Services.AddDbContext<KlasowniaDbContext>(options =>
 });
 
 var webOrigin = builder.Configuration["WebOrigin"] ?? "https://klasownia.pl";
+// Request diagnostics include query strings. Transport and hub logs may include
+// connection tokens, protocol messages and untrusted client method names.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.None)
+    .AddFilter("Microsoft.AspNetCore.Http.Connections", LogLevel.None)
+    .AddFilter("Microsoft.AspNetCore.SignalR", LogLevel.None);
 builder.Services.AddBrowserAccess(webOrigin);
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<LiveDevices>();
+builder.Services.AddSingleton<SyncHints>();
 builder.Services.AddHttpClient<BrevoClient>(client => client.Timeout = TimeSpan.FromSeconds(10))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
     .RemoveAllLoggers();
@@ -69,6 +79,17 @@ app.MapRecoveryEndpoints();
 app.MapEmailEndpoints();
 app.MapDeviceEndpoints();
 app.MapSyncEndpoints();
+app.MapHub<SyncHub>("/api/sync/live", options =>
+{
+    options.Transports = HttpTransportType.WebSockets;
+    options.MinimumProtocolVersion = 1;
+}).RequireAuthorization().Add(endpoint =>
+{
+    if (endpoint.Metadata.OfType<NegotiateMetadata>().Any())
+    {
+        endpoint.Metadata.Add(new EnableCorsAttribute("live-negotiate"));
+    }
+});
 app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancellationToken) =>
 {
     try

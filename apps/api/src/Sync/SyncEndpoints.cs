@@ -181,7 +181,7 @@ internal static partial class SyncEndpoints
     }
 
     private static async Task<IResult> MutateAsync(HttpRequest request, KlasowniaDbContext db, DeviceSessions sessions,
-        TimeProvider clock, CancellationToken cancellationToken)
+        TimeProvider clock, SyncHints hints, CancellationToken cancellationToken)
     {
         if (CheckBody(request, RequestLimit) is { } invalid)
         {
@@ -219,11 +219,11 @@ internal static partial class SyncEndpoints
             return Results.BadRequest();
         }
 
-        return await CommitAsync(input, contents, db, sessions, clock, cancellationToken);
+        return await CommitAsync(input, contents, db, sessions, clock, hints, cancellationToken);
     }
 
     private static async Task<IResult> CommitAsync(Mutation input, Dictionary<string, byte[]> contents,
-        KlasowniaDbContext db, DeviceSessions sessions, TimeProvider clock,
+        KlasowniaDbContext db, DeviceSessions sessions, TimeProvider clock, SyncHints hints,
         CancellationToken cancellationToken)
     {
         var hash = input.Hash();
@@ -287,6 +287,7 @@ internal static partial class SyncEndpoints
         db.AddReceipt(workspace, input.MutationId, hash, now);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        hints.Changed(workspace.Id, workspace.Generation, workspace.Cursor);
         return Accepted(input, workspace.Cursor);
     }
 
