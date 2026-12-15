@@ -16,6 +16,7 @@ import {
   MAX_MACHINES,
 } from "./model.ts";
 import { persistence, recheckStorage } from "../../app/browser-storage.ts";
+import { installBackdrop } from "../../ui/backdrop.ts";
 import { requireId } from "../../ui/dom.ts";
 import { lockerTurnPicker, publishWorkspace } from "../../app/workspace.tsx";
 import { Lockers, MachineList, RevealDialog, type RevealedTask } from "./components.tsx";
@@ -42,6 +43,7 @@ const [state, setState] = createSignal(storage.state);
 const selectionKey = "klasownia-ocenomat-set";
 const [selectedId, setSelectedId] = createSignal(initialSelection());
 const [view, setView] = createSignal<View>("library");
+const [browsing, setBrowsing] = createSignal(false);
 let draft: CabinetSet | null = null;
 let originalSet: CabinetSet | undefined;
 let draftBaseline = "";
@@ -217,6 +219,8 @@ function showView(name: View, focus?: string) {
 /** Show saved sets without leaving the current round. */
 function browseSets() {
   if (saving) return;
+  setBrowsing(true);
+  flush();
   showDialog("sets-dialog");
   el("sets-title").focus();
 }
@@ -537,12 +541,12 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
               Nowy zestaw
             </Button>
           </div>
-          <div id="machine-list" hidden={empty()}>
+          {view() === "library" && !empty() && (
             <MachineList machines={state().machines} open={openLesson} edit={editSavedSet} />
-          </div>
+          )}
           <div class="empty-state" data-testid="set-library-empty" hidden={!empty()}>
             <p class="muted">Dodaj linki do zadań, aby utworzyć skrytki z kodami QR.</p>
-            <Button variant="primary" onClick={() => openEditor()}>
+            <Button variant="primary" data-testid="set-create-first" onClick={() => openEditor()}>
               Nowy zestaw
             </Button>
           </div>
@@ -635,6 +639,7 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
       >
         <div class="dialog-layout">
           <DialogFrame
+            dismissible
             id="sets-title"
             title="Zestawy"
             actions={
@@ -652,13 +657,14 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
               </>
             }
           >
-            <div id="set-choices">
+            {browsing() && (
               <MachineList
                 machines={state().machines}
+                currentId={machine()?.id}
                 open={(id) => chooseSet(openLesson, id)}
                 edit={(id) => chooseSet(editSavedSet, id)}
               />
-            </div>
+            )}
           </DialogFrame>
         </div>
       </dialog>
@@ -1159,6 +1165,7 @@ export function initialize() {
     );
   else if (!persistence.readable)
     showError("Przeglądarka nie udostępniła zapisanych zestawów. Sprawdź dostęp do zapisu.");
+  installBackdrop(el("sets-dialog"), () => el("sets-dialog").close());
   el("confirm-dialog").addEventListener("cancel", (e) => {
     e.preventDefault();
     settleConfirm(false);
@@ -1168,6 +1175,7 @@ export function initialize() {
     .forEach((d) =>
       d.addEventListener("close", () => {
         if (d.open) return;
+        if (d.id === "sets-dialog") setBrowsing(false);
         const opener = dialogOpeners.get(d.id);
         dialogOpeners.delete(d.id);
         // A confirmed action may already have moved focus to a new view.

@@ -1,8 +1,8 @@
-/// <reference lib="es2025.regexp" />
 import { expect, type Locator, type Page } from "@playwright/test";
 import { LockerReveal } from "../components/locker-reveal.ts";
 import { LockerTurnSettings } from "../components/locker-turn-settings.ts";
 import { LockerTurns } from "../components/locker-turns.ts";
+import { SetLibrary } from "../components/set-library.ts";
 import { SetConfirmation } from "../components/set-confirmation.ts";
 import { SetEditor } from "../components/set-editor.ts";
 
@@ -117,23 +117,34 @@ export class OcenomatPage {
     await expect(title).toHaveText(name);
   }
 
-  private async findSet(name: string) {
-    await this.switcher.click();
+  async browseSets(input: "mouse" | "keyboard" | "touch" = "mouse") {
+    if (input === "touch") await this.switcher.tap();
+    else if (input === "keyboard") await this.switcher.press("Enter");
+    else await this.switcher.click();
     const picker = this.page.getByTestId("set-picker");
-    const title = this.page
-      .getByTestId("set-name")
-      .filter({ hasText: new RegExp(`^${RegExp.escape(name)}$`) });
-    return picker.getByTestId("set-row").filter({ has: title });
+    await expect(picker).toBeVisible();
+    return new SetLibrary(picker);
+  }
+
+  async expectSwitcherFocused() {
+    await expect(this.switcher).toBeFocused();
+  }
+
+  async openLibrary() {
+    await this.page.goto("/school/#/ocenomat");
+    const library = this.page.getByTestId("set-library");
+    await expect(library).toBeVisible();
+    return new SetLibrary(library);
   }
 
   async selectSet(name: string) {
-    const row = await this.findSet(name);
-    await row.getByTestId("set-open").click();
+    const picker = await this.browseSets();
+    await picker.open(name);
   }
 
   async expectEditableSet(name: string) {
-    const row = await this.findSet(name);
-    await expect(row.getByTestId("set-edit")).toBeVisible();
+    const picker = await this.browseSets();
+    await picker.expectEditable(name);
   }
 
   private async editor() {
@@ -143,9 +154,8 @@ export class OcenomatPage {
   }
 
   async editSavedSet(name: string) {
-    const row = await this.findSet(name);
-    await row.getByTestId("set-edit").click();
-    return this.editor();
+    const picker = await this.browseSets();
+    return picker.edit(name);
   }
 
   async editCurrentSet() {
@@ -162,7 +172,9 @@ export class OcenomatPage {
   async expectEmptyLibrary() {
     const library = this.page.getByTestId("set-library");
     await expect(library.getByTestId("set-library-empty")).toBeVisible();
+    await expect(library.getByTestId("set-create-first")).toBeEnabled();
     await expect(library.getByTestId("set-row")).toHaveCount(0);
+    await expect(library.getByTestId("set-search")).toBeHidden();
     await expect(this.board).toBeHidden();
     await expect(this.board.getByTestId("locker-queue")).toHaveCount(0);
   }
