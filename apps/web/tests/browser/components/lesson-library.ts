@@ -31,6 +31,21 @@ export class LessonLibrary {
     await expect(this.row(name).getByTestId("lesson-open")).toHaveAttribute("aria-current", "true");
   }
 
+  async create() {
+    await this.root.getByTestId("lesson-create").press("Enter");
+    await expect(this.root).toBeHidden();
+  }
+
+  async copyDivision() {
+    await this.root.getByTestId("lesson-copy").click();
+    await expect(this.root).toBeHidden();
+  }
+
+  async openLesson(name: string) {
+    await this.row(name).getByTestId("lesson-open").press("Enter");
+    await expect(this.root).toBeHidden();
+  }
+
   async openOptions(name: string) {
     await this.row(name).getByTestId("options-trigger").press("Enter");
   }

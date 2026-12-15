@@ -98,6 +98,16 @@ export class LosikPage {
     await expect(dialog).toBeHidden();
   }
 
+  async openLibraryByKeyboard() {
+    await this.page.bringToFront();
+    await this.page.getByTestId("lesson-switch-losik").press("Enter");
+    return this.expectLessonLibrary();
+  }
+
+  async expectLibraryTriggerFocused() {
+    await expect(this.page.getByTestId("lesson-switch-losik")).toBeFocused();
+  }
+
   async expectLessonLibrary() {
     const library = this.page.getByTestId("workspace-dialog").getByTestId("lesson-library");
     await expect(this.page).toHaveURL(/#\/losik$/);

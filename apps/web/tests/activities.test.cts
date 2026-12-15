@@ -99,3 +99,55 @@ for (const [scenario, tool, active, saved, expected] of [
     assert.deepEqual(state, before);
   });
 }
+
+const regular = [
+  { id: "a", name: "Ada" },
+  { id: "b", name: "Ada" },
+];
+const oldRoster = {
+  classId: "*",
+  label: "7A",
+  students: [...regular, { id: "guest", name: "Jan", temporary: true }],
+  excluded: ["b"],
+};
+const oneOff = { ...oldRoster, classId: "" };
+const cleanList = { classId: "", label: "7A", students: regular, excluded: [] };
+const currentClass = { id: "*", name: "8A", students: [{ id: "b", name: "Iga" }] };
+const otherClass = { id: "class:*", name: "8B", students: [{ id: "z", name: "Jan" }] };
+const activeClasses = [currentClass, otherClass];
+const retiredClasses = [{ ...currentClass, archived: true }];
+const currentRoster = { classId: "*", label: "8A", students: currentClass.students, excluded: [] };
+const otherRoster = {
+  classId: "class:*",
+  label: "8B",
+  students: otherClass.students,
+  excluded: [],
+};
+
+for (const [scenario, classes, previous, filter, expected] of [
+  ["all refreshes the previous class", activeClasses, oldRoster, undefined, currentRoster],
+  ["all detaches a retired class", retiredClasses, oldRoster, undefined, cleanList],
+  ["all detaches a missing class", [], oldRoster, undefined, cleanList],
+  ["all keeps a one-off list", activeClasses, oneOff, undefined, cleanList],
+  ["all starts blank without a roster", activeClasses, undefined, undefined, undefined],
+  ["unassigned keeps a one-off list", activeClasses, oneOff, "", cleanList],
+  ["unassigned skips a linked roster", activeClasses, oldRoster, "", undefined],
+  ["unassigned skips a retired class", retiredClasses, oldRoster, "", undefined],
+  ["an explicit retired class starts blank", retiredClasses, oldRoster, "*", undefined],
+  ["an explicit missing class starts blank", [], oldRoster, "*", undefined],
+  ["the same explicit class refreshes", activeClasses, oldRoster, "*", currentRoster],
+  ["a literal star selects a class", activeClasses, oneOff, "*", currentRoster],
+  ["a prefixed ID selects a different class", activeClasses, oldRoster, "class:*", otherRoster],
+]) {
+  test(`new lesson: ${scenario}`, async () => {
+    const { newLessonRoster } = await import("../src/features/activities/model.ts");
+    const inputs = structuredClone({ classes, previous });
+    const roster = newLessonRoster(inputs.classes, inputs.previous, filter);
+    assert.deepEqual(roster, expected);
+    if (roster) {
+      roster.students[0].name = "Changed";
+      roster.excluded.push("a");
+    }
+    assert.deepEqual(inputs, { classes, previous });
+  });
+}

@@ -332,7 +332,11 @@ function ActivityLibrary(props: LibraryProps) {
             {section() === "current" &&
               visible().some((record) => record.id === props.current()) &&
               props.canCopy() && (
-                <Button disabled={editing() !== null} onClick={props.copy}>
+                <Button
+                  data-testid="lesson-copy"
+                  disabled={editing() !== null}
+                  onClick={props.copy}
+                >
                   Zachowaj kopię
                 </Button>
               )}

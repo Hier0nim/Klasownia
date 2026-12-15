@@ -39,6 +39,9 @@ import {
   activityLabels,
   activityName,
   classLaunch,
+  classRoster,
+  newLessonRoster,
+  type RosterEntry,
   hasActivity,
   copyDivision,
   gameDraft,
@@ -59,8 +62,6 @@ import type {
   Workspace,
 } from "./workspace-schema.ts";
 import type { initialize as initializeOcenomat } from "../features/ocenomat/ocenomat.tsx";
-
-type RosterEntry = { id?: string; name: string; students: Student[] };
 
 /** Read the text produced by a native form control. @param data Submitted form. @param key Control name. */
 function formText(data: FormData, key: string) {
@@ -204,22 +205,13 @@ function freshActivity(
 /** Pause running matches before switching to another saved tournament. */
 function switchActivity(tool: ActivityTool, next: Activity, draft = state) {
   const current = activityRecord(draft, tool);
-  if (current.id === next.id) return;
+  if (current.id === next.id) return false;
   if (tool === "gramy" && draft.game.stage === "live") {
     pauseGameClocks(draft.game, true);
     draft.game.stage = "paused";
   }
   activateActivity(draft, tool, next, hasActivity(current));
-}
-
-/** Copy participants without changing their IDs so the lesson can track attendance independently. */
-function classRoster(entry: RosterEntry): Roster {
-  return {
-    classId: entry.id || "",
-    label: entry.name,
-    students: structuredClone(entry.students),
-    excluded: [],
-  };
+  return true;
 }
 
 /** Reuse the linked lesson when possible. A blank draft can take a roster without switching lessons. */
@@ -285,9 +277,9 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       commit();
     },
     open(record) {
-      switchActivity(tool, record);
+      const changed = switchActivity(tool, record);
       dialog.close();
-      commit();
+      if (changed) commit();
     },
     rename(form, key, name, saved, reload) {
       const draft = structuredClone(state);
@@ -336,16 +328,20 @@ function nextActivityName(tool: ActivityTool, roster?: Roster) {
   return name;
 }
 
+/** Games reuse their own snapshot for the same class, including during a replay. */
+function newGameRoster(previous: Roster | undefined, filter?: string) {
+  if (filter === undefined || previous?.classId === filter) return structuredClone(previous);
+  const entry = findClass(filter);
+  return entry && classRoster(entry);
+}
+
 /** Start another lesson without changing the saved class. */
 function newActivity(tool: ActivityTool, filter?: string) {
   const previous = activityRecord(state, tool);
-  const entry = findClass(filter);
   const roster =
-    filter === undefined || previous.roster?.classId === filter
-      ? structuredClone(previous.roster)
-      : entry
-        ? classRoster(entry)
-        : undefined;
+    tool === "gramy"
+      ? newGameRoster(previous.roster, filter)
+      : newLessonRoster(state.classes, previous.roster, filter);
   const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
   if (
     tool === "gramy" &&
