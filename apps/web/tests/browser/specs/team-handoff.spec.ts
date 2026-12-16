@@ -126,6 +126,41 @@ test.describe(() => {
   });
 });
 
+test("repeated pupil IDs within and across teams block editing but survive export", async ({
+  workspace,
+  page,
+  sklady,
+  gramy,
+}) => {
+  const backup = lessonBackup((state) => {
+    const [first, second, third] = state.classes[0].students;
+    const duplicate = { ...second, id: first.id };
+    state.groups.teams = [
+      { name: "Sowy", members: [first, duplicate] },
+      { name: "Lisy", members: [third] },
+    ];
+    state.game.teams = [
+      { name: "Sowy", members: [first] },
+      { name: "Lisy", members: [duplicate, third] },
+    ];
+  });
+  const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await sklady.open();
+  await TeamEditor.expectBlockedEdit(page, "sklady");
+  await gramy.open();
+  await TeamEditor.expectBlockedEdit(page, "gramy");
+  const court = await gramy.startGame();
+  await court.expectHomeScore(0);
+  await TeamEditor.expectBlockedEdit(page, "gramy");
+  await workspace.reload();
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+    await workspace.downloadBackup(),
+  );
+  expect(saved.groups.teams).toEqual(original.groups.teams);
+  expect(saved.game.teams).toEqual(original.game.teams);
+});
+
 test("live edits preserve team indices and completed lineups", async ({
   workspace,
   page,

@@ -14,6 +14,17 @@ export class TeamEditor {
     this.submit = root.getByTestId("dialog-submit");
   }
 
+  static async expectBlockedEdit(page: Page, tool: "sklady" | "gramy") {
+    const trigger = page.getByTestId(tool === "sklady" ? "division-edit" : "game-edit-teams");
+    await trigger.press("Enter");
+    const dialog = page.getByTestId("workspace-dialog");
+    await expect(dialog.getByTestId("roster-warning")).toBeVisible();
+    await expect(dialog.getByTestId("team-editor-card")).toHaveCount(0);
+    await expect(dialog.getByTestId("dialog-submit")).toHaveCount(0);
+    await dialog.getByTestId("dialog-cancel").press("Enter");
+    await expect(trigger).toBeFocused();
+  }
+
   static async openDivision(page: Page) {
     await page.getByTestId("division-edit").press("Enter");
     const editor = new TeamEditor(page.getByTestId("workspace-dialog"));

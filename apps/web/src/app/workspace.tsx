@@ -26,7 +26,12 @@ import { mountLibrary } from "../features/activities/library.tsx";
 import { Attendance } from "../features/classes/attendance.tsx";
 import { createAttendance } from "../features/classes/attendance-model.ts";
 import { RosterEditor } from "../features/classes/roster-editor.tsx";
-import { canEditRoster, readRoster, refreshedStudents } from "../features/classes/roster-model.ts";
+import {
+  canEditRoster,
+  readRoster,
+  refreshedStudents,
+  uniqueStudentIds,
+} from "../features/classes/roster-model.ts";
 import { updateTimer } from "../features/cyk/timing.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
 import { changeGameClass, quickTeams, replayDraft } from "../features/gramy/draft.ts";
@@ -827,12 +832,14 @@ function adjustGroupAttendance() {
 
 /** Open the team editor. @param forGame Edit Gramy teams instead of the current division. */
 function editTeams(forGame = false) {
-  prepareDialog();
-  dialog.classList.add("team-dialog");
-  dialog.setAttribute("aria-labelledby", "team-dialog-title");
   const groups = state.groups;
   const game = state.game;
   const teams = forGame ? game.teams : groups.teams;
+  // Moves address a pupil by ID across the entire editable lineup, not across snapshots.
+  if (!uniqueStudentIds(teams.flatMap((team) => team.members))) return showRosterWarning();
+  prepareDialog();
+  dialog.classList.add("team-dialog");
+  dialog.setAttribute("aria-labelledby", "team-dialog-title");
   const tool = forGame ? "gramy" : "sklady";
   const lesson = activityIndex(state, tool).active.id;
   const initial: Team[] = teams.length
