@@ -22,24 +22,37 @@
   border-radius: 50%;
   background: var(--team-paint);
 }
-.kl-dialog.team-dialog {
-  inline-size: min(58rem, calc(100% - 24px));
+dialog.kl-dialog.team-dialog {
+  inline-size: min(var(--team-width, 72rem), calc(100% - 40px));
+  max-inline-size: none;
+  --dialog-pad: 20px;
 }
 .team-dialog .dialog-body {
-  display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Reserve space beside the shared dismiss button without changing DialogFrame. */
+.team-dialog:has(.add-team) .dialog-heading h2 {
+  margin-inline-end: 11rem;
+}
+.team-dialog .add-team {
+  position: absolute;
+  inset-block-start: calc(var(--dialog-pad) - 8px);
+  inset-inline-end: calc(var(--dialog-pad) + 44px);
+  min-block-size: 44px;
+  white-space: nowrap;
+  padding-inline: 14px;
 }
 .team-edit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
-  gap: 10px;
-  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 228px), 1fr));
+  align-items: start;
+  gap: 12px;
 }
 .team-editor-card {
-  padding: 8px;
+  padding: 9px 10px 12px;
   border: 1px solid var(--kl-divider);
-  border-top: 5px solid var(--team-paint);
-  border-radius: var(--kl-radius-panel);
+  border-top: 4px solid var(--team-paint);
+  border-radius: 16px;
   background: var(--kl-panel);
   min-width: 0;
 }
@@ -54,14 +67,15 @@
 .team-members {
   list-style: none;
   padding: 0;
-  margin: 8px 0 0;
+  margin: 3px 0 0;
   display: grid;
-  gap: 5px;
+  gap: 4px;
 }
 .student-chip {
   display: flex;
-  background: var(--kl-canvas);
-  border-radius: var(--kl-radius-control);
+  align-items: center;
+  background: color-mix(in srgb, var(--team-paint) 12%, var(--kl-panel));
+  border-radius: 10px;
   min-width: 0;
 }
 .drag-handle,
@@ -74,18 +88,28 @@
 }
 .drag-handle {
   cursor: grab;
-  padding-inline: 8px;
-  min-width: 38px;
+  display: grid;
+  place-items: center;
+  color: var(--kl-muted);
+  min-width: 30px;
+  padding: 4px;
   touch-action: none;
 }
 .student-name {
   cursor: pointer;
   flex: 1;
   text-align: left;
-  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.94rem;
+  padding: 6px 10px;
   overflow-wrap: anywhere;
 }
-.student-name[aria-pressed="true"] {
+.student-name[aria-expanded="true"] {
   outline: 2px solid var(--kl-focus);
   outline-offset: -2px;
 }
@@ -101,17 +125,6 @@
   box-shadow: 0 5px 20px #0003;
 }
 
-@media (max-width: 550px) {
-  .team-edit-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .team-editor-card {
-    padding: 6px;
-  }
-  .team-name-field.kl-field {
-    padding-inline: 6px;
-  }
-}
 .team-unlock {
   border: 0;
   border-radius: var(--kl-radius-control);
@@ -123,6 +136,7 @@
 }
 
 .team-editor-heading {
+  padding-inline: 4px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -156,11 +170,11 @@
 }
 .team-attendance {
   appearance: auto;
-  margin: 0 0 0 6px;
+  margin: 0;
   width: 18px;
   height: 18px;
   align-self: center;
-  accent-color: var(--kl-focus);
+  accent-color: light-dark(#303d46, #c5dbea);
   flex: none;
 }
 .team-attendance:focus-visible {
@@ -177,26 +191,21 @@
   padding: 5px 10px;
   text-align: start;
   color: var(--kl-ink);
-  background: var(--kl-canvas);
-  border: 1px dashed var(--kl-control-edge);
+  justify-content: center;
+  width: 100%;
+  border: 0;
+  background: transparent;
   border-radius: 12px;
   font: inherit;
   font-size: 0.875rem;
+  font-weight: 650;
   cursor: pointer;
-}
-@media (max-width: 430px) {
-  .team-editor-card:has(.team-attendance) .drag-handle {
-    padding-inline: 3px;
-    min-width: 22px;
-  }
-  .team-editor-card:has(.team-attendance) .student-name {
-    padding-inline: 3px;
-  }
 }
 .team-move {
   display: grid;
   flex: 1 1 100%;
-  gap: 0.25rem;
+  gap: 4px;
+  min-width: 0;
   font-weight: 650;
 }
 .attendance-target {
@@ -206,11 +215,302 @@
   min-height: 44px;
   cursor: pointer;
 }
-.attendance-target .team-attendance {
-  margin: 0;
+.team-editor-heading small,
+.destination small {
+  font-weight: 550;
+  font-size: 0.85rem;
+  opacity: 0.76;
+  font-variant-numeric: tabular-nums;
 }
-@media (max-width: 480px) {
-  .team-edit-grid:has(.attendance-target) {
+.team-editor-heading small {
+  margin-left: 4px;
+  color: var(--kl-muted);
+}
+.team-dialog .student-chip:has([aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--team-paint) 36%, var(--kl-panel));
+}
+.team-dialog .team-add-pill:hover,
+.team-dialog .student-name:hover {
+  background: var(--kl-canvas);
+}
+.team-dialog .kl-field {
+  min-width: 0;
+}
+.team-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.team-tools:has(.team-tabs[hidden]:only-child) {
+  display: none;
+}
+.team-tabs,
+.move-icon {
+  display: none;
+}
+.move-icon::before {
+  content: "⇄";
+}
+.move-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.move-heading button {
+  flex: none;
+  padding: 0 6px;
+  font-size: 0.89rem;
+}
+.destinations {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-height: 24dvh;
+  overflow: auto;
+  padding: 5px;
+}
+.destination,
+.team-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 44px;
+  background: var(--kl-panel);
+  border: 1px solid var(--kl-divider);
+  border-radius: 12px;
+  color: var(--kl-ink);
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 0.94rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.destination::before,
+.team-tab::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 100%;
+  background: var(--team-paint);
+  flex: none;
+}
+.destination:hover,
+.team-tab[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--team-paint) 24%, var(--kl-panel));
+  border-color: var(--team-paint);
+}
+.move-result {
+  color: var(--kl-muted);
+  font-size: 0.9rem;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.team-dialog .dialog-actions:has(.team-move) > .kl-button {
+  display: none;
+}
+@media (min-width: 700px) {
+  .team-dialog .team-tools {
+    display: none;
+  }
+  .team-dialog:has(.team-edit-grid[data-count="2"]) {
+    --team-width: 46rem;
+  }
+  .team-dialog:has(.team-edit-grid[data-count="3"]) {
+    --team-width: 56rem;
+  }
+  .team-dialog:has(.team-edit-grid[data-count="4"]) {
+    --team-width: 68rem;
+  }
+  .team-dialog .team-edit-grid:is([data-count="5"], [data-count="6"]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 700px) and (max-width: 930px) {
+  .team-dialog .team-edit-grid:not([data-count="2"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 699px) {
+  dialog.kl-dialog.team-dialog {
+    inset: 0;
+    margin: 0;
+    width: 100%;
+    inline-size: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    max-block-size: 100dvh;
+    --dialog-pad: 14px;
+    border: none;
+    border-radius: 0;
+    background: var(--kl-canvas);
+  }
+  dialog.kl-dialog.team-dialog > form {
+    height: 100%;
+    max-height: 100%;
+  }
+  .team-dialog .dialog-body {
+    gap: 12px;
+    scroll-padding-top: 86px;
+  }
+  .team-dialog #team-dialog-title {
+    font-size: 1.35rem;
+    letter-spacing: -0.04em;
+  }
+  .team-dialog .team-tools {
+    position: sticky;
+    top: -8px;
+    z-index: 2;
+    background: var(--kl-canvas);
+    padding-block: 5px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .team-dialog .team-tabs:not([hidden]) {
+    display: flex;
+    overflow-x: auto;
+    gap: 7px;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    padding: 5px 3px;
+    max-width: 100%;
+  }
+  .team-tab {
+    flex: 1 0 auto;
+    min-width: 50px;
+    scroll-snap-align: start;
+    font-size: 1rem;
+    max-width: 85%;
+  }
+  .team-dialog:has(.add-team) .dialog-heading h2 {
+    margin-inline-end: 52px;
+  }
+  .team-dialog .add-team {
+    padding: 0;
+    min-inline-size: 44px;
+    inset-inline-end: calc(var(--dialog-pad) + 40px);
+    border-color: var(--kl-divider);
+    font-size: 1.25rem;
+  }
+  .team-dialog .add-team span {
+    display: none;
+  }
+  .team-dialog .team-edit-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .team-edit-grid[data-tabs="yes"] .team-editor-card[data-current="no"],
+  .team-dialog .drag-handle {
+    display: none;
+  }
+  .team-dialog .team-editor-card {
+    padding: 8px 10px;
+  }
+  .team-dialog .team-editor-card .student-name {
+    min-height: 48px;
+    font-size: 1rem;
+    padding: 8px 12px;
+  }
+  .team-dialog .student-name .move-icon {
+    display: block;
+    color: var(--kl-muted);
+    font-size: 1.25rem;
+  }
+  .team-dialog .team-unlock,
+  .team-dialog .team-icon-action {
+    min-width: 44px;
+  }
+  .team-dialog .team-add-pill {
+    background: var(--kl-canvas);
+  }
+  .team-dialog .dialog-actions > .kl-button {
+    flex: 1;
+    min-width: 0;
+    padding: 8px;
+  }
+  .move-result {
+    flex-basis: 100%;
+    text-align: center;
+  }
+
+  .destinations {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 4px;
+  }
+  .destination {
+    font-size: 0.88rem;
+    padding: 6px;
+    gap: 5px;
+  }
+}
+
+.team-dialog .student-name:disabled {
+  cursor: default;
+}
+.team-dialog .team-editor-card .student-name:disabled .move-icon {
+  display: none;
+}
+.team-dialog .team-edit-grid[data-count="1"] {
+  grid-template-columns: 1fr;
+}
+dialog.kl-dialog.team-dialog:has(.team-edit-grid[data-count="1"]) {
+  --team-width: 32rem;
+}
+@media (max-width: 699px) {
+  .team-tab[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--kl-ink);
+    color: var(--kl-ink);
+  }
+  .team-dialog .team-edit-grid {
+    min-width: 0;
+  }
+  .team-dialog .student-name span:first-child {
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+}
+/* Fit common school groups on two lines, with a single scrolling strip on short screens. */
+@media (max-width: 699px) and (min-height: 640px) {
+  .team-dialog .team-tabs:has(> :nth-child(5)):not(:has(> :nth-child(11))) {
+    flex-wrap: wrap;
+  }
+  .team-dialog .team-tabs:has(> :nth-child(5)):not(:has(> :nth-child(11))) .team-tab {
+    flex-basis: calc(20% - 6px);
+    padding-inline: 6px;
+    max-width: none;
+    min-width: 44px;
+  }
+  .team-dialog
+    .team-tabs:has(> :nth-child(5)):not(:has(> :nth-child(11)))
+    .team-tab:has(.named-tab) {
+    flex-basis: auto;
+  }
+  .team-dialog .team-tools:has(.named-tab) {
+    position: static;
+  }
+}
+@media (min-width: 700px) and (pointer: fine) and (max-height: 900px) {
+  .team-dialog
+    .team-edit-grid:has(.student-chip:nth-child(9))
+    :is(.drag-handle, .attendance-target, .student-name, .team-unlock) {
+    min-height: 36px;
+  }
+  .team-dialog .team-edit-grid:has(.student-chip:nth-child(9)) .team-members {
+    gap: 3px;
+  }
+}
+
+.team-editor-heading small.team-present {
+  display: block;
+  margin: 2px 0 0;
+  opacity: 1;
+}
+.team-dialog .student-chip[data-absent] {
+  background: var(--kl-canvas);
+  outline: 1px dashed var(--kl-control-edge);
+  outline-offset: -1px;
 }

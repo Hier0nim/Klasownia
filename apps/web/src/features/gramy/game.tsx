@@ -395,7 +395,12 @@ function LiveGame(props: GameProps) {
                   {paused() ? "Wznów grę" : "Wstrzymaj grę"}
                 </Button>
                 {!paused() && (
-                  <Button variant="text" class="board-hide" onClick={props.commands.editTeams}>
+                  <Button
+                    variant="text"
+                    class="board-hide"
+                    data-testid="game-edit-teams"
+                    onClick={props.commands.editTeams}
+                  >
                     Edytuj drużyny
                   </Button>
                 )}
