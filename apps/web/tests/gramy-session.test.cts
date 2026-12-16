@@ -94,3 +94,37 @@ test("later roster edits preserve completed match lineups and attendance", async
   assert.equal(match.teams[0].name, "Sowy");
   assert.equal(match.teams[0].members[0].absent, true);
 });
+
+test("finishing a selected unstarted fixture freezes its pair once and leaves the other court alone", async () => {
+  const { chooseMatch, courtLineup, finishMatch } =
+    await import("../src/features/gramy/session.ts");
+  const game = {
+    stage: "live",
+    courts: 2,
+    teams: ["Lisy", "Sowy", "Rysie", "Wilki", "Sarny"].map((name, id) => ({
+      name,
+      members: [{ id: String(id), name: "Ada" }],
+    })),
+    matches: [fixture(0, 1), { ...fixture(2, 3, 2), started: true }, fixture(4, 0, 2)],
+  };
+  assert.equal(chooseMatch(game, 1, 2), true);
+  const before = structuredClone(game);
+  assert.equal(finishMatch(game, 2, 1), true);
+  assert.deepEqual(game.matches, [
+    before.matches[0],
+    before.matches[1],
+    {
+      ...before.matches[2],
+      court: 1,
+      done: true,
+      teams: [before.teams[4], before.teams[0]],
+    },
+  ]);
+  assert.deepEqual(
+    courtLineup(game).map(({ index }) => index),
+    [0, 1],
+  );
+  game.teams[4].members = [];
+  assert.equal(finishMatch(game, 2, 1), false);
+  assert.deepEqual(game.matches[2].teams, [before.teams[4], before.teams[0]]);
+});
