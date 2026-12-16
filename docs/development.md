@@ -2,16 +2,18 @@
 
 ## Repo map
 
-| Path                                                  | Contents                                   |
-| ----------------------------------------------------- | ------------------------------------------ |
-| [`apps/web/src/app/`](../apps/web/src/app/)           | Routes, lesson controller, and storage     |
-| [`apps/web/src/features/`](../apps/web/src/features/) | Tool commands, models, views, and styles   |
-| [`apps/web/src/ui/`](../apps/web/src/ui/)             | Shared controls, dialogs, icons, and hints |
-| [`apps/web/src/theme/`](../apps/web/src/theme/)       | CSS tokens and base styles                 |
-| [`apps/web/public/`](../apps/web/public/)             | Static assets and third-party notices      |
-| [`apps/web/tests/`](../apps/web/tests/)               | Node and Playwright tests                  |
-| [`apps/api/src/`](../apps/api/src/)                   | ASP.NET Core Minimal API                   |
-| [`apps/api/tests/`](../apps/api/tests/)               | xUnit v3 API tests                         |
+| Path                                                        | Contents                                            |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| [`apps/web/src/app/`](../apps/web/src/app/)                 | Routes, lesson controller, and storage              |
+| [`apps/web/src/features/`](../apps/web/src/features/)       | Tool commands, models, views, and styles            |
+| [`apps/web/src/ui/`](../apps/web/src/ui/)                   | Shared controls, dialogs, icons, and hints          |
+| [`apps/web/src/theme/`](../apps/web/src/theme/)             | CSS tokens and base styles                          |
+| [`apps/web/public/`](../apps/web/public/)                   | Static assets and third-party notices               |
+| [`apps/web/tests/`](../apps/web/tests/)                     | Node and Playwright tests                           |
+| [`apps/api/src/Program.cs`](../apps/api/src/Program.cs)     | API startup and route registration                  |
+| [`apps/api/src/Features/`](../apps/api/src/Features/)       | Access, classes, teaching tools and sync            |
+| [`apps/api/src/Persistence/`](../apps/api/src/Persistence/) | SQLite, EF Core migrations and row encryption       |
+| [`apps/api/tests/`](../apps/api/tests/)                     | xUnit tests by feature, with fixtures in `Support/` |
 
 ## Run the API
 
@@ -23,6 +25,10 @@ mkdir -p -m 700 "$DataProtection__KeysPath"
 export ConnectionStrings__Klasownia="Data Source=$PWD/apps/api/src/klasownia.db"
 dotnet run --project apps/api/src
 ```
+
+The API applies EF Core migrations at startup. If SQLite contains an unknown
+migration, startup stops. Choose a new database path for local testing. Do not
+delete the existing file or edit its migration history.
 
 `/api/health` should return `Healthy`.
 
@@ -40,41 +46,50 @@ Use a verified sender address. Without these settings, the API returns HTTP 503
 for code requests. The API tests replace the Brevo transport and send no email.
 
 Keep the key folder private. Back it up separately from the database, including
-old keys. The API needs them to open encrypted documents and look up linked
-email addresses.
+old keys. The API needs them to decrypt sensitive fields in teaching rows
+and look up linked email addresses.
 
-### Configure sync limits
+### Sync a workspace
 
-Set these optional environment variables before starting the API. Values must
-be whole numbers in the listed ranges. The API rejects invalid settings at
-startup. The maximum is also the default.
+After pairing, read `GET /api/sync` for the workspace ID, generation and
+cursor. Use `POST /api/sync/teaching/initial-upload` to initialize an empty
+workspace. Until then, commands return `409 workspaceNotInitialized`.
 
-| Variable                     | Minimum | Maximum                   |
-| ---------------------------- | ------- | ------------------------- |
-| `SyncLimits__WorkspaceBytes` | 1       | 104857600 (100 MiB)       |
-| `SyncLimits__DocumentBytes`  | 1       | 5242880 (5 MiB)           |
-| `SyncLimits__Devices`        | 2       | 20 sessions per workspace |
+A restore replaces all teaching data. Confirm the current workspace and cursor
+before calling `POST /api/sync/teaching/restore`. Both transfers take `deviceId`
+in the query. Send `workspaceId`, `generation`, `baseCursor`, `mutationId` and
+`documents` in the body. For each
+[local entry](../apps/web/src/app/teaching-documents.ts), include `key`,
+`version` and `contents`. The API validates the complete save and writes the
+rows in one transaction.
 
-The document limit cannot exceed the workspace limit. The API counts UTF-8
-bytes of each decoded `contents` string, including whitespace. It checks each
-new or replaced document and the sum of all live documents after the whole
-batch, initial upload or restore. Deleted rows and receipts do not count.
+Use `GET /api/sync/teaching` with `workspaceId`, `deviceId` and `generation`.
+Omit `after` for a full read. Set it to the last applied cursor for changes,
+including deletions. Advance that cursor only after saving the entire result.
+A command receipt confirms one write, not every change up to its cursor.
 
-Lowering limits leaves existing data and sessions intact. A new write must
-fit the workspace limit even if it reduces usage. A matching retry can still
-return its original receipt under the usual generation and history rules.
-For requests within the fixed safety limits, the API reports revision conflicts,
-a changed restore head or a nonpristine workspace before configured size errors.
+### Device and request limits
 
-- HTTP 413 returns `code` and `limitBytes`. Reduce the document
-  (`documentTooLarge`) or the total live data (`workspaceTooLarge`). The API
-  rejects the whole write without advancing the cursor. Keep pending edits.
-- Wire limits stay fixed so the API can read retries. `requestTooLarge` caps
-  a mutation at 30 MiB plus 4096 bytes and a full transfer at 616 MiB.
-  `tokenTooLarge` caps a full transfer's encoded JSON token at 30 MiB.
-- HTTP 409 with `code: deviceLimitExceeded` and `limit` means another session
-  would exceed the limit. Sessions count even while offline. First pairing
-  needs two slots. Sign out or revoke a device before connecting another.
+Set `SyncLimits__Devices` to an integer from 2 to 20 before starting the API.
+The default is 20 sessions per workspace. Offline sessions count. First pairing
+needs two slots. If the API returns `409 deviceLimitExceeded`, sign out or
+revoke a device before connecting another.
+
+The API limits incoming requests, not stored data. A series of edits can make
+a save too large for initial upload or restore. Keep the original offline
+backup and pending edits. Do not rely on a successful edit as proof that the
+whole save will fit in a restore request.
+
+| HTTP 413 code      | What the API measures                        | Fixed limit         |
+| ------------------ | -------------------------------------------- | ------------------- |
+| `requestTooLarge`  | Command request body                         | 30 MiB + 4096 bytes |
+| `requestTooLarge`  | Initial upload or restore body               | 616 MiB             |
+| `tokenTooLarge`    | Encoded JSON token in a transfer             | 30 MiB              |
+| `entryTooLarge`    | UTF-8 bytes of one decoded `contents` string | 5 MiB               |
+| `transferTooLarge` | Sum of decoded `contents` byte lengths       | 100 MiB             |
+
+The API returns `code` and `limitBytes` and rejects the whole request without
+changing the workspace or advancing its cursor.
 
 ## Checks
 

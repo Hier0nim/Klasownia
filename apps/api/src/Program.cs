@@ -2,6 +2,7 @@ using System.Data.Common;
 using Klasownia.Api;
 using Klasownia.Api.Auth;
 using Klasownia.Api.Sync;
+using Klasownia.Api.Sync.Live;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Connections;
@@ -49,6 +50,11 @@ var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+    var applied = await db.Database.GetAppliedMigrationsAsync();
+    if (applied.Except(db.Database.GetMigrations()).Any())
+    {
+        throw new InvalidOperationException("The database contains migrations unknown to this API.");
+    }
     await db.Database.MigrateAsync();
 
     await db.Database.OpenConnectionAsync();
@@ -104,6 +110,3 @@ app.MapGet("/api/health", async (KlasowniaDbContext db, CancellationToken cancel
     }
 }).ShortCircuit();
 app.Run();
-
-// Expose the entry point to WebApplicationFactory in the test project.
-public partial class Program;
