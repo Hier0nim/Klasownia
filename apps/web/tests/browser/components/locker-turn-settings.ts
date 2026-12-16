@@ -22,6 +22,18 @@ export class LockerTurnSettings {
     await this.root.getByTestId("locker-roster").selectOption(`refresh:class:${id}`);
   }
 
+  async expectSelectedLosik(id: string) {
+    await expect(this.root.getByTestId("locker-roster")).toHaveValue(`losik:${id}`);
+  }
+
+  async expectPresentCount(count: number) {
+    await expect(this.root.getByTestId("attendance-count")).toHaveText(String(count));
+  }
+
+  async expectResetWarning() {
+    await expect(this.root.getByTestId("locker-reset-warning")).toBeVisible();
+  }
+
   async expectNoResetWarning() {
     await expect(this.root.getByTestId("locker-reset-warning")).toHaveCount(0);
   }

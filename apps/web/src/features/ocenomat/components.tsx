@@ -122,8 +122,9 @@ export function Lockers(props: {
           type="button"
           class={["locker", { opened: box().opened }]}
           data-testid="locker-door"
+          aria-haspopup="dialog"
           data-box={box().id}
-          data-hint={box().opened ? "Pokaż kod ponownie" : "Otwórz skrytkę"}
+          data-hint={box().opened ? "Pokaż kod ponownie" : undefined}
           aria-label={
             "Skrytka " +
             (index() + 1) +
@@ -166,6 +167,7 @@ export function RevealDialog(props: { task?: RevealedTask; close: () => void }) 
   return (
     <div class="dialog-layout">
       <DialogFrame
+        dismissible
         id="reveal-heading"
         title={props.task ? "Skrytka " + props.task.number : ""}
         actions={

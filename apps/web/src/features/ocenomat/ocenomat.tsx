@@ -1,6 +1,8 @@
 import { createMemo, createSignal, flush, For } from "solid-js";
 import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
 import { focusNavigation, navigationLayout, type ToolNavigation } from "../../app/navigation.ts";
+import { Illustration } from "../../ui/art.tsx";
+import { Icon } from "../../ui/icon.tsx";
 import { Field, PageHeading, ToolMenu } from "../../ui/patterns.tsx";
 import {
   uid,
@@ -535,6 +537,17 @@ function Editor(props: { navigation: ToolNavigation }) {
   );
 }
 
+/** Keep small sets balanced and large sets within a few rows.
+ * @param count Number of doors. @param phone Use fewer columns on narrow screens.
+ */
+function lockerColumns(count: number, phone = false) {
+  if (count < 4) return Math.max(1, count);
+  if (count === 4) return 2;
+  if (count <= 6 || (phone && count <= 15)) return 3;
+  if (phone || count <= 16) return 4;
+  return count <= 20 ? 5 : 6;
+}
+
 /** Mount the cabinet library, editor, board and native dialogs. */
 export function Ocenomat(props: { navigation: ToolNavigation }) {
   const setActions = [
@@ -546,6 +559,17 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
   const boxes = createMemo(() => machine()?.round?.boxes ?? []);
   const remaining = createMemo(() => boxes().filter((box) => !box.opened).length);
   const empty = () => !state().machines.length;
+  const session = lockerTurnPicker.session;
+  const withTurns = () => !!session()?.students.length;
+  /** Older snapshots already include guests in the present students. */
+  function rosterSize() {
+    const saved = session();
+    if (!saved) return 0;
+    const guests = saved.guests ?? [];
+    if (saved.roster) return saved.roster.length + guests.length;
+    const present = new Set(saved.students.map((person) => person.id));
+    return saved.students.length + guests.filter((person) => !present.has(person.id)).length;
+  }
   return (
     <div id="ocenomat-view" class="ocenomat" hidden>
       <div id="app-error" class="app-error" role="alert" hidden />
@@ -594,63 +618,94 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
             onLibrary={browseSets}
           />
         </div>
-        <div class="locker-lesson-bar">
-          <div>
-            <strong class="board-set-name">{machine()?.name}</strong>
-            <p id="lesson-progress" data-testid="locker-progress" aria-live="polite">
-              Pozostało skrytek: {remaining()} z {boxes().length}
-            </p>
-          </div>
-          <div class="lesson-tools">
-            <Button
-              variant="text"
-              id="lesson-losik"
-              data-testid="locker-configure-turns"
-              title="Wybierz osoby do kolejki lub losowania"
-              onClick={lockerTurnPicker.configure}
-            >
-              Kto wybiera?
-            </Button>
-            {navigationLayout() === "desktop" && (
-              <Options id="lesson-menu" label="Opcje zestawu" actions={setActions} />
-            )}
-          </div>
-        </div>
-        <div class="demo-notice" hidden={!machine()?.demo}>
-          To przykład. Kody prowadzą do stron pokazowych.
-          <Button variant="text" onClick={() => openEditor()}>
-            Utwórz własny zestaw
-          </Button>
-        </div>
-        <LockerTurns session={lockerTurnPicker.session()} actions={lockerTurnPicker.actions} />
-        <div class="machine-stage">
-          <section
-            class="locker-machine"
-            aria-labelledby="locker-title"
-            style={{ "--door": COLORS[machine()?.color ?? 0].color }}
-          >
-            <div class="machine-roof">
-              <span class="machine-wordmark" aria-hidden="true">
-                ocenomat
-              </span>
-              <h2 id="locker-title">Wybierz skrytkę</h2>
+        <strong class="board-set-name">{machine()?.name}</strong>
+        <div
+          class="columns locker-layout"
+          style={{ "--door": COLORS[machine()?.color ?? 0].color }}
+        >
+          <aside class="locker-controls" aria-label="Prowadzenie lekcji">
+            <section class={["locker-set", { "is-demo": !!machine()?.demo }]}>
+              <div class="locker-set-head lesson-tools">
+                <h2>{taskCount(boxes().length)}</h2>
+                {navigationLayout() === "desktop" && (
+                  <Options id="lesson-menu" label="Opcje zestawu" actions={setActions} />
+                )}
+              </div>
+              {machine()?.demo ? (
+                <>
+                  <p>Przykładowe zadania z kodami QR.</p>
+                  <Button
+                    variant="primary"
+                    data-testid="locker-create-own"
+                    onClick={() => openEditor()}
+                  >
+                    <Icon name="plus" />
+                    Utwórz własny zestaw
+                  </Button>
+                </>
+              ) : (
+                <Button data-testid="locker-edit-tasks" onClick={editActiveLesson}>
+                  <Icon name="edit" />
+                  Edytuj zadania
+                </Button>
+              )}
+            </section>
+            <div class="locker-participants">
+              <Button
+                variant="text"
+                id="lesson-losik"
+                data-testid="locker-configure-turns"
+                onClick={lockerTurnPicker.configure}
+                aria-haspopup="dialog"
+              >
+                <Illustration tool="losik" />
+                <span>
+                  {withTurns() && <span class="sr-only">Kto wybiera skrytkę? </span>}
+                  {withTurns() ? session()?.rosterLabel || "Uczestnicy" : "Kto wybiera?"}
+                  {withTurns() && (
+                    <small data-testid="locker-attendance-count">
+                      Obecni: {session()?.students.length} z {rosterSize()}
+                    </small>
+                  )}
+                </span>
+                <Icon name="edit" />
+              </Button>
+              <LockerTurns session={session()} actions={lockerTurnPicker.actions} />
             </div>
-            <div class="locker-grid" id="locker-grid">
-              <Lockers boxes={boxes()} open={openBox} />
-            </div>
-            <div class="machine-plinth" aria-hidden="true">
+          </aside>
+          <div class="machine-stage" data-count={boxes().length}>
+            <section class="locker-machine" aria-labelledby="locker-title">
+              <div class="machine-roof">
+                <h2 id="locker-title">{remaining() ? "Wybierz skrytkę" : "Wszystkie otwarte"}</h2>
+                <p id="lesson-progress" data-testid="locker-progress" aria-live="polite">
+                  Pozostało skrytek: {remaining()} z {boxes().length}
+                </p>
+              </div>
+              <div
+                class="locker-grid"
+                id="locker-grid"
+                style={{
+                  "--columns": lockerColumns(boxes().length),
+                  "--phone-columns": lockerColumns(boxes().length, true),
+                }}
+              >
+                <Lockers boxes={boxes()} open={openBox} />
+              </div>
+              <div class="machine-plinth" aria-hidden="true">
+                <i />
+                <i />
+              </div>
+            </section>
+            <div class="machine-feet" aria-hidden="true">
               <i />
               <i />
             </div>
-          </section>
-          <div class="machine-feet" aria-hidden="true">
-            <i />
-            <i />
+            <div class="lesson-complete" hidden={!boxes().length || remaining() !== 0}>
+              <Button variant="primary" data-testid="locker-next-round" onClick={resetRound}>
+                {newLockerRound}
+              </Button>
+            </div>
           </div>
-        </div>
-        <div class="lesson-complete" hidden={!boxes().length || remaining() !== 0}>
-          <p>Wszystkie skrytki otwarte.</p>
-          <Button onClick={resetRound}>{newLockerRound}</Button>
         </div>
       </section>
       <dialog
@@ -706,6 +761,7 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
       >
         <div class="dialog-layout">
           <DialogFrame
+            dismissible
             id="confirm-title"
             title={confirmation().title}
             actions={
@@ -1209,7 +1265,6 @@ async function resetRound() {
   if (!(await commit(m.id, m, { ...m, round }))) return;
   syncLockerTurns();
   el("lesson-title").focus();
-  toast("Rozpoczęto nową rundę skrytek.");
 }
 /** Connect the mounted view to browser-level dialog and navigation events. */
 export function initialize() {
@@ -1220,6 +1275,8 @@ export function initialize() {
   else if (!persistence.readable)
     showError("Przeglądarka nie udostępniła zapisanych zestawów. Sprawdź dostęp do zapisu.");
   installBackdrop(el("sets-dialog"), () => el("sets-dialog").close());
+  installBackdrop(el("reveal-dialog"), () => el("reveal-dialog").close());
+  installBackdrop(el("confirm-dialog"), () => settleConfirm(false));
   el("confirm-dialog").addEventListener("cancel", (e) => {
     e.preventDefault();
     settleConfirm(false);

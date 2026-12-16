@@ -9,6 +9,15 @@ export class LockerTurns {
     this.draw = root.getByTestId("locker-draw-queue");
   }
 
+  async expectReadyToDraw() {
+    await expect(this.draw).toBeVisible();
+    await expect(this.root.getByTestId("locker-queue")).toBeHidden();
+  }
+
+  async deferByKeyboard() {
+    await this.root.getByTestId("locker-defer").press("Enter");
+  }
+
   async drawByKeyboard() {
     await this.draw.press("Enter");
   }

@@ -4,6 +4,7 @@ import { LockerTurnSettings } from "../components/locker-turn-settings.ts";
 import { LockerTurns } from "../components/locker-turns.ts";
 import { SetLibrary } from "../components/set-library.ts";
 import { SetConfirmation } from "../components/set-confirmation.ts";
+import { ToolMenu } from "../components/tool-menu.ts";
 import { SetEditor } from "../components/set-editor.ts";
 
 export class OcenomatPage {
@@ -75,13 +76,35 @@ export class OcenomatPage {
     await expect(door).toBeFocused();
   }
 
-  async revealDoor(number: number, input: "keyboard" | "mouse" = "mouse") {
+  async revealDoor(number: number, input: "keyboard" | "mouse" | "touch" = "mouse") {
     const door = this.door(number);
     if (input === "keyboard") await door.press("Enter");
+    else if (input === "touch") await door.tap();
     else await door.click();
     const reveal = new LockerReveal(this.page.getByTestId("locker-reveal"));
     await reveal.expectOpen();
     return reveal;
+  }
+
+  async showBoardOnPhone() {
+    await new ToolMenu(this.board.getByTestId("tool-menu")).enterBoard();
+    await expect(this.board.getByTestId("locker-configure-turns")).toBeHidden();
+    await expect(this.switcher).toBeHidden();
+  }
+
+  async requestNextRound() {
+    await this.board.getByTestId("locker-next-round").press("Enter");
+    const dialog = new SetConfirmation(this.page, "confirm");
+    await dialog.expectOpen();
+    return dialog;
+  }
+
+  async expectNextRoundFocused() {
+    await expect(this.board.getByTestId("locker-next-round")).toBeFocused();
+  }
+
+  async expectNoNextRound() {
+    await expect(this.board.getByTestId("locker-next-round")).toBeHidden();
   }
 
   async requestRoundByKeyboard() {
@@ -192,6 +215,12 @@ export class OcenomatPage {
     await expect(library.getByTestId("set-search")).toBeHidden();
     await expect(this.board).toBeHidden();
     await expect(this.board.getByTestId("locker-queue")).toHaveCount(0);
+  }
+
+  async expectAttendance(present: number, total: number) {
+    const count = this.board.getByTestId("locker-attendance-count");
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText(new RegExp(`^\\D*${present}\\D+${total}\\D*$`));
   }
 
   async openTurnSettings() {
