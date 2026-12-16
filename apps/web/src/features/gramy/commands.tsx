@@ -110,29 +110,42 @@ export function createGameCommands(
       const current = courtLineup(game).find((entry) => entry.court === court);
       const choices = availableMatches(game.matches, court);
       if (game.stage !== "live" || !current || !choices.length) return;
+      const selected = current.index ?? choices[0];
+      let currentChoice: HTMLLabelElement | undefined;
       ui.openDialog(
         "Boisko " + court,
         () => (
-          <Field id="court-match" label="Mecz">
-            <select
-              class="kl-field"
-              data-testid="court-match"
-              id="court-match"
-              name="court-match"
-              autofocus
-            >
-              <For each={choices}>
-                {(index) => {
-                  const { a, b } = game.matches[index];
-                  return (
-                    <option value={index} selected={current.index === index}>
-                      {game.teams[a].name} – {game.teams[b].name}
-                    </option>
-                  );
-                }}
-              </For>
-            </select>
-          </Field>
+          <fieldset class="match-choices" data-testid="court-match-list">
+            <legend>Wybierz mecz</legend>
+            <For each={choices}>
+              {(index) => {
+                const { a, b } = game.matches[index];
+                return (
+                  <label
+                    class="kl-choice"
+                    data-testid="court-match-choice"
+                    ref={(row) => {
+                      if (index === selected) currentChoice = row;
+                    }}
+                  >
+                    <input
+                      type="radio"
+                      name="court-match"
+                      data-testid="court-match"
+                      value={index}
+                      checked={index === selected}
+                      autofocus={index === selected}
+                      required
+                    />
+                    <span>
+                      <span data-testid="match-home-name">{game.teams[a].name}</span> –{" "}
+                      <span data-testid="match-away-name">{game.teams[b].name}</span>
+                    </span>
+                  </label>
+                );
+              }}
+            </For>
+          </fieldset>
         ),
         action,
         (data, draft) =>
@@ -140,6 +153,8 @@ export function createGameCommands(
             ? ""
             : "Ten mecz nie jest już dostępny.",
       );
+      // Phones focus the dialog heading, even when the current pairing is below the fold.
+      currentChoice?.scrollIntoView({ block: "nearest" });
     },
     /** Edit the score of a completed match. @param index Fixture index. */
     correctScore(index: number) {

@@ -1,4 +1,6 @@
+/// <reference lib="es2025.regexp" />
 import { expect, type Locator, type Page } from "@playwright/test";
+import { ConfirmationDialog } from "./confirmation-dialog.ts";
 
 export class GameCourt {
   private readonly root: Locator;
@@ -15,12 +17,73 @@ export class GameCourt {
     return this.root.page().getByTestId("workspace-dialog");
   }
 
-  async openMatchPicker() {
-    await this.picker.click();
+  private get matches() {
+    return this.dialog.getByTestId("court-match-list");
+  }
+
+  private choice(home: string, away: string) {
+    const team = (side: "home" | "away", name: string) =>
+      this.root
+        .page()
+        .getByTestId(`match-${side}-name`)
+        .filter({ hasText: new RegExp(`^${RegExp.escape(name)}$`) });
+    return this.matches
+      .getByTestId("court-match-choice")
+      .filter({ has: team("home", home) })
+      .filter({ has: team("away", away) });
+  }
+
+  async openMatchPicker(input: "click" | "keyboard" | "touch" = "click") {
+    if (input === "touch") await this.picker.tap();
+    else if (input === "keyboard") {
+      await this.root.page().bringToFront();
+      await this.picker.press("Enter");
+    } else await this.picker.click();
+    await expect(this.matches).toBeVisible();
+    return new ConfirmationDialog(this.dialog);
   }
 
   async expectMatchFocused() {
-    await expect(this.dialog.getByTestId("court-match")).toBeFocused();
+    const [home, away] = await this.root.getByTestId("court-team-name").allTextContents();
+    const selected = this.choice(home, away).getByTestId("court-match");
+    await expect(selected).toBeChecked();
+    await expect(selected).toBeFocused();
+    await expect(selected).toBeInViewport({ ratio: 1 });
+  }
+
+  async expectScrollableChoices(count: number) {
+    const body = this.dialog.getByTestId("dialog-body");
+    await expect(this.matches.getByTestId("court-match")).toHaveCount(count);
+    expect(
+      await body.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight,
+      ),
+    ).toBe(true);
+    await expect(this.dialog.getByTestId("dialog-submit")).toBeInViewport({ ratio: 1 });
+    await expect(this.dialog.getByTestId("dialog-cancel")).toBeInViewport({ ratio: 1 });
+  }
+
+  async expectPhoneChoice(home: string, away: string) {
+    await expect(this.dialog.getByTestId("dialog-heading")).toBeFocused();
+    const row = this.choice(home, away);
+    await expect(row.getByTestId("court-match")).toBeChecked();
+    await expect(row).toBeInViewport({ ratio: 1 });
+  }
+
+  async selectPair(home: string, away: string, input: "touch" | "click" | "arrow-up") {
+    const row = this.choice(home, away);
+    if (input === "touch") await row.tap();
+    else if (input === "click") await row.click();
+    else await this.root.page().keyboard.press("ArrowUp");
+    await expect(row.getByTestId("court-match")).toBeChecked();
+    if (input === "arrow-up") await expect(row.getByTestId("court-match")).toBeFocused();
+  }
+
+  async discardMatchChange() {
+    await this.dialog.getByTestId("dialog-cancel").click();
+    await expect(this.dialog.getByTestId("dialog-keep")).toBeFocused();
+    await this.dialog.getByTestId("dialog-discard").press("Enter");
+    await expect(this.dialog).toBeHidden();
   }
 
   async cancelMatchByKeyboard() {

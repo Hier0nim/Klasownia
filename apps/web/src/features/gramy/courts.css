@@ -132,6 +132,35 @@ body:not(.board) .game-board-name {
   margin: 4px auto 0;
   min-height: 44px;
 }
+.match-choices {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.match-choices legend {
+  margin-bottom: 10px;
+  color: var(--kl-muted);
+}
+.match-choices .kl-choice {
+  min-height: 48px;
+  background: var(--kl-canvas);
+  overflow-wrap: anywhere;
+}
+.match-choices .kl-choice:has(:checked) {
+  border-color: var(--kl-paint-peach);
+  background: color-mix(in srgb, var(--kl-paint-peach) 30%, var(--kl-panel));
+}
+@media (min-width: 700px) {
+  dialog.kl-dialog:has(.match-choices > label:nth-of-type(6)) {
+    inline-size: min(47rem, calc(100% - 40px));
+  }
+  .match-choices:has(> label:nth-of-type(6)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .court-next {
   margin-bottom: 0.45rem;
   color: var(--kl-muted);

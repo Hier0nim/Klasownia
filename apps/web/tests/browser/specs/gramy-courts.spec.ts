@@ -209,3 +209,135 @@ test("switching between a manual assignment and a live match leaves both courts 
   await second.expectTeams("Sowy", "Rysie");
   await second.expectHomeScore(1);
 });
+
+const longName = "KoszykarzeBezSpacjiZBardzoDługąNazwąDrużyny";
+
+/** A completed fixture precedes the available pairs. The last pair is assigned manually. */
+function matchChoices(courts = 1) {
+  return lessonBackup(({ game }) => {
+    game.stage = "live";
+    game.courts = courts;
+    game.teams = [
+      "Sowy",
+      "Lisy",
+      longName,
+      "Wilki",
+      "Orły",
+      "Koty",
+      "Pumy",
+      "Rysie",
+      "Węże",
+      "Żaby",
+      "Jeże",
+      "Kos",
+      "Kruki",
+      "Wróble",
+    ].map((name) => ({ name, members: [] }));
+    game.matches = game.teams.slice(1).map((_, index) => ({
+      a: index + 1,
+      b: 0,
+      court: 1,
+      slot: index + 1,
+      started: index === 0,
+      done: index === 0,
+      clock: { seconds: 240, left: 240, ends: 0 },
+      score: [0, 0],
+    }));
+    game.courtChoices = { 1: 12 };
+  });
+}
+
+test("the selected pairing stays in view on a short screen and arrow selection saves its fixture index", async ({
+  page,
+  context,
+  workspace,
+  gramy,
+}) => {
+  await page.setViewportSize({ width: 844, height: 320 });
+  const backup = matchChoices();
+  const original: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await gramy.open();
+  const court = gramy.followFirstCourt();
+  await court.expectTeams("Wróble", "Sowy");
+  const before = await context.storageState({ indexedDB: true });
+  await court.openMatchPicker("keyboard");
+  await court.expectMatchFocused();
+  await court.expectScrollableChoices(12);
+  await court.cancelMatchByKeyboard();
+  await court.expectPickerFocused();
+  await court.openMatchPicker("keyboard");
+  await court.selectPair("Kruki", "Sowy", "arrow-up");
+  await court.discardMatchChange();
+  await court.expectPickerFocused();
+  await court.expectTeams("Wróble", "Sowy");
+  expect(await context.storageState({ indexedDB: true })).toEqual(before);
+  const picker = await court.openMatchPicker("keyboard");
+  await court.selectPair("Kruki", "Sowy", "arrow-up");
+  await picker.confirm();
+  await court.expectPickerFocused();
+  await workspace.reload();
+  await court.expectTeams("Kruki", "Sowy");
+  const dialog = await workspace.toolMenu("gramy").openBackup();
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await dialog.download("backup"));
+  expect(saved.workspace.game).toEqual({ ...original.workspace.game, courtChoices: { 1: 11 } });
+});
+
+test.describe(() => {
+  test.use({
+    hasTouch: async ({ browserName }, use) => use(browserName === "chromium"),
+    viewport: { width: 320, height: 480 },
+  });
+  test("a phone shows the assigned pair and lets the teacher pick a wrapped team name", async ({
+    browserName,
+    workspace,
+    gramy,
+  }) => {
+    await workspace.open(matchChoices());
+    await gramy.open();
+    const court = gramy.followFirstCourt();
+    const input = browserName === "chromium" ? "touch" : "click";
+    const picker = await court.openMatchPicker(input);
+    await court.expectPhoneChoice("Wróble", "Sowy");
+    await court.expectScrollableChoices(12);
+    await court.selectPair(longName, "Sowy", input);
+    await picker.confirm();
+    await court.expectTeams(longName, "Sowy");
+  });
+});
+
+test("an empty court defaults to the first playable pair, skipping completed fixtures", async ({
+  workspace,
+  gramy,
+}) => {
+  await workspace.open(matchChoices(2));
+  await gramy.open();
+  const second = await gramy.switchCourt(2);
+  const picker = await second.openMatchPicker();
+  await second.expectPhoneChoice(longName, "Sowy");
+  await picker.confirm();
+  await second.expectTeams(longName, "Sowy");
+  await workspace.reload();
+  await gramy.switchCourt(2);
+  await second.expectTeams(longName, "Sowy");
+});
+
+test("discarding a stale match choice keeps the other tab's paused game and assigned pair", async ({
+  workspace,
+  gramy,
+  otherGramy,
+}) => {
+  await workspace.open(matchChoices());
+  await gramy.open();
+  await otherGramy.open();
+  const court = gramy.followFirstCourt();
+  const picker = await court.openMatchPicker("keyboard");
+  await court.selectPair("Wilki", "Sowy", "click");
+  await otherGramy.pauseByKeyboard();
+  await otherGramy.expectPaused();
+  await picker.submitDraft();
+  await picker.expectConflict();
+  await picker.discardAndReload();
+  await gramy.expectPaused();
+  await court.expectTeams("Wróble", "Sowy");
+});
