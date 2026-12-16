@@ -25,6 +25,35 @@ test("Losik and Składy follow saved results and keep their controls usable", as
   await drawFollower.workspace.expectNoReloadPrompt();
 });
 
+const pupils = [
+  { id: "ada", name: "Ada" },
+  { id: "jan", name: "Jan" },
+];
+
+function twoPupilLesson() {
+  return lessonBackup((state) => {
+    state.sources.losik = { classId: "", label: "Lista", students: pupils, excluded: [] };
+  });
+}
+
+test("Losik keeps keyboard focus through each queue turn and restart", async ({
+  workspace,
+  losik,
+}) => {
+  await workspace.open(twoPupilLesson());
+  await losik.open();
+  await losik.switchToQueueByKeyboard();
+  await losik.startQueueByKeyboard();
+  const first = await losik.expectQueueTurnFocused();
+  await losik.continueQueueByKeyboard();
+  const second = await losik.expectQueueTurnFocused();
+  expect([first, second].sort()).toEqual(pupils.map((pupil) => pupil.name));
+  await losik.continueQueueByKeyboard();
+  await losik.expectQueueRestartFocused();
+  await losik.continueQueueByKeyboard();
+  await losik.expectQueueTurnFocused();
+});
+
 test.describe(() => {
   test.use({ reducedMotion: "no-preference" });
 
@@ -32,15 +61,7 @@ test.describe(() => {
     workspace,
     losik,
   }) => {
-    const pupils = [
-      { id: "ada", name: "Ada" },
-      { id: "jan", name: "Jan" },
-    ];
-    await workspace.open(
-      lessonBackup((state) => {
-        state.sources.losik = { classId: "", label: "Lista", students: pupils, excluded: [] };
-      }),
-    );
+    await workspace.open(twoPupilLesson());
     await losik.open();
     const selected = await losik.drawWithReel();
     expect(pupils.map((pupil) => pupil.name)).toContain(selected);

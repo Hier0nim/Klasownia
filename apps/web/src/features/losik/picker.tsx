@@ -11,6 +11,8 @@ export function Picker(
     setMode: (mode: "single" | "queue") => void;
   },
 ) {
+  // Route focus follows this ID when the queue swaps its primary button.
+  const queueActionId = "picker-queue-action";
   const picker = props.picker;
   const names = createMemo(() => new Map(props.students.map((person) => [person.id, person.name])));
   const queue = createMemo(() => picker.queue.filter((id) => names().has(id)));
@@ -80,7 +82,12 @@ export function Picker(
               {queueMode() ? (
                 queue().length ? (
                   <>
-                    <Button variant="primary" data-action="next-person">
+                    <Button
+                      id={queueActionId}
+                      variant="primary"
+                      data-action="next-person"
+                      data-testid="next-person"
+                    >
                       {queue().length === 1 ? "Zakończ kolejkę" : "Następna osoba"}
                     </Button>
                     <Button variant="text" data-action="defer-person" disabled={queue().length < 2}>
@@ -92,6 +99,7 @@ export function Picker(
                   </>
                 ) : (
                   <Button
+                    id={queueActionId}
                     variant="primary"
                     data-action="draw-queue"
                     data-testid="draw-queue"

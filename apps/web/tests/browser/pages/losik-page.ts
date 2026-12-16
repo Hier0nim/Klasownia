@@ -38,6 +38,25 @@ export class LosikPage {
     await expect(this.page.getByTestId("draw-queue")).toBeVisible();
   }
 
+  async startQueueByKeyboard() {
+    await this.page.getByTestId("draw-queue").press("Enter");
+  }
+
+  async continueQueueByKeyboard() {
+    await this.page.keyboard.press("Enter");
+  }
+
+  async expectQueueTurnFocused() {
+    await expect(this.page.getByTestId("next-person")).toBeFocused();
+    await expect(this.winner).not.toBeEmpty();
+    return this.winner.innerText();
+  }
+
+  async expectQueueRestartFocused() {
+    await expect(this.page.getByTestId("draw-queue")).toBeFocused();
+    await this.expectNoWinner();
+  }
+
   async expectNoWinner() {
     await expect(this.winner).toHaveCount(0);
   }
