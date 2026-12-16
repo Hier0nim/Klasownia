@@ -9,7 +9,7 @@
     "start": "vite",
     "test": "node --test tests/*.test.cts",
     "test:browser": "npm run build && playwright test",
-    "check": "tsc --noEmit && tsc -p tsconfig.browser.json && npm test",
+    "check": "tsc --noEmit && tsc -p tsconfig.worker.json && tsc -p tsconfig.browser.json && npm test",
     "build": "vite build",
     "preview": "vite preview"
   },

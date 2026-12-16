@@ -85,3 +85,8 @@ render(() => <App />, requireId("app"));
 const ocenomat = initializeOcenomat();
 initialize(ocenomat, navigation);
 installHints(document);
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  // Registration may be blocked by browser policy. The online app still works.
+  void navigator.serviceWorker.register("./shell.js", { updateViaCache: "none" }).catch(() => {});
+}
