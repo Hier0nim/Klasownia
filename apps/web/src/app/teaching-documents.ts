@@ -1,5 +1,8 @@
 import * as v from "valibot";
-import { initialState as initialCabinets, validateState } from "../features/ocenomat/model.ts";
+import {
+  initialState as initialCabinets,
+  validateCabinetDocuments,
+} from "../features/ocenomat/model.ts";
 import type { ParsedBackup } from "./backup.ts";
 import { initialWorkspace, seedDemoRosters } from "./storage.ts";
 import { decodeWorkspace, parseSavedJson, record } from "./workspace-data.ts";
@@ -120,7 +123,7 @@ export function assembleDocuments(rows: TeachingDocument[], revision: number): T
   if (documents.size) throw new Error("Unreferenced teaching documents");
   return {
     workspace: decodeWorkspace(workspace),
-    ocenomat: validateState({ activeId: index.activeId, machines }),
+    ocenomat: validateCabinetDocuments({ activeId: index.activeId, machines }),
   };
 }
 

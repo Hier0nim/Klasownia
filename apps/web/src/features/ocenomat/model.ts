@@ -101,10 +101,23 @@ export function normalizeURL(value: string) {
 function validID(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 128;
 }
-/** Validate the cabinet library and its task assignments. */
+// Retain only the last successful library, bounded by MAX_MACHINES * MAX_TASKS.
+let encodedLinks = new Set<string>();
+
+/** Fully encode every link on import and legacy snapshot conversion. */
 export function validateState(data: unknown): CabinetState {
+  return validateLibrary(data);
+}
+
+/** Recheck teaching documents, reusing only exact links that passed the encoder. */
+export function validateCabinetDocuments(data: unknown): CabinetState {
+  return validateLibrary(data, encodedLinks);
+}
+
+function validateLibrary(data: unknown, previous?: ReadonlySet<string>): CabinetState {
   if (!isRecord(data) || !Array.isArray(data.machines) || data.machines.length > MAX_MACHINES)
     throw new Error("Ten plik nie jest poprawną kopią Ocenomatu.");
+  const links = new Set<string>();
   const ids = new Set<string>();
   const machines = data.machines.map((m: unknown) => {
     if (
@@ -124,22 +137,20 @@ export function validateState(data: unknown): CabinetState {
     ids.add(m.id);
     const taskIds = new Set<string>();
     const tasks = m.tasks.map((t: unknown) => {
+      if (!isRecord(t)) throw new Error("Kopia zawiera nieprawidłowe zadanie lub link.");
+      const { id, title, url } = t;
       if (
-        !isRecord(t) ||
-        !validID(t.id) ||
-        taskIds.has(t.id) ||
-        typeof t.title !== "string" ||
-        t.title.length > 100 ||
-        typeof t.url !== "string" ||
-        !validURL(t.url)
+        !validID(id) ||
+        taskIds.has(id) ||
+        typeof title !== "string" ||
+        title.length > 100 ||
+        typeof url !== "string" ||
+        (!previous?.has(url) && !validURL(url))
       )
         throw new Error("Kopia zawiera nieprawidłowe zadanie lub link.");
-      taskIds.add(t.id);
-      return {
-        id: t.id,
-        title: t.title,
-        url: t.url,
-      };
+      taskIds.add(id);
+      links.add(url);
+      return { id, title, url };
     });
     let round: CabinetRound | null = null;
     if (m.round !== null) {
@@ -188,6 +199,7 @@ export function validateState(data: unknown): CabinetState {
       round,
     };
   });
+  encodedLinks = links;
   return {
     activeId: machines.find((m) => m.id === data.activeId)?.id ?? machines[0]?.id ?? null,
     machines,
