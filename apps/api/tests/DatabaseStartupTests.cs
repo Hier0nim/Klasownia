@@ -204,6 +204,76 @@ public sealed class DatabaseStartupTests : IDisposable
         Assert.Equal(1L, Execute("SELECT Revision FROM Documents WHERE Version = 1;"));
     }
 
+    [Fact]
+    public async Task PopulatedTombstoneDatabaseUpgradesWithEmptyClassTablesAndPreservedStateAsync()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var mutationId = Guid.NewGuid();
+        var hash = SHA256.HashData("Synthetic receipt 04c91"u8);
+        var deletedUtc = new DateTime(2026, 12, 15, 10, 30, 0, DateTimeKind.Utc);
+        Guid workspaceId;
+        await using (var factory = new ApiFactory(ConnectionString, KeysPath))
+        {
+            // Downgrade the empty schema to DocumentTombstones, then populate rows for the fresh upgrade.
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+                await db.GetService<IMigrator>().MigrateAsync("20261214211723_DocumentTombstones", token);
+            }
+            await SaveDocumentAsync(factory);
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+                var workspace = await db.Workspaces.SingleAsync(token);
+                workspaceId = workspace.Id;
+                workspace.Generation = 7;
+                using var documents = db.DocumentsFor(workspace);
+                workspace.Cursor++;
+                db.Documents.Add(documents.CreateTombstone("timer:removed", deletedUtc));
+                db.AddReceipt(workspace, mutationId, hash, deletedUtc);
+                await db.SaveChangesAsync(token);
+            }
+        }
+
+        var beforeEnvelope = Assert.IsType<byte[]>(Execute("SELECT WrappedKey FROM Workspaces;"));
+        var beforeCiphertext = Assert.IsType<byte[]>(Execute("""
+            SELECT Ciphertext FROM Documents WHERE Key = 'gramy:initial';
+            """));
+
+        await StartAndCheckHealthAsync();
+
+        Assert.Equal(0L, Execute("SELECT COUNT(*) FROM Classes;"));
+        Assert.Equal(0L, Execute("SELECT COUNT(*) FROM ClassPupils;"));
+
+        await using var upgraded = new ApiFactory(ConnectionString, KeysPath);
+        await using var check = upgraded.Services.CreateAsyncScope();
+        var stored = check.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var workspaceAfter = await stored.Workspaces.SingleAsync(token);
+        Assert.Equal(workspaceId, workspaceAfter.Id);
+        Assert.Equal(7L, workspaceAfter.Generation);
+        Assert.Equal(2L, workspaceAfter.Cursor);
+        Assert.Equal(beforeEnvelope, Assert.IsType<byte[]>(workspaceAfter.WrappedKey));
+        using var documentsAfter = stored.DocumentsFor(workspaceAfter);
+        var live = await documentsAfter.Rows.SingleAsync(d => d.DeletedUtc == null, token);
+        Assert.Equal("gramy:initial", live.Key);
+        Assert.Equal(1, live.Version);
+        Assert.Equal(1, live.Revision);
+        Assert.Equal(beforeCiphertext, live.Ciphertext);
+        Assert.Equal(Encoding.UTF8.GetBytes(Secret), documentsAfter.Read(live));
+        var tombstone = await documentsAfter.Rows.SingleAsync(d => d.DeletedUtc != null, token);
+        Assert.Equal("timer:removed", tombstone.Key);
+        Assert.Equal(2, tombstone.Revision);
+        Assert.NotNull(tombstone.DeletedUtc);
+        Assert.Equal(deletedUtc, tombstone.DeletedUtc.Value);
+        Assert.Empty(tombstone.Nonce);
+        Assert.Empty(tombstone.Tag);
+        Assert.Empty(tombstone.Ciphertext);
+        var receipt = await stored.CheckReceiptAsync(workspaceAfter.Id, mutationId, hash, token);
+        Assert.True(receipt.HasValue);
+        Assert.Equal(2L, receipt.Value.Cursor);
+        Assert.True(receipt.Value.Matches);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

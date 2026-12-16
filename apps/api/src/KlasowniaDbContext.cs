@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Klasownia.Api.Auth;
+using Klasownia.Api.Classes;
 using Klasownia.Api.Sync;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -10,12 +11,18 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
     IDataProtectionProvider provider) : DbContext(options)
 {
     public DbSet<Workspace> Workspaces => Set<Workspace>();
+    public DbSet<TeachingClass> Classes => Set<TeachingClass>();
+    public DbSet<ClassPupil> ClassPupils => Set<ClassPupil>();
     public DbSet<WorkspaceDocument> Documents => Set<WorkspaceDocument>();
     public DbSet<MutationReceipt> MutationReceipts => Set<MutationReceipt>();
     public DbSet<DeviceSession> DeviceSessions => Set<DeviceSession>();
     public DbSet<EmailLookupKey> EmailLookupKeys => Set<EmailLookupKey>();
     public DbSet<EmailChallenge> EmailChallenges => Set<EmailChallenge>();
     public DbSet<Pairing> Pairings => Set<Pairing>();
+
+    /// <summary>Only the first write may create the envelope, after advancing the cursor to one.</summary>
+    public RowProtector ProtectRows(Workspace workspace, bool firstWrite = false) =>
+        new(workspace.Id, workspace.OpenKey(provider, createIfMissing: firstWrite));
 
     /// <summary>Open before advancing the cursor. Dispose after the operation, even if it rolls back.</summary>
     public WorkspaceDocuments DocumentsFor(Workspace workspace) => new(Documents, workspace, provider);
@@ -55,6 +62,14 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
         modelBuilder.Entity<Workspace>().HasIndex(w => w.EmailHash).IsUnique();
         modelBuilder.Entity<Workspace>().HasIndex(w => w.RecoveryKeyHash).IsUnique();
         modelBuilder.Entity<Pairing>().HasOne(p => p.ApprovedBy).WithMany().OnDelete(DeleteBehavior.Cascade);
+        var classes = modelBuilder.Entity<TeachingClass>();
+        classes.HasOne<Workspace>().WithMany().HasForeignKey(c => c.WorkspaceId);
+        classes.ComplexProperty(c => c.Audit, RowAudit.Configure);
+        classes.HasIndex(c => new { c.WorkspaceId, c.Revision });
+        var pupils = modelBuilder.Entity<ClassPupil>();
+        pupils.HasOne<TeachingClass>().WithMany().HasForeignKey(p => new { p.WorkspaceId, p.ClassId });
+        pupils.ComplexProperty(p => p.Audit, RowAudit.Configure);
+        pupils.HasIndex(p => new { p.WorkspaceId, p.Revision });
         modelBuilder.Entity<WorkspaceDocument>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
         modelBuilder.Entity<MutationReceipt>().HasOne<Workspace>().WithMany().HasForeignKey(r => r.WorkspaceId);
         modelBuilder.Entity<DeviceSession>().HasOne<Workspace>().WithMany().HasForeignKey(d => d.WorkspaceId);
@@ -63,9 +78,12 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
     /// <summary>Check workspace and email key envelopes without loading document contents.</summary>
     public async Task VerifyKeysAsync()
     {
-        if (await Documents.AnyAsync(d => !Workspaces.Any(w => w.Id == d.WorkspaceId && w.WrappedKey != null)))
+        var keyed = Workspaces.Where(w => w.WrappedKey != null).Select(w => w.Id);
+        if (await Documents.AnyAsync(d => !keyed.Contains(d.WorkspaceId)) ||
+            await Classes.AnyAsync(c => !keyed.Contains(c.WorkspaceId)) ||
+            await ClassPupils.AnyAsync(p => !keyed.Contains(p.WorkspaceId)))
         {
-            throw new CryptographicException("Missing workspace key for stored documents.");
+            throw new CryptographicException("Missing workspace key for stored data.");
         }
 
         await foreach (var workspace in Workspaces.AsNoTracking().Where(w => w.WrappedKey != null).AsAsyncEnumerable())
