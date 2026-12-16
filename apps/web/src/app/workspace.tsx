@@ -29,7 +29,7 @@ import { RosterEditor } from "../features/classes/roster-editor.tsx";
 import { canEditRoster, readRoster, refreshedStudents } from "../features/classes/roster-model.ts";
 import { updateTimer } from "../features/cyk/timing.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
-import { quickTeams, replayDraft } from "../features/gramy/draft.ts";
+import { changeGameClass, quickTeams, replayDraft } from "../features/gramy/draft.ts";
 import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
 import { mountTeamEditor } from "../features/teams/team-editor.tsx";
@@ -1150,9 +1150,22 @@ const routeCallbacks = {
     },
     /** Copy the selected class to the active tournament. @param classId Class ID, or empty to clear. */
     selectClass(classId: string) {
+      if (state.game.stage !== "setup" || source("gramy").classId === classId) return;
       const entry = findClass(classId);
-      if (entry) state.sources.gramy = classRoster(entry);
-      else delete state.sources.gramy;
+      if (classId && (!entry || entry.archived || blockedRoster(entry.students, entry.name)))
+        return;
+      if (state.game.teams.some((team) => team.members.length)) {
+        confirmAction(
+          entry ? "Zmienić klasę i wylosować składy?" : "Odłączyć klasę?",
+          entry
+            ? `Obecnych graczy zastąpią osoby z listy „${entry.name}”. Nazwy drużyn i ustawienia pozostaną bez zmian.`
+            : "Gracze zostaną w drużynach. Rozgrywki nie będą przypisane do klasy.",
+          entry ? "Zmień i losuj" : "Odłącz klasę",
+          (draft) => changeGameClass(draft, entry),
+        );
+        return;
+      }
+      changeGameClass(state, entry);
       commit();
     },
     editTeams: () => editTeams(true),

@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { ConfirmationDialog } from "../components/confirmation-dialog.ts";
 import { GameCourt } from "../components/game-court.ts";
 import { GamePlan } from "../components/game-plan.ts";
 import { TeamEditor } from "../components/team-editor.ts";
@@ -77,15 +78,33 @@ export class GramyPage {
     await expect(court.getByTestId("court-tally")).toHaveText([String(home), String(away)]);
   }
 
-  async requestTeams(name: string, classId: string) {
+  async openClassSettings() {
+    await this.page.bringToFront();
     await this.settingsToggle.press("Enter");
+    await expect(this.classSelect).toBeVisible();
+  }
+
+  async requestClassChange(classId: string) {
+    await this.classSelect.focus();
+    await this.classSelect.selectOption(classId);
+    const root = this.page.getByTestId("workspace-dialog");
+    await expect(root.getByTestId("dialog-heading")).toBeFocused();
+    return new ConfirmationDialog(root);
+  }
+
+  async expectClassFocused() {
+    await expect(this.classSelect).toBeFocused();
+  }
+
+  async requestTeams(name: string, classId: string) {
+    await this.openClassSettings();
     await this.name.fill(name);
     await this.classSelect.selectOption(classId);
     await this.page.getByTestId("game-draw-teams").click();
   }
 
   async typeDraftName(name: string) {
-    await this.settingsToggle.press("Enter");
+    await this.openClassSettings();
     await this.name.fill("");
     await this.name.pressSequentially(name);
   }
@@ -156,6 +175,7 @@ export class GramyPage {
   }
 
   async pauseByKeyboard() {
+    await this.page.bringToFront();
     await this.page.getByTestId("game-pause").press("Enter");
   }
 

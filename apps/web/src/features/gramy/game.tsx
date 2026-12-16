@@ -153,7 +153,13 @@ function Setup(props: GameProps) {
               id="tournament-class"
               data-testid="game-class"
               class="kl-field"
-              onChange={(event) => props.commands.selectClass(event.currentTarget.value)}
+              onChange={(event) => {
+                const field = event.currentTarget;
+                const requested = field.value;
+                // The old class still owns the lineup until a confirmed save succeeds.
+                field.value = props.roster.classId;
+                props.commands.selectClass(requested);
+              }}
             >
               <option value="" selected={!props.roster.classId}>
                 Bez przypisanej klasy

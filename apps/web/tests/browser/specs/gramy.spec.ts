@@ -246,3 +246,122 @@ test("a new game after a final drops the old class, teams and rules", async ({
     matches: [],
   });
 });
+
+/** A named setup with a guest and a replacement class containing namesakes. */
+function linkedGameBackup() {
+  return lessonBackup((state) => {
+    state.activities = { gramy: { active: { id: "cup", name: "Puchar" }, saved: [] } };
+    state.sources.gramy = state.sources.sklady;
+    const [first, second] = state.sources.gramy.students;
+    state.game.teams = [
+      { name: "Sowy", color: 4, members: [first] },
+      { name: "Lisy", color: 1, members: [second, { id: "g", name: "Gość", temporary: true }] },
+      { name: "Wilki", color: 0, members: [] },
+    ];
+    state.game.minutes = 7;
+    state.game.score = false;
+    state.classes.push({
+      id: "next",
+      name: "6B",
+      students: ["Ewa", "Ewa", "Ada", "Jan", "Ala"].map((name, i) => ({ id: `next-${i}`, name })),
+    });
+  });
+}
+
+test("only confirming a class change replaces the players across the existing teams", async ({
+  workspace,
+  gramy,
+}) => {
+  const backup = linkedGameBackup();
+  const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await gramy.open();
+  await gramy.openClassSettings();
+  const pending = await gramy.requestClassChange("next");
+  await gramy.expectClass("demo");
+  await pending.cancel();
+  await gramy.expectClassFocused();
+  await gramy.expectClass("demo");
+  await gramy.expectDraftTeams(
+    original.game.teams.map((team) => team.members.map((member) => member.name)),
+  );
+  const change = await gramy.requestClassChange("next");
+  await change.confirm();
+  await gramy.expectClassFocused();
+  await gramy.expectClass("next");
+  await workspace.reload();
+  await gramy.expectClass("next");
+  await gramy.expectDraftName("Puchar");
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+    await workspace.downloadBackup(),
+  );
+  const entry = original.classes[1];
+  expect(saved.sources.gramy).toEqual({
+    classId: entry.id,
+    label: entry.name,
+    students: entry.students,
+    excluded: [],
+  });
+  const { teams, ...rules } = saved.game;
+  const { teams: oldTeams, ...originalRules } = original.game;
+  expect(rules).toEqual(originalRules);
+  expect(teams.map(({ name, color }) => ({ name, color }))).toEqual(
+    oldTeams.map(({ name, color }) => ({ name, color })),
+  );
+  expect(teams.map((team) => team.members.length)).toEqual([2, 2, 1]);
+  expect(teams.flatMap((team) => team.members.map((member) => member.id)).sort()).toEqual(
+    entry.students.map((student) => student.id).sort(),
+  );
+  expect(saved.activities?.gramy).toEqual(original.activities?.gramy);
+  expect(saved.classes).toEqual(original.classes);
+});
+
+test("Escape keeps the class, and confirming detachment saves the same players", async ({
+  workspace,
+  gramy,
+}) => {
+  const backup = linkedGameBackup();
+  const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await gramy.open();
+  await gramy.openClassSettings();
+  const pending = await gramy.requestClassChange("");
+  await pending.dismissByEscape();
+  await gramy.expectClassFocused();
+  await workspace.reload();
+  await gramy.expectClass("demo");
+  await gramy.openClassSettings();
+  const detach = await gramy.requestClassChange("");
+  await detach.confirm();
+  await gramy.expectClassFocused();
+  await workspace.reload();
+  await gramy.expectClass("");
+  await gramy.expectDraftName("Puchar");
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+    await workspace.downloadBackup(),
+  );
+  expect(saved.sources.gramy).toBeUndefined();
+  expect(saved.game).toEqual(original.game);
+});
+
+test("a stale redraw cannot overwrite a match started in another tab", async ({
+  workspace,
+  gramy,
+  otherGramy,
+}) => {
+  await workspace.open(linkedGameBackup());
+  await gramy.open();
+  await otherGramy.open();
+  await gramy.openClassSettings();
+  const change = await gramy.requestClassChange("next");
+  await otherGramy.startGame();
+  await otherGramy.pauseByKeyboard();
+  await otherGramy.expectPaused();
+  await change.submitDraft();
+  await change.expectConflict();
+  await change.keepDraft();
+  await change.expectConflict();
+  await gramy.expectClass("demo");
+  await change.discardAndReload();
+  await gramy.expectPaused();
+});
