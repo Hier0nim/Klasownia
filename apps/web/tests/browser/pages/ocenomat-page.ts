@@ -163,6 +163,11 @@ export class OcenomatPage {
     return new SetEditor(root);
   }
 
+  async createFirstSet() {
+    await this.page.getByTestId("set-library").getByTestId("set-create-first").click();
+    return this.editor();
+  }
+
   async editSavedSet(name: string) {
     const picker = await this.browseSets();
     return picker.edit(name);

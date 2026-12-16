@@ -10,6 +10,7 @@ export class SetEditor {
   private readonly reload: Locator;
   private readonly back: Locator;
   private readonly tasks: Locator;
+  private readonly links: Locator;
 
   constructor(root: Locator) {
     this.root = root;
@@ -18,6 +19,7 @@ export class SetEditor {
     this.reload = root.getByTestId(/^set-reload(?:-conflict)?$/);
     this.back = root.getByTestId("set-editor-back");
     this.tasks = root.getByTestId("set-task");
+    this.links = root.getByTestId("set-bulk-links");
   }
 
   private url(task: number) {
@@ -44,6 +46,64 @@ export class SetEditor {
 
   async draftUrl(task: number, url: string) {
     await this.url(task).fill(url);
+  }
+
+  async expectTaskCount(count: number, limit: number) {
+    await expect(this.root.getByTestId("set-task-count")).toHaveText(`${count} / ${limit}`);
+  }
+
+  async expectFull() {
+    await expect(this.root.getByTestId("set-task-add")).toBeDisabled();
+    await expect(this.root.getByTestId("set-bulk-open")).toBeDisabled();
+  }
+
+  async draftTitle(task: number, value: string) {
+    const row = this.tasks.nth(task - 1);
+    const field = row.getByTestId("set-task-title");
+    if (!(await field.isVisible())) await row.getByTestId("set-task-title-toggle").press("Enter");
+    await field.fill(value);
+  }
+
+  /** Supply plain text without reading or changing the system clipboard. */
+  async pasteLinks(task: number, text: string) {
+    const url = this.url(task);
+    await url.focus();
+    await url.evaluate((field, value) => {
+      const paste = new ClipboardEvent("paste", {
+        clipboardData: new DataTransfer(),
+        bubbles: true,
+        cancelable: true,
+      });
+      paste.clipboardData?.setData("text/plain", value);
+      field.dispatchEvent(paste);
+    }, text);
+  }
+
+  async expectPendingLinks(value: string) {
+    await expect(this.links).toBeFocused();
+    await expect(this.links).toHaveValue(value);
+  }
+
+  async draftLinks(value: string) {
+    if (!(await this.links.isVisible())) await this.root.getByTestId("set-bulk-open").click();
+    await this.links.fill(value);
+  }
+
+  async addLinks(input: "keyboard" | "touch" = "keyboard") {
+    const add = this.root.getByTestId("set-bulk-add");
+    if (input === "touch") await add.tap();
+    else await add.press("Enter");
+  }
+
+  async expectLinksRejected() {
+    await expect(this.root.getByTestId("set-bulk-error")).toBeVisible();
+    await expect(this.links).toBeFocused();
+  }
+
+  async cancelLinks() {
+    await this.root.getByTestId("set-bulk-cancel").click();
+    await expect(this.links).toBeHidden();
+    await expect(this.root.getByTestId("set-bulk-open")).toBeFocused();
   }
 
   async expectUrlFocused(task: number) {
