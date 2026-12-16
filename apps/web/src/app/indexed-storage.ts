@@ -19,10 +19,22 @@ import { decodeWorkspace, parseSavedJson, record } from "./workspace-data.ts";
 import type { SavedClass } from "./workspace-schema.ts";
 import { updateTimer } from "../features/cyk/timing.ts";
 import { expireMatchClocks } from "../features/gramy/session.ts";
+import {
+  checkServerBase,
+  parseBinding,
+  validateBaseline,
+  type Binding,
+  type DocumentEdit,
+  type PendingBatch,
+  type ServerBase,
+} from "./pending-edits.ts";
 
 type SaveResult = "saved" | "stale" | "damaged" | "unavailable";
 
 interface KlasowniaDatabase extends DBSchema {
+  serverDocuments: { key: string; value: TeachingDocument };
+  sync: { key: "base"; value: ServerBase };
+  pending: { key: number; value: PendingBatch };
   documents: { key: string; value: TeachingDocument };
   snapshots: {
     key: "teaching" | "revision" | "restore-revision" | "untouched-demo";
@@ -30,24 +42,36 @@ interface KlasowniaDatabase extends DBSchema {
   };
 }
 
-type Database = IDBPDatabase<KlasowniaDatabase>;
+interface Database {
+  db: IDBPDatabase<KlasowniaDatabase>;
+  binding?: Binding;
+}
+const localStores = ["snapshots", "documents"] as const;
+const enrolledStores = [...localStores, "sync", "serverDocuments", "pending"] as const;
 type Mode = "readonly" | "readwrite";
 type Transaction<Access extends Mode = Mode> = IDBPTransaction<
   KlasowniaDatabase,
-  ["snapshots", "documents"],
+  typeof localStores | typeof enrolledStores,
   Access
 >;
 
 export const databaseName = "klasownia-app";
+const enrolledPrefix = "klasownia-enrolled:";
 
 /** Add document storage, leaving any pre-release records untouched. */
-async function openDatabase(name: string): Promise<Database> {
+async function openDatabase(name: string, binding?: Binding): Promise<Database> {
+  if (!binding && name.startsWith(enrolledPrefix)) throw new Error("Reserved database name");
   let rejectBlocked: (error: Error) => void = () => {};
   const blocked = new Promise<never>((_, reject) => {
     rejectBlocked = reject;
   });
-  const opening = openDB<KlasowniaDatabase>(name, 3, {
+  const opening = openDB<KlasowniaDatabase>(name, binding ? 1 : 3, {
     upgrade(db, oldVersion) {
+      if (binding) {
+        db.createObjectStore("sync");
+        db.createObjectStore("serverDocuments", { keyPath: "key" });
+        db.createObjectStore("pending", { keyPath: "localRevision" });
+      }
       if (oldVersion < 2) db.createObjectStore("snapshots");
       db.createObjectStore("documents", { keyPath: "key" });
     },
@@ -62,18 +86,28 @@ async function openDatabase(name: string): Promise<Database> {
       );
     },
   });
-  return Promise.race([opening, blocked]);
+  return { db: await Promise.race([opening, blocked]), binding };
+}
+
+/** Check the binding in the same transaction as every read or edit. */
+function transaction<Access extends Mode, T>(
+  { db, binding }: Database,
+  mode: Access,
+  work: (tx: Transaction<Access>, base: ServerBase | undefined) => Promise<T>,
+) {
+  const tx = db.transaction(binding ? enrolledStores : localStores, mode);
+  return commit(tx, async () => {
+    if (!binding) return work(tx, undefined);
+    const base = await tx.objectStore("sync").get("base");
+    const count = await tx.objectStore("serverDocuments").count();
+    return work(tx, checkServerBase(binding, base, count));
+  });
 }
 
 /** Wait for the transaction to commit. Work must await only IndexedDB requests. */
-async function transaction<Access extends Mode, T>(
-  database: Database,
-  mode: Access,
-  work: (tx: Transaction<Access>) => Promise<T>,
-) {
-  const tx = database.transaction(["snapshots", "documents"], mode);
+async function commit<T>(tx: Transaction, run: () => Promise<T>) {
   try {
-    const [value] = await Promise.all([work(tx), tx.done]);
+    const [value] = await Promise.all([run(), tx.done]);
     return value;
   } catch (error) {
     try {
@@ -117,20 +151,48 @@ async function saveDocuments(
   const previous = before ? splitDocuments(before) : new Map<string, string>();
   // A restore replaces even missing or unreferenced rows not present in the tab's cache.
   if (!before) await store.clear();
-  let changed = false;
+  const edits: DocumentEdit[] = [];
   for (const row of rows) {
     const { key, contents } = row;
     if (previous.get(key) !== contents) {
       await store.put(row);
-      changed = true;
+      edits.push({ key, contents, version: row.version });
     }
     previous.delete(key);
   }
   for (const key of previous.keys()) {
     await store.delete(key);
-    changed = true;
+    edits.push({ key, deleted: true });
   }
-  return changed;
+  return edits;
+}
+
+/** Look up only edited keys in the last pull, never in the working documents or earlier batches. */
+async function appendPending(
+  tx: Transaction<"readwrite">,
+  base: ServerBase,
+  localRevision: number,
+  edits: DocumentEdit[],
+) {
+  const server = tx.objectStore("serverDocuments");
+  const changes: PendingBatch["changes"] = [];
+  for (const edit of edits) {
+    const row = await server.get(edit.key);
+    if (
+      row &&
+      (!Number.isSafeInteger(row.revision) || row.revision < 1 || row.revision > base.cursor)
+    )
+      throw new Error("Invalid server revision");
+    changes.push({ ...edit, baseRevision: row?.revision ?? 0 });
+  }
+  await tx.objectStore("pending").add({
+    workspaceId: base.workspaceId,
+    generation: base.generation,
+    localRevision,
+    mutationId: crypto.randomUUID(),
+    baseCursor: base.cursor,
+    changes,
+  });
 }
 
 /** Retry conversion on startup if an earlier transaction aborted after the schema upgrade. */
@@ -203,8 +265,48 @@ function withoutTurns(workspace: TeachingData["workspace"], remove: (id: string)
   };
 }
 
-/** Open one teaching save. onChange runs only after a changed save commits. */
-export async function openPersistence(options: { name?: string; onChange?: () => void } = {}) {
+/** Only a completely empty database can receive its first server snapshot. */
+function installBaseline({ db }: Database, install: ReturnType<typeof validateBaseline>) {
+  const tx = db.transaction(enrolledStores, "readwrite");
+  return commit(tx, async () => {
+    for (const name of enrolledStores) {
+      if (await tx.objectStore(name).count()) throw new Error("Workspace already exists");
+    }
+    await tx.objectStore("sync").add(install.base, "base");
+    const docs = tx.objectStore("documents");
+    const server = tx.objectStore("serverDocuments");
+    for (const row of install.documents) {
+      await server.add(row);
+      await docs.add({ ...row, revision: 1 });
+    }
+    await tx.objectStore("snapshots").add(1, "revision");
+    return { revision: 1, data: install.data };
+  });
+}
+
+/** Open the local-only save, including automatic conversion of the released snapshot. */
+export function openPersistence(options: { name?: string; onChange?: () => void } = {}) {
+  return startPersistence(options.name ?? databaseName, options.onChange);
+}
+
+/** Install a full baseline once, or omit it to reopen an existing workspace offline. */
+export async function openEnrolledPersistence(
+  expected: Binding,
+  options: { baseline?: unknown; onChange?: () => void } = {},
+) {
+  const binding = parseBinding(expected);
+  const install =
+    options.baseline === undefined ? undefined : validateBaseline(binding, options.baseline);
+  return startPersistence(enrolledPrefix + binding.workspaceId, options.onChange, binding, install);
+}
+
+/** Both storage modes share the same edit queue and tab conflict checks. */
+async function startPersistence(
+  name: string,
+  onChange?: () => void,
+  binding?: Binding,
+  install?: ReturnType<typeof validateBaseline>,
+) {
   let committed: TeachingData = {
     workspace: initialWorkspace(false),
     ocenomat: { activeId: null, machines: [] },
@@ -213,13 +315,21 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
   let revision = 0;
   let damaged: string | null = null;
   try {
-    database = await openDatabase(options.name ?? databaseName);
-    const save = await transaction(database, "readwrite", loadTeachingData);
+    database = await openDatabase(name, binding);
+    const save = install
+      ? await installBaseline(database, install)
+      : await transaction(database, "readwrite", async (tx) => {
+          if (!binding) return loadTeachingData(tx);
+          const revision = await readRevision(tx);
+          const rows = await tx.objectStore("documents").getAll();
+          return { revision, data: assembleDocuments(rows, revision) };
+        });
     revision = save.revision;
     if (save.data) committed = save.data;
     else damaged = save.damaged;
-  } catch {
-    database?.close();
+  } catch (error) {
+    database?.db.close();
+    if (binding) throw error;
     database = undefined;
   }
 
@@ -252,7 +362,7 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
         if (damaged !== null && !restore) return "damaged";
         let changed: boolean;
         try {
-          const result = await transaction(database, "readwrite", async (tx) => {
+          const result = await transaction(database, "readwrite", async (tx, server) => {
             const latest = await readRevision(tx);
             const newer = latest !== revision;
             if (newer && (!itemEdit || (await readRevision(tx, "restore-revision")) > revision))
@@ -262,12 +372,14 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
             const base = newer ? assembleDocuments(await documents.getAll(), latest) : committed;
             const next = prepare(base);
             if (!next) return null;
-            const changed = await saveDocuments(tx, restore ? null : base, next, latest + 1);
+            const edits = await saveDocuments(tx, restore ? null : base, next, latest + 1);
+            const changed = edits.length > 0;
             if (restore) await store.delete("teaching");
             if (changed) {
               if (restore || latest === 1) await store.delete("untouched-demo");
               await store.put(latest + 1, "revision");
               if (restore) await store.put(latest + 1, "restore-revision");
+              if (server) await appendPending(tx, server, latest + 1, edits);
             }
             return { changed, next, newer };
           });
@@ -283,7 +395,7 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
         } catch {
           return "unavailable";
         }
-        if (changed) options.onChange?.();
+        if (changed) onChange?.();
         return "saved";
       })
       .finally(() => queuedWrites--);
@@ -295,7 +407,7 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
     await pending;
     if (!database || restored) return false;
     try {
-      return (await transaction(database, "readonly", readRevision)) > revision;
+      return (await transaction(database, "readonly", (tx) => readRevision(tx))) > revision;
     } catch {
       return false;
     }
@@ -482,6 +594,7 @@ export async function openPersistence(options: { name?: string; onChange?: () =>
     exportBackup,
     /** Replace all teaching data with a validated backup. */
     async restore(backup: ParsedBackup) {
+      if (binding) return "unavailable" as const;
       const workspace = resumeBackupClocks(backup.workspace, backup.savedAt);
       if (!workspace) return "invalid" as const;
       const ocenomat = structuredClone(backup.ocenomat);
