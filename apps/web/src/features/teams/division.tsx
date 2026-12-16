@@ -33,13 +33,20 @@ export function Division(
   let settings!: HTMLDetailsElement;
   let summary!: HTMLElement;
 
-  /** Collapse after the first phone draw, not on edits to an existing division. */
-  createEffect(ready, (drawn) => {
-    const editing = form.contains(document.activeElement);
-    settings.open = !drawn || !phone.matches || !form.checkValidity();
-    // Let the workspace finish restoring route focus before moving to the disclosure.
-    if (!settings.open && editing) queueMicrotask(() => summary.focus());
+  // Start compact for saved teams. A new draw must finish saving before it can hide the form.
+  createEffect(ready, (drawn, previous) => {
+    if (!drawn || previous === undefined) resize();
   });
+
+  function revealResult() {
+    if (!phone.matches || !ready() || !form.checkValidity() || !summary.getClientRects().length)
+      return;
+    if (settings.open) {
+      settings.open = false;
+      summary.focus({ preventScroll: true });
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
 
   /** Leave a focused or invalid quantity visible across the layout breakpoint. */
   function resize() {
@@ -73,7 +80,14 @@ export function Division(
             Ustawienia podziału{changed() ? ` (${preview().count})` : ""}
           </summary>
           <Panel title="Podział">
-            <form ref={form} id="group-form" data-testid="division-form">
+            <form
+              ref={(element) => {
+                form = element;
+                form.addEventListener("division-saved", revealResult);
+              }}
+              id="group-form"
+              data-testid="division-form"
+            >
               <Segmented
                 name="group-mode"
                 label="Sposób podziału"

@@ -100,6 +100,23 @@ export class SkladyPage {
     await expect(this.page.getByTestId("division-settings")).toBeFocused();
   }
 
+  async scrollToSettings() {
+    await this.page
+      .getByTestId("division-settings")
+      .evaluate((summary) => summary.scrollIntoView());
+    expect(await this.page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  }
+
+  async expectResultAtTop() {
+    await this.expectCompactResult();
+    await expect(this.teams.first()).toBeInViewport();
+    expect(await this.page.evaluate(() => window.scrollY)).toBe(0);
+  }
+
+  async drawByKeyboard() {
+    await this.form.getByTestId("teams-draw").press("Enter");
+  }
+
   async redrawCompact() {
     await this.page.getByTestId("division-redraw").press("Enter");
   }
@@ -133,17 +150,20 @@ export class SkladyPage {
   }
 
   private async redraw(action: "dialog-cancel" | "dialog-submit") {
-    const draw = this.page.getByTestId("teams-draw");
-    await draw.press("Enter");
+    await this.drawByKeyboard();
     const dialog = this.page.getByTestId("workspace-dialog");
     await expect(dialog.getByTestId("division-pin-warning")).toBeVisible();
     await dialog.getByTestId(action).click();
     await expect(dialog).toBeHidden();
-    await expect(draw).toBeFocused();
+  }
+
+  async expectDrawFocused() {
+    await expect(this.form.getByTestId("teams-draw")).toBeFocused();
   }
 
   async cancelRedraw() {
     await this.redraw("dialog-cancel");
+    await this.expectDrawFocused();
   }
 
   async confirmRedraw() {

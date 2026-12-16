@@ -106,6 +106,7 @@ let dialogCompletion: {
   message?: string;
   resetForm?: () => void;
   focusAfterSave?: string;
+  afterSave?: () => void;
 };
 let submittingForm: HTMLElement | null = null;
 const [dialogMessage, setDialogMessage] = createSignal("");
@@ -133,6 +134,7 @@ async function save() {
   const result = await workspace.save();
   recheckStorage();
   reportSave(result);
+  return result;
 }
 
 function reportSave(result: keyof typeof saveNotices) {
@@ -810,7 +812,24 @@ function editParticipants(tool: ActivityTool) {
   );
 }
 /** Generate balanced teams from active students, retaining valid locked placements. */
-function drawGroups() {
+function drawGroups(form: HTMLFormElement, submitter: HTMLElement | null) {
+  const opener = activeControl();
+  const quantity = requireElement<HTMLInputElement>("input[type=number]", form);
+  const value = quantity.value;
+  // A later edit, navigation or dialog owns focus while the write is pending.
+  function afterSave() {
+    if (
+      !quantity.isConnected ||
+      quantity.value !== value ||
+      location.hash !== renderedHash ||
+      document.querySelector("dialog[open]") ||
+      activeControl() !== opener ||
+      (opener !== submitter && opener !== quantity && opener !== document.body)
+    )
+      return;
+    form.dispatchEvent(new Event("division-saved"));
+  }
+
   const students = participants("sklady");
   if (dropsPinnedTeam(state.groups, students)) {
     openDialog(
@@ -826,12 +845,14 @@ function drawGroups() {
         return "";
       },
       "workspace",
-      { message: "Wylosowano składy." },
+      { message: "Wylosowano składy.", afterSave },
     );
     return;
   }
   if (!drawDivision(state.groups, students)) return;
-  commit();
+  void commit().then((result) => {
+    if (result === "saved") afterSave();
+  });
   describeResult("Wylosowano składy.");
 }
 /** Update drawn teams after an attendance change without reshuffling their members. */
@@ -1445,8 +1466,9 @@ function render() {
 }
 /** Persist a local state change and render the updated route. */
 function commit() {
-  save();
+  const pending = save();
   render();
+  return pending;
 }
 /** Enlarge the activity and request fullscreen. @param opener Control to focus on exit. */
 export function startBoard(opener: HTMLElement) {
@@ -1775,7 +1797,7 @@ async function submitForm(event: SubmitEvent) {
   const data = new FormData(form);
   if (dialog.contains(form) && dialogAction) {
     const apply = dialogAction;
-    const { message, resetForm, focusAfterSave } = dialogCompletion;
+    const { message, resetForm, focusAfterSave, afterSave } = dialogCompletion;
     const close = () => {
       if (resetForm) {
         flush();
@@ -1798,6 +1820,7 @@ async function submitForm(event: SubmitEvent) {
           flush();
           main.querySelector<HTMLElement>(focusAfterSave)?.focus();
         }
+        afterSave?.();
         if (message) describeResult(message);
       },
     );
@@ -1805,7 +1828,7 @@ async function submitForm(event: SubmitEvent) {
     const groups = state.groups;
     if (data.has("group-count")) groups.count = Number(data.get("group-count"));
     if (data.has("group-size")) groups.size = Number(data.get("group-size"));
-    drawGroups();
+    drawGroups(form, event.submitter);
   }
 }
 /** Connect the shell, native dialogs, and route listeners. */
