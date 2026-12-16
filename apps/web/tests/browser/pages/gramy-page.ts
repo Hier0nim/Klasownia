@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { ConfirmationDialog } from "../components/confirmation-dialog.ts";
 import { expectSingleResult, GameCourt } from "../components/game-court.ts";
 import { GamePlan } from "../components/game-plan.ts";
+import { RosterDialog } from "../components/roster-dialog.ts";
 import { TeamEditor } from "../components/team-editor.ts";
 import { LessonLibrary } from "../components/lesson-library.ts";
 
@@ -82,6 +83,39 @@ export class GramyPage {
     await this.page.bringToFront();
     await this.settingsToggle.press("Enter");
     await expect(this.classSelect).toBeVisible();
+  }
+
+  async editLinkedClass() {
+    await this.page.getByTestId("roster-edit").press("Enter");
+    const dialog = new RosterDialog(this.page.getByTestId("workspace-dialog"));
+    await dialog.expectOpen();
+    return dialog;
+  }
+
+  async expectNoReloadPrompt() {
+    await expect(this.page.getByTestId("save-notice")).toHaveCount(0);
+  }
+
+  async expectClassEditFocused() {
+    await expect(this.page.getByTestId("roster-edit")).toBeFocused();
+  }
+
+  async expectNoClassActions() {
+    await expect(this.page.getByTestId("roster-edit")).toHaveCount(0);
+    await this.expectNoRosterRefresh();
+  }
+
+  async expectNoRosterRefresh() {
+    await expect(this.page.getByTestId("roster-refresh")).toHaveCount(0);
+  }
+
+  async expectRosterRefresh() {
+    await expect(this.page.getByTestId("roster-refresh")).toBeVisible();
+  }
+
+  async requestRosterRefresh() {
+    await this.page.getByTestId("roster-refresh").press("Enter");
+    return new RosterDialog(this.page.getByTestId("workspace-dialog"));
   }
 
   async requestClassChange(classId: string) {

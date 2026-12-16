@@ -379,6 +379,11 @@ function newActivity(tool: ActivityTool, filter?: string, saveLesson?: (next: Ac
 function refreshSource(tool: ActivityTool) {
   const list = state.sources[tool];
   if (!list) return;
+  if (
+    tool === "gramy" &&
+    (state.game.stage !== "setup" || state.game.teams.length || !hasRosterChange(list))
+  )
+    return;
   const entry = findClass(list.classId);
   if (!entry || entry.archived) return;
   const students = refreshedStudents(entry.students, list.students);
@@ -388,6 +393,8 @@ function refreshSource(tool: ActivityTool) {
   list.excluded = list.excluded.filter((key) =>
     list.students.some((student) => student.id === key),
   );
+  // Refresh removes its own button. Keep the keyboard in the open setup section.
+  if (tool === "gramy") requireId("tournament-class").focus();
   if (tool === "sklady") adjustGroupAttendance();
   if (tool === "losik") updateAttendance(state.picker, participants(tool));
   save();
@@ -549,8 +556,10 @@ async function reloadClass(key?: string) {
       announce("Tej klasy nie ma w nowszym zapisie.");
     } else if (
       key &&
-      (currentPage === "losik" || currentPage === "sklady") &&
-      (findClass(key)?.archived || source(currentPage).classId !== key)
+      isActivityTool(currentPage) &&
+      (findClass(key)?.archived ||
+        source(currentPage).classId !== key ||
+        (currentPage === "gramy" && state.game.stage !== "setup"))
     ) {
       dialog.close();
     } else editClass(key);
@@ -640,7 +649,7 @@ async function saveClassChange(
   recheckStorage();
   if (result === "saved") {
     replaceClasses(state.classes);
-    if (currentPage === "losik" || currentPage === "sklady") render();
+    if (isActivityTool(currentPage)) render();
     if (notice) announce(notice);
   }
   return result;
@@ -1345,6 +1354,7 @@ function routeSnapshot(
         ...heading,
         classes: state.classes,
         roster: source(tool),
+        changed: hasRosterChange(source(tool)),
         game: state.game,
         draftName: activityIndex(state, tool).active.name,
         board: state.game.stage === "live" || state.game.stage === "paused",
@@ -1630,8 +1640,13 @@ function handleAction(control: HTMLElement) {
     case "save-roster-class":
       return isActivityTool(tool) ? editClass(undefined, tool) : undefined;
     case "edit-roster":
+      if (tool === "gramy" && state.game.stage === "setup") {
+        const entry = findClass(source(tool).classId);
+        if (entry && !entry.archived) editClass(entry.id);
+      } else if (tool === "losik" || tool === "sklady") openRoster(tool, true);
+      return;
     case "paste":
-      if (tool === "losik" || tool === "sklady") openRoster(tool, action === "edit-roster");
+      if (tool === "losik" || tool === "sklady") openRoster(tool, false);
       return;
     case "participants":
       return isActivityTool(tool) ? editParticipants(tool) : undefined;

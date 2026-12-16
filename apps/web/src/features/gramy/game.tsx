@@ -31,6 +31,7 @@ type GameProps = {
   game: Tournament;
   classes: SavedClass[];
   roster: Roster;
+  changed: boolean;
   draftName: string;
   name?: string;
   commands: GameCommands;
@@ -191,6 +192,23 @@ function Setup(props: GameProps) {
                   </option>
                 )}
             </select>
+            {props.classes.some(
+              (entry) => entry.id === props.roster.classId && !entry.archived,
+            ) && (
+              <Button
+                variant="text"
+                data-action="edit-roster"
+                data-testid="roster-edit"
+                data-tool="gramy"
+              >
+                Edytuj klasę
+              </Button>
+            )}
+            {props.changed && !game.teams.length && (
+              <Button data-action="refresh-roster" data-testid="roster-refresh" data-tool="gramy">
+                Odśwież listę klasy
+              </Button>
+            )}
           </div>
         </details>
         {game.teams.length > 0 ? (
