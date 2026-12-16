@@ -74,6 +74,6 @@ internal static class RecoveryEndpoints
         workspace.RecoveryKeyHash = null;
         var device = new DeviceSession { WorkspaceId = workspace.Id };
         return await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken)
-            ? Results.NoContent() : Results.Conflict();
+            ?? Results.NoContent();
     }
 }

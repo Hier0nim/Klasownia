@@ -46,7 +46,7 @@ internal static class BrowserAccess
             static void ConfigureTransfer(ConcurrencyLimiterOptions limiter)
             {
                 limiter.PermitLimit = 1;
-                limiter.QueueLimit = DeviceSessions.DeviceLimit;
+                limiter.QueueLimit = 20;
             }
 
             // The pairing code alone identifies a request, so a wrong guess can only be counted by source.

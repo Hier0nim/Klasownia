@@ -159,20 +159,24 @@ public sealed partial class DeviceSessionTests
         AssertNotLogged(Encoding.ASCII.GetString(file, 12, 64));
     }
 
-    [Fact]
-    public async Task FullWorkspaceDoesNotConsumeKeyOrEvictAnotherDeviceAsync()
+    [Theory]
+    [InlineData(20)]
+    [InlineData(2)]
+    public async Task FullWorkspaceDoesNotConsumeKeyOrEvictAnotherDeviceAsync(int limit)
     {
         var workspace = await CreateWorkspaceAsync();
         using var teacher = Client(await IssueAsync(workspace));
-        using var browser = Client();
-        for (var i = 1; i < 20; i++)
+        await using var factory = limit == 2 ? TwoDeviceFactory() : null;
+        using var browser = Client(factory: factory);
+        for (var i = 1; i < limit; i++)
         {
             Assert.NotNull(await IssueAsync(workspace));
         }
         var file = await GenerateAsync(teacher);
-        Assert.Equal(HttpStatusCode.Conflict, await RecoverAsync(browser, file));
+        using var denied = await RecoveryPostAsync(browser, UseKey, KeyBody(file));
+        await AssertDeviceLimitAsync(denied, limit);
         var devices = await ListAsync(teacher);
-        Assert.Equal(20, devices.Length);
+        Assert.Equal(limit, devices.Length);
         var id = devices.First(d => !d.IsCurrent).Id;
         teacher.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(teacher));
         using var revoke = await teacher.DeleteAsync($"{Devices}/{id}", Token);

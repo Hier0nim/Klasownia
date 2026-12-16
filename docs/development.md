@@ -43,6 +43,39 @@ Keep the key folder private. Back it up separately from the database, including
 old keys. The API needs them to open encrypted documents and look up linked
 email addresses.
 
+### Configure sync limits
+
+Set these optional environment variables before starting the API. Values must
+be whole numbers in the listed ranges. The API rejects invalid settings at
+startup. The maximum is also the default.
+
+| Variable                     | Minimum | Maximum                   |
+| ---------------------------- | ------- | ------------------------- |
+| `SyncLimits__WorkspaceBytes` | 1       | 104857600 (100 MiB)       |
+| `SyncLimits__DocumentBytes`  | 1       | 5242880 (5 MiB)           |
+| `SyncLimits__Devices`        | 2       | 20 sessions per workspace |
+
+The document limit cannot exceed the workspace limit. The API counts UTF-8
+bytes of each decoded `contents` string, including whitespace. It checks each
+new or replaced document and the sum of all live documents after the whole
+batch, initial upload or restore. Deleted rows and receipts do not count.
+
+Lowering limits leaves existing data and sessions intact. A new write must
+fit the workspace limit even if it reduces usage. A matching retry can still
+return its original receipt under the usual generation and history rules.
+For requests within the fixed safety limits, the API reports revision conflicts,
+a changed restore head or a nonpristine workspace before configured size errors.
+
+- HTTP 413 returns `code` and `limitBytes`. Reduce the document
+  (`documentTooLarge`) or the total live data (`workspaceTooLarge`). The API
+  rejects the whole write without advancing the cursor. Keep pending edits.
+- Wire limits stay fixed so the API can read retries. `requestTooLarge` caps
+  a mutation at 30 MiB plus 4096 bytes and a full transfer at 616 MiB.
+  `tokenTooLarge` caps a full transfer's encoded JSON token at 30 MiB.
+- HTTP 409 with `code: deviceLimitExceeded` and `limit` means another session
+  would exceed the limit. Sessions count even while offline. First pairing
+  needs two slots. Sign out or revoke a device before connecting another.
+
 ## Checks
 
 From the repo root, run `npm test`, `npm run check`, and `npm run build`.

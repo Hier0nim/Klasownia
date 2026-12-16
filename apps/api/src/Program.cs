@@ -36,6 +36,7 @@ var webOrigin = builder.Configuration["WebOrigin"] ?? "https://klasownia.pl";
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.None)
     .AddFilter("Microsoft.AspNetCore.Http.Connections", LogLevel.None)
     .AddFilter("Microsoft.AspNetCore.SignalR", LogLevel.None);
+builder.Services.AddSingleton(SyncLimits.Read(builder.Configuration));
 builder.Services.AddBrowserAccess(webOrigin);
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<LiveDevices>();

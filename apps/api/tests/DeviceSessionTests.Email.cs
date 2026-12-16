@@ -261,20 +261,24 @@ public sealed partial class DeviceSessionTests
         Assert.Equal(2, (await ListAsync(second)).Length);
     }
 
-    [Fact]
-    public async Task FullWorkspaceConsumesVerifiedCodeWithoutReplacingExistingSessionsAsync()
+    [Theory]
+    [InlineData(20)]
+    [InlineData(2)]
+    public async Task FullWorkspaceConsumesVerifiedCodeWithoutReplacingExistingSessionsAsync(int limit)
     {
         var workspace = await CreateWorkspaceAsync();
         using var teacher = Client(await IssueAsync(workspace));
         await VerifyAsync(teacher, await RequestCodeAsync(teacher, Email, "link"));
-        for (var i = 1; i < 20; i++)
+        for (var i = 1; i < limit; i++)
         {
             Assert.NotNull(await IssueAsync(workspace));
         }
-        using var browser = Client();
+        await using var factory = limit == 2 ? TwoDeviceFactory() : null;
+        using var browser = Client(factory: factory);
         var challenge = await RequestCodeAsync(browser);
-        await VerifyAsync(browser, challenge, HttpStatusCode.Conflict);
-        Assert.Equal(20, (await ListAsync(teacher)).Length);
+        using var denied = await EmailPostAsync(browser, EmailVerify, challenge);
+        await AssertDeviceLimitAsync(denied, limit);
+        Assert.Equal(limit, (await ListAsync(teacher)).Length);
         teacher.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(teacher));
         using var logout = await teacher.PostAsync(Logout, null, Token);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);

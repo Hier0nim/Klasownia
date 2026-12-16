@@ -13,11 +13,16 @@ internal sealed record FullSet(Guid WorkspaceId, long Generation, Guid MutationI
     internal sealed record Document(string Key, int Version,
         [property: JsonConverter(typeof(Utf8Contents))] byte[] Contents);
 
+    internal sealed class TooLargeException(bool document) : Exception
+    {
+        public bool IsDocument { get; } = document;
+    }
+
     // Decode the wire string straight to UTF-8. Never allocate a UTF-16 copy of a large payload.
     private sealed class Utf8Contents : JsonConverter<byte[]>
     {
         // Avoid retaining one large scratch buffer per worker thread across async reads.
-        private static readonly ArrayPool<byte> Scratch = ArrayPool<byte>.Create(SyncEndpoints.DocumentLimit, 1);
+        private static readonly ArrayPool<byte> Scratch = ArrayPool<byte>.Create(SyncLimits.MaxDocumentBytes, 1);
 
         public override byte[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
@@ -26,23 +31,23 @@ internal sealed record FullSet(Guid WorkspaceId, long Generation, Guid MutationI
                 throw new JsonException();
             }
             var size = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
-            if (size > 6 * SyncEndpoints.DocumentLimit)
+            if (size > FullSetStream.TokenLimit)
             {
-                throw new BadHttpRequestException("Document too large", StatusCodes.Status413PayloadTooLarge);
+                throw new TooLargeException(document: true);
             }
-            var buffer = Scratch.Rent((int)Math.Min(size, SyncEndpoints.DocumentLimit));
+            var buffer = Scratch.Rent((int)Math.Min(size, SyncLimits.MaxDocumentBytes));
             try
             {
                 var length = reader.CopyString(buffer);
-                if (length > SyncEndpoints.DocumentLimit)
+                if (length > SyncLimits.MaxDocumentBytes)
                 {
-                    throw new BadHttpRequestException("Document too large", StatusCodes.Status413PayloadTooLarge);
+                    throw new TooLargeException(document: true);
                 }
                 return buffer[..length];
             }
             catch (ArgumentException)
             {
-                throw new BadHttpRequestException("Document too large", StatusCodes.Status413PayloadTooLarge);
+                throw new TooLargeException(document: true);
             }
             catch (InvalidOperationException)
             {
@@ -61,7 +66,7 @@ internal sealed record FullSet(Guid WorkspaceId, long Generation, Guid MutationI
     /// <summary>Enforce the live byte budget as the JSON array arrives, before taking the write lock.</summary>
     internal sealed class DocumentSet() : KeyedCollection<string, Document>(StringComparer.Ordinal)
     {
-        private long _total;
+        public long TotalBytes { get; private set; }
 
         protected override string GetKeyForItem(Document item) => item.Key;
 
@@ -71,10 +76,10 @@ internal sealed record FullSet(Guid WorkspaceId, long Generation, Guid MutationI
             {
                 throw new JsonException();
             }
-            _total += item.Contents.Length;
-            if (_total > SyncEndpoints.WorkspaceLimit)
+            TotalBytes += item.Contents.Length;
+            if (TotalBytes > SyncLimits.MaxWorkspaceBytes)
             {
-                throw new BadHttpRequestException("Workspace too large", StatusCodes.Status413PayloadTooLarge);
+                throw new TooLargeException(document: false);
             }
             if (!Mutation.ValidContents(item.Contents, checkEscapedStrings: true) ||
                 !TeachingSet.ValidDocument(item.Key, item.Contents))

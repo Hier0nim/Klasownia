@@ -5,6 +5,7 @@ using Klasownia.Api.Auth;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -403,14 +404,15 @@ public sealed partial class DeviceSessionTests : IAsyncDisposable
         return SetCookieHeaderValue.Parse(context.Response.Headers.SetCookie.Single());
     }
 
-    private HttpClient Client(SetCookieHeaderValue? cookie = null, CookieContainer? jar = null)
+    private HttpClient Client(SetCookieHeaderValue? cookie = null, CookieContainer? jar = null,
+        WebApplicationFactory<Program>? factory = null)
     {
         jar ??= new CookieContainer();
         if (cookie is not null)
         {
             jar.SetCookies(Api, cookie.ToString());
         }
-        var client = _factory.CreateDefaultClient(Api, new CookieContainerHandler(jar));
+        var client = (factory ?? _factory).CreateDefaultClient(Api, new CookieContainerHandler(jar));
         client.DefaultRequestHeaders.Add("Origin", WebOrigin);
         return client;
     }

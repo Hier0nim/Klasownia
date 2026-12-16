@@ -7,6 +7,9 @@ namespace Klasownia.Api.Sync;
 /// </summary>
 internal sealed class FullSetStream(Stream body) : Stream
 {
+    internal const int TokenLimit = 6 * SyncLimits.MaxDocumentBytes;
+    internal sealed class TokenTooLargeException : Exception;
+
     private int _length;
     private bool _escaped;
 
@@ -19,9 +22,9 @@ internal sealed class FullSetStream(Stream body) : Stream
             {
                 _length = 0;
             }
-            else if (++_length > 6 * SyncEndpoints.DocumentLimit)
+            else if (++_length > TokenLimit)
             {
-                throw new BadHttpRequestException("JSON token too large", StatusCodes.Status413PayloadTooLarge);
+                throw new TokenTooLargeException();
             }
             _escaped = b == '\\' && !_escaped;
         }

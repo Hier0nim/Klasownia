@@ -145,13 +145,14 @@ internal static class EmailEndpoints
             await db.SaveChangesAsync(cancellationToken);
         }
         var device = new DeviceSession { WorkspaceId = owner.Id };
-        if (await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken))
+        var refusal = await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken);
+        if (refusal is null)
         {
             return Results.NoContent();
         }
         await transaction.RollbackToSavepointAsync("verified", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return Results.Conflict();
+        return refusal;
     }
 
     private static async Task<IResult> LinkAsync(KlasowniaDbContext db, DeviceSession current, byte[] hash,

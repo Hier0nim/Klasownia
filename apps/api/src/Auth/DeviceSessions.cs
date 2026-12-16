@@ -7,9 +7,12 @@ using Microsoft.Extensions.Caching.Memory;
 
 namespace Klasownia.Api.Auth;
 
-internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns)
+internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns, SyncLimits limits)
 {
-    internal const int DeviceLimit = 20;
+    /// <summary>Call under the same SQLite write lock as approval or session insertion.</summary>
+    public async Task<IResult?> CheckCapacityAsync(Guid workspaceId, CancellationToken cancellationToken) =>
+        await db.DeviceSessions.CountAsync(d => d.WorkspaceId == workspaceId, cancellationToken) >= limits.Devices
+            ? Results.Conflict(new { Code = "deviceLimitExceeded", Limit = limits.Devices }) : null;
 
     /// <summary>Available only after cookie validation on an authorized request.</summary>
     public DeviceSession Current { get; private set; } = null!;
@@ -23,11 +26,11 @@ internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns
         // SQLite's immediate transaction serializes the count and insert across requests.
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         return await TrySignInAndCommitAsync(context, new DeviceSession { WorkspaceId = workspaceId },
-            transaction, cancellationToken);
+            transaction, cancellationToken) is null;
     }
 
-    /// <summary>Commit the caller's transaction only if this anonymous browser can receive a new session.</summary>
-    public async Task<bool> TryBrowserSignInAsync(HttpContext context, DeviceSession device,
+    /// <summary>Return a refusal without committing, or null after issuing and committing the session.</summary>
+    public async Task<IResult?> TryBrowserSignInAsync(HttpContext context, DeviceSession device,
         IDbContextTransaction transaction, CancellationToken cancellationToken)
     {
         // The caller holds SQLite's write lock. Reserve the browser before the commit
@@ -35,14 +38,15 @@ internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns
         var browser = BrowserAccess.BrowserKey(context);
         if (signIns.TryGetValue(browser, out _))
         {
-            return false;
+            return Results.Conflict();
         }
         signIns.Set(browser, true, TimeSpan.FromMinutes(2));
         var committed = false;
         try
         {
-            committed = await TrySignInAndCommitAsync(context, device, transaction, cancellationToken);
-            return committed;
+            var refusal = await TrySignInAndCommitAsync(context, device, transaction, cancellationToken);
+            committed = refusal is null;
+            return refusal;
         }
         finally
         {
@@ -53,14 +57,17 @@ internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns
         }
     }
 
-    private async Task<bool> TrySignInAndCommitAsync(HttpContext context, DeviceSession session,
+    private async Task<IResult?> TrySignInAndCommitAsync(HttpContext context, DeviceSession session,
         IDbContextTransaction transaction, CancellationToken cancellationToken)
     {
         var workspaceId = session.WorkspaceId;
-        if (!await db.Workspaces.AnyAsync(w => w.Id == workspaceId, cancellationToken) ||
-            await db.DeviceSessions.CountAsync(d => d.WorkspaceId == workspaceId, cancellationToken) >= DeviceLimit)
+        if (!await db.Workspaces.AnyAsync(w => w.Id == workspaceId, cancellationToken))
         {
-            return false;
+            return Results.Conflict();
+        }
+        if (await CheckCapacityAsync(workspaceId, cancellationToken) is { } refusal)
+        {
+            return refusal;
         }
 
         db.DeviceSessions.Add(session);
@@ -83,7 +90,7 @@ internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns
             context.Response.Headers.SetCookie = originalCookies;
             throw;
         }
-        return true;
+        return null;
     }
 
     public async Task ValidateAsync(CookieValidatePrincipalContext context)

@@ -404,8 +404,7 @@ public sealed partial class DeviceSessionTests
         }
         using var body = new ByteArrayContent(bytes);
         body.Headers.ContentType = new("application/json");
-        using var rejected = await client.PostAsync(Restore, body, Token);
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, rejected.StatusCode);
+        await AssertSizeErrorAsync(client.PostAsync(Restore, body, Token), "tokenTooLarge", 6 * FiveMiB);
         var head = await SyncJsonAsync(client.GetAsync(Sync, Token));
         Assert.Equal(0, head.GetProperty("cursor").GetInt64());
     }
@@ -437,11 +436,9 @@ public sealed partial class DeviceSessionTests
         large[^1] = large[^1] with { Contents = full[..^small.Sum(d => Encoding.UTF8.GetByteCount(d.Contents))] };
         var exact = set with { Documents = [.. small, .. large] };
         var tooMuch = set with { Documents = [.. small, .. large[..^1], large[^1] with { Contents = large[^1].Contents + " " }] };
-        using var over = await client.PostAsJsonAsync(Upload, tooMuch, Token);
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, over.StatusCode);
+        await AssertSizeErrorAsync(client.PostAsJsonAsync(Upload, tooMuch, Token), "workspaceTooLarge", 100 * 1024 * 1024);
         var tooLarge = set with { Documents = [new("locker:x", full + " ")] };
-        using var rejected = await client.PostAsJsonAsync(Upload, tooLarge, Token);
-        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, rejected.StatusCode);
+        await AssertSizeErrorAsync(client.PostAsJsonAsync(Upload, tooLarge, Token), "documentTooLarge", FiveMiB);
         await SyncJsonAsync(client.PostAsJsonAsync(Upload, TeachingData(id, classes: 1), Token));
         var accepted = await SyncJsonAsync(client.PostAsJsonAsync(Restore, exact with { BaseCursor = 1 }, Token));
         Assert.Equal(2, accepted.GetProperty("cursor").GetInt64());

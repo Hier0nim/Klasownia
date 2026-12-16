@@ -132,7 +132,7 @@ internal static class PairingEndpoints
             var teacher = new DeviceSession { WorkspaceId = workspace.Id };
             request.ApprovedById = teacher.Id;
             return await sessions.TryBrowserSignInAsync(context, teacher, transaction, cancellationToken)
-                ? Results.NoContent() : Results.Conflict();
+                ?? Results.NoContent();
         }
 
         var current = sessions.Current;
@@ -141,9 +141,9 @@ internal static class PairingEndpoints
         {
             return Results.Unauthorized();
         }
-        if (await devices.CountAsync(cancellationToken) >= DeviceSessions.DeviceLimit)
+        if (await sessions.CheckCapacityAsync(current.WorkspaceId, cancellationToken) is { } refusal)
         {
-            return Results.Conflict();
+            return refusal;
         }
         request.ApprovedById = current.Id;
         await db.SaveChangesAsync(cancellationToken);
@@ -178,9 +178,9 @@ internal static class PairingEndpoints
         }
         db.Pairings.Remove(request);
         var device = new DeviceSession { WorkspaceId = request.ApprovedBy.WorkspaceId };
-        if (!await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken))
+        if (await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken) is { } refusal)
         {
-            return Results.Conflict();
+            return refusal;
         }
         context.Response.Cookies.Delete(RequestCookie, new CookieOptions { Secure = true, Path = "/" });
         return Results.NoContent();

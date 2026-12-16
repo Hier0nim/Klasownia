@@ -7,10 +7,10 @@ namespace Klasownia.Api.Sync;
 internal static partial class SyncEndpoints
 {
     // Allow escaped UTF-8 payloads plus the document envelope and keys.
-    private const int FullSetRequestLimit = 6 * WorkspaceLimit + 16 * 1024 * 1024;
+    private const int FullSetRequestLimit = 6 * SyncLimits.MaxWorkspaceBytes + 16 * 1024 * 1024;
 
     private static Delegate FullSetHandler(bool restore) => async (HttpRequest request, KlasowniaDbContext db,
-        DeviceSessions sessions, TimeProvider clock, SyncHints hints, CancellationToken cancellationToken) =>
+        DeviceSessions sessions, TimeProvider clock, SyncHints hints, SyncLimits limits, CancellationToken cancellationToken) =>
     {
         if (CheckBody(request, FullSetRequestLimit) is { } invalid)
         {
@@ -32,11 +32,22 @@ internal static partial class SyncEndpoints
         {
             return Results.BadRequest();
         }
+        catch (FullSetStream.TokenTooLargeException)
+        {
+            return TooLarge("tokenTooLarge", FullSetStream.TokenLimit);
+        }
+        catch (FullSet.TooLargeException error)
+        {
+            return error.IsDocument ? TooLarge("documentTooLarge", limits.DocumentBytes)
+                : TooLarge("workspaceTooLarge", limits.WorkspaceBytes);
+        }
         catch (BadHttpRequestException error)
         {
-            return Results.StatusCode(error.StatusCode);
+            return error.StatusCode == StatusCodes.Status413PayloadTooLarge
+                ? TooLarge("requestTooLarge", FullSetRequestLimit) : Results.StatusCode(error.StatusCode);
         }
 
+        var largestDocument = input.Documents.Max(d => d.Contents.Length);
         var hash = input.Hash(restore);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var workspace = await CurrentAsync(db, sessions, cancellationToken);
@@ -72,6 +83,14 @@ internal static partial class SyncEndpoints
         {
             return Results.Conflict(new { Code = "headChanged", workspace.Generation, workspace.Cursor });
         }
+        if (largestDocument > limits.DocumentBytes)
+        {
+            return TooLarge("documentTooLarge", limits.DocumentBytes);
+        }
+        if (input.Documents.TotalBytes > limits.WorkspaceBytes)
+        {
+            return TooLarge("workspaceTooLarge", limits.WorkspaceBytes);
+        }
         if (workspace.Cursor >= Mutation.MaxCounter || (restore && workspace.Generation >= Mutation.MaxCounter))
         {
             return Results.Conflict(new { Code = "cursorExhausted" });
@@ -90,7 +109,7 @@ internal static partial class SyncEndpoints
         {
             db.Documents.Add(documents.CreateReplacement(document.Key, document.Contents));
             buffered += document.Contents.Length;
-            if (buffered >= DocumentLimit || ++count >= 512)
+            if (buffered >= SyncLimits.MaxDocumentBytes || ++count >= 512)
             {
                 await db.SaveChangesAsync(cancellationToken);
                 db.ChangeTracker.Clear();

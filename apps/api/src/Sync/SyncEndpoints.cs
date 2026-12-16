@@ -9,10 +9,8 @@ namespace Klasownia.Api.Sync;
 
 internal static partial class SyncEndpoints
 {
-    internal const int DocumentLimit = 5 * 1024 * 1024;
-    internal const int WorkspaceLimit = 100 * 1024 * 1024;
     // Bound the entire batch, allowing even one maximally escaped 5 MiB document (\uXXXX).
-    private const int RequestLimit = 6 * DocumentLimit + 4096;
+    private const int RequestLimit = 6 * SyncLimits.MaxDocumentBytes + 4096;
 
     public static void MapSyncEndpoints(this WebApplication app)
     {
@@ -161,6 +159,9 @@ internal static partial class SyncEndpoints
         }
     }
 
+    private static IResult TooLarge(string code, int limitBytes) =>
+        Results.Json(new { code, limitBytes }, statusCode: StatusCodes.Status413PayloadTooLarge);
+
     private static IResult? CheckBody(HttpRequest request, int requestLimit)
     {
         if (!request.HasJsonContentType() ||
@@ -171,7 +172,7 @@ internal static partial class SyncEndpoints
         }
         if (request.ContentLength > requestLimit)
         {
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            return TooLarge("requestTooLarge", requestLimit);
         }
         if (request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
         {
@@ -181,7 +182,7 @@ internal static partial class SyncEndpoints
     }
 
     private static async Task<IResult> MutateAsync(HttpRequest request, KlasowniaDbContext db, DeviceSessions sessions,
-        TimeProvider clock, SyncHints hints, CancellationToken cancellationToken)
+        TimeProvider clock, SyncHints hints, SyncLimits limits, CancellationToken cancellationToken)
     {
         if (CheckBody(request, RequestLimit) is { } invalid)
         {
@@ -202,9 +203,9 @@ internal static partial class SyncEndpoints
                 {
                     continue;
                 }
-                if (Encoding.UTF8.GetByteCount(text) > DocumentLimit)
+                if (Encoding.UTF8.GetByteCount(text) > SyncLimits.MaxDocumentBytes)
                 {
-                    return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                    return TooLarge("documentTooLarge", limits.DocumentBytes);
                 }
                 var bytes = Encoding.UTF8.GetBytes(text);
                 if (!Mutation.ValidContents(bytes))
@@ -218,12 +219,16 @@ internal static partial class SyncEndpoints
         {
             return Results.BadRequest();
         }
+        catch (BadHttpRequestException error) when (error.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return TooLarge("requestTooLarge", RequestLimit);
+        }
 
-        return await CommitAsync(input, contents, db, sessions, clock, hints, cancellationToken);
+        return await CommitAsync(input, contents, db, sessions, clock, hints, limits, cancellationToken);
     }
 
     private static async Task<IResult> CommitAsync(Mutation input, Dictionary<string, byte[]> contents,
-        KlasowniaDbContext db, DeviceSessions sessions, TimeProvider clock, SyncHints hints,
+        KlasowniaDbContext db, DeviceSessions sessions, TimeProvider clock, SyncHints hints, SyncLimits limits,
         CancellationToken cancellationToken)
     {
         var hash = input.Hash();
@@ -266,10 +271,14 @@ internal static partial class SyncEndpoints
         {
             return Results.Conflict(new { Code = "revisionConflict", workspace.Generation, conflicts });
         }
-        var otherBytes = await documents.LiveBytesExceptAsync(changedKeys, cancellationToken);
-        if (otherBytes + contents.Values.Sum(bytes => bytes.LongLength) > WorkspaceLimit)
+        if (contents.Values.Any(bytes => bytes.Length > limits.DocumentBytes))
         {
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            return TooLarge("documentTooLarge", limits.DocumentBytes);
+        }
+        var otherBytes = await documents.LiveBytesExceptAsync(changedKeys, cancellationToken);
+        if (otherBytes + contents.Values.Sum(bytes => bytes.LongLength) > limits.WorkspaceBytes)
+        {
+            return TooLarge("workspaceTooLarge", limits.WorkspaceBytes);
         }
         if (workspace.Cursor >= Mutation.MaxCounter)
         {
