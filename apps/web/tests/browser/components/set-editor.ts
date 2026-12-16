@@ -120,12 +120,25 @@ export class SetEditor {
     await expect(this.tasks.nth(task - 1).getByTestId("set-task-error")).toBeVisible();
   }
 
-  async removeLastTaskAndUndo() {
+  private get removalNotice() {
+    return this.root.page().getByTestId("set-notification");
+  }
+
+  async removeLastTask() {
     const count = await this.tasks.count();
     await this.tasks.last().getByTestId("set-task-remove").click();
     await expect(this.tasks).toHaveCount(count - 1);
-    const toast = this.root.page().getByTestId("set-notification");
-    await toast.getByTestId("set-task-undo").click();
+    await expect(this.removalNotice.getByTestId("set-task-undo")).toBeVisible();
+    return count;
+  }
+
+  async expectRemovalDismissed() {
+    await expect(this.removalNotice).toBeHidden();
+  }
+
+  async removeLastTaskAndUndo() {
+    const count = await this.removeLastTask();
+    await this.removalNotice.getByTestId("set-task-undo").click();
     await expect(this.tasks).toHaveCount(count);
   }
 
@@ -174,6 +187,13 @@ export class SetEditor {
 
   async returnToBoard() {
     await this.back.click();
+    await expect(this.root).toBeHidden();
+  }
+
+  async discardToBoard() {
+    await this.back.click();
+    const dialog = await this.confirmation("discard");
+    await dialog.confirm();
     await expect(this.root).toBeHidden();
   }
 

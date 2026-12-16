@@ -200,11 +200,17 @@ function toast(text: string, undo: (() => void) | null = null) {
   }, 5500);
 }
 
-function undoTaskRemoval() {
-  const undo = undoRemoval;
+/** Only the task removal notice belongs to the outgoing draft. */
+function dismissTaskUndo() {
+  if (!undoRemoval) return;
   undoRemoval = null;
   el("toast").hidden = true;
   clearTimeout(toastTimer);
+}
+
+function undoTaskRemoval() {
+  const undo = undoRemoval;
+  dismissTaskUndo();
   undo?.();
 }
 /** Switch the visible view. @param focus Heading ID to focus after the change. */
@@ -283,6 +289,7 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
   }
   const existing = id ? state().machines.find((m) => m.id === id) : null;
   if (id && !existing) return;
+  dismissTaskUndo();
   originalSet = existing ? structuredClone(existing) : undefined;
   setEditor({ creating: !id, fromLesson });
   setSaveProblem(
@@ -344,6 +351,7 @@ function renderTasks() {
 }
 
 function clearDraft() {
+  dismissTaskUndo();
   draft = null;
   originalSet = undefined;
   setSaveProblem(null);

@@ -3,6 +3,53 @@ import { createBackup, parseBackup } from "../../../src/app/backup.ts";
 import { lessonBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/ocenomat-test.ts";
 
+test.describe("task Undo", () => {
+  test.beforeEach(async ({ board, page }) => {
+    await board.expectDoors({ opened: 1, closed: 1 });
+    // The notice must disappear with the draft, not when its timeout expires.
+    const start = Date.UTC(2026, 11, 9);
+    await page.clock.install({ time: start - 1_000 });
+    await page.clock.pauseAt(start);
+  });
+
+  test("disappears when the teacher discards changes on the board", async ({ board }) => {
+    const editor = await board.editCurrentSet();
+    await editor.removeLastTask();
+    await editor.discardToBoard();
+    await board.expectDoors({ opened: 1, closed: 1 });
+    await editor.expectRemovalDismissed();
+  });
+
+  test("disappears when a newer save replaces the draft in place", async ({
+    board,
+    otherBoard,
+  }) => {
+    const editor = await board.editCurrentSet();
+    await editor.draftName("Roboczy zestaw");
+    const other = await otherBoard.editCurrentSet();
+    await other.draftName("Nowszy zestaw");
+    await other.submitDraft();
+    await otherBoard.expectSelectedSet("Nowszy zestaw");
+    await editor.submitDraft();
+    await editor.expectConflict();
+    await editor.removeLastTask();
+    await editor.discardAndReload();
+    await editor.expectName("Nowszy zestaw");
+    await editor.expectTaskCount(2, 24);
+    await editor.expectRemovalDismissed();
+  });
+
+  test("does not return after leaving Ocenomat and coming back", async ({ board }) => {
+    const editor = await board.editCurrentSet();
+    await editor.removeLastTask();
+    const leave = await editor.requestClasses();
+    await leave.confirm();
+    await board.expectClassesRoute();
+    await board.open();
+    await editor.expectRemovalDismissed();
+  });
+});
+
 test("cancelling pasted links leaves the round and task identities intact after a title edit", async ({
   board,
   workspace,
