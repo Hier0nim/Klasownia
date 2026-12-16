@@ -62,7 +62,7 @@
   gap: 5px;
 }
 .roll-editor .kl-hint {
-  margin: 8px 0;
+  margin: var(--kl-space-8) 0;
 }
 .roll-editor > .kl-hint:first-child {
   margin: 0 0 12px;
@@ -192,13 +192,11 @@
 }
 .pupil-row[data-repeat="true"] .pupil-index {
   background: var(--kl-action);
-  color: #242e36;
+  color: var(--kl-ink-on-paint);
   border-radius: 7px;
   min-height: 24px;
 }
-.roll-status:not(.sr-only) {
-  font-size: 0.9rem;
-  padding: 0 0 10px;
+.roll-status {
   overflow-wrap: anywhere;
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -259,6 +259,19 @@ export class RosterDialog {
     else await expect(pupil).toBeEnabled();
   }
 
+  async expectFilteredRepeat(repeated: boolean) {
+    const hint = this.root.getByTestId("roster-repeat-hint");
+    const pupil = this.rows.getByTestId("roster-pupil");
+    await expect(this.rows).toHaveAttribute("data-repeat", String(repeated));
+    if (repeated) {
+      await expect(hint).toBeVisible();
+      await expect(pupil).toHaveAttribute("aria-describedby", "roll-repeat");
+    } else {
+      await expect(hint).toBeHidden();
+      await expect(pupil).not.toHaveAttribute("aria-describedby", /roll-repeat/);
+    }
+  }
+
   async toggleFilteredPupil() {
     await this.rows.getByTestId("roster-toggle").click();
   }

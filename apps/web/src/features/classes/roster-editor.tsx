@@ -18,6 +18,9 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
   const additions = createMemo(() => splitNames(pending()));
   const active = createMemo(() => rows().filter((_, slot) => !removed().has(slot)));
   const duplicates = createMemo(() => duplicateNames([...active(), ...additions()]));
+  const repeatedAddition = createMemo(() =>
+    additions().some((name) => duplicates().has(normalized(name))),
+  );
   // Freeze hits until the next search. Always include blank names so validation can focus them.
   const matches = createMemo(() => {
     const term = normalized(query());
@@ -121,7 +124,7 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
               rows={1}
               name="add-names"
               data-testid="roster-names"
-              aria-describedby="roll-hint"
+              aria-describedby={repeatedAddition() ? "roll-hint roll-repeat" : "roll-hint"}
               required={!active().length}
               placeholder="Imię lub lista imion"
               autofocus={!saved}
@@ -198,13 +201,13 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
           )}
         </div>
       )}
-      <div
-        role="status"
-        data-testid="roster-status"
-        class={duplicates().size || message() ? "roll-status" : "roll-status sr-only"}
-      >
-        {message() ||
-          (duplicates().size ? "Powtarzające się imiona możesz rozróżnić inicjałem nazwiska." : "")}
+      <div role="status" aria-atomic="false" data-testid="roster-status" class="roll-status">
+        {!!duplicates().size && (
+          <p class="kl-hint" id="roll-repeat" data-testid="roster-repeat-hint">
+            Imiona się powtarzają. Możesz dodać inicjał nazwiska, np. Ola K.
+          </p>
+        )}
+        {message() && <p class="kl-hint">{message()}</p>}
       </div>
       <div class="roll-grid" ref={grid} style={{ "--pupil-total": String(rows().length) }}>
         {matches()?.size === 0 && (
@@ -233,7 +236,7 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
                 class="pupil-row"
                 data-testid="roster-row"
                 data-removed={excluded()}
-                data-repeat={repeated()}
+                data-repeat={String(repeated())}
                 hidden={matches()?.has(slot) === false}
               >
                 <span class="pupil-index" aria-hidden="true">
@@ -250,6 +253,7 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
                   disabled={excluded()}
                   required
                   pattern={"\\s*\\S[\\s\\S]*"}
+                  aria-describedby={repeated() ? "roll-repeat" : undefined}
                   aria-label={"Imię osoby " + (slot + 1)}
                   autocomplete="off"
                   enterkeyhint="next"
