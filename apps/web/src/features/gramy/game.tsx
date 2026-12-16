@@ -4,7 +4,7 @@ import { Button, Stepper } from "../../ui/controls.tsx";
 import { Illustration } from "../../ui/art.tsx";
 import { Panel } from "../../ui/patterns.tsx";
 import { TeamRosters } from "../teams/rosters.tsx";
-import { Courts } from "./courts.tsx";
+import { Courts, FinalScore } from "./courts.tsx";
 import { courtLineup } from "./session.ts";
 import { makeSchedule, scheduleSummary, standings } from "./schedule.ts";
 import { teamPaint } from "../teams/team-colors.ts";
@@ -54,23 +54,32 @@ export function Fixtures(props: {
   correctScore?: (index: number) => void;
 }) {
   return (
-    <details class="panel details-only fixture-list" id="game-plan" data-testid="game-plan">
+    <details
+      class="panel details-only game-disclosure fixture-list"
+      id="game-plan"
+      data-testid="game-plan"
+    >
       <summary data-testid="game-plan-toggle">
         Plan meczów <span class="muted">({props.matches.length})</span>
       </summary>
       <ul class="rows">
         <For each={props.matches}>
           {(match, index) => (
-            <li class="kl-row">
+            <li class="kl-row" data-testid="game-fixture">
               <div class="schedule-name">
                 <strong>
-                  {(match.teams?.[0] || props.game.teams[match.a]).name} –{" "}
-                  {(match.teams?.[1] || props.game.teams[match.b]).name}
+                  <span data-testid="match-home-name">
+                    {(match.teams?.[0] ?? props.game.teams[match.a]).name}
+                  </span>{" "}
+                  –{" "}
+                  <span data-testid="match-away-name">
+                    {(match.teams?.[1] ?? props.game.teams[match.b]).name}
+                  </span>
                 </strong>
                 <p class="muted">{fixtureStatus(match, props.game.stage, props.live)}</p>
                 {props.history && (
                   <details>
-                    <summary>Składy meczu</summary>
+                    <summary data-testid="match-rosters-toggle">Składy meczu</summary>
                     <TeamRosters
                       teams={match.teams || [props.game.teams[match.a], props.game.teams[match.b]]}
                     />
@@ -131,7 +140,7 @@ function Setup(props: GameProps) {
   return (
     <div class="columns game-setup">
       <aside class="stack setup">
-        <details class="game-meta panel">
+        <details class="game-meta game-disclosure panel">
           <summary data-testid="game-meta-toggle">Nazwa i klasa</summary>
           <div class="game-fields">
             <label class="kl-label" for="tournament-name">
@@ -344,34 +353,46 @@ export function Game(props: GameProps) {
   return <>{props.game.stage === "setup" ? <Setup {...props} /> : <LiveGame {...props} />}</>;
 }
 
+/** A short tournament can also have one fixture, but still needs a table. */
+export function isSingleMatch(game: Tournament) {
+  return game.teams.length === 2 && game.matches.length === 1;
+}
+
 /** Display the courts and results without remounting on a score or clock change. @param props Current tournament. */
 function LiveGame(props: GameProps) {
   const game = props.game;
   const paused = () => game.stage === "paused";
   const finished = () => game.stage === "finished";
-  const table = createMemo(() => standings(game));
+  const single = () => isSingleMatch(game);
+  const table = createMemo(() => (single() ? [] : standings(game)));
   const lineup = createMemo(() => courtLineup(game));
   return (
-    <div class="stack">
+    <div class="stack game-session">
       <section class="game-round">
         <div class="round-heading">
           <div>
             <h2>
               {finished() ? (
-                "Rozgrywki zakończone"
+                single() ? (
+                  "Mecz zakończony"
+                ) : (
+                  "Rozgrywki zakończone"
+                )
               ) : paused() ? (
                 "Rozgrywki wstrzymane"
               ) : (
                 <>
-                  <span class="board-hide">Mecze</span>
+                  <span class="board-hide">{single() ? "Mecz" : "Mecze"}</span>
                   <span class="game-board-name">{props.name || "Mecze"}</span>
                 </>
               )}
             </h2>
-            <p class="muted">
-              Rozegrane mecze: {game.matches.filter((match) => match.done).length} z{" "}
-              {game.matches.length}
-            </p>
+            {!single() && (
+              <p class="muted" data-testid="game-progress">
+                Rozegrane mecze: {game.matches.filter((match) => match.done).length} z{" "}
+                {game.matches.length}
+              </p>
+            )}
           </div>
           <div class="kl-actions stage-actions">
             {finished() ? (
@@ -392,7 +413,11 @@ function LiveGame(props: GameProps) {
                   onClick={props.commands.toggleGame}
                   title={paused() ? undefined : "Wstrzymaj zegary na wszystkich boiskach"}
                 >
-                  {paused() ? "Wznów grę" : "Wstrzymaj grę"}
+                  {paused()
+                    ? "Wznów grę"
+                    : lineup().length > 1
+                      ? "Wstrzymaj wszystkie"
+                      : "Wstrzymaj grę"}
                 </Button>
                 {!paused() && (
                   <Button
@@ -408,32 +433,36 @@ function LiveGame(props: GameProps) {
             )}
           </div>
         </div>
-        {!finished() && (
-          <>
-            <Courts
-              teams={game.teams}
-              scored={game.score}
-              paused={paused()}
-              lineup={lineup()}
-              now={props.now}
-              commands={props.commands}
-            />
-          </>
+        {finished() ? (
+          single() && <FinalScore game={game} />
+        ) : (
+          <Courts
+            teams={game.teams}
+            scored={game.score}
+            paused={paused()}
+            lineup={lineup()}
+            now={props.now}
+            commands={props.commands}
+          />
         )}
       </section>
-      <details class="panel details-only" id="game-teams">
-        <summary>Składy drużyn</summary>
-        <TeamRosters teams={game.teams} />
-      </details>
-      <Fixtures
-        matches={game.matches}
-        game={game}
-        live
-        history
-        correctScore={finished() ? undefined : props.commands.correctScore}
-      />
+      {game.teams.some((team) => team.members.length) && (
+        <details class="panel details-only game-disclosure" id="game-teams">
+          <summary data-testid="game-teams-toggle">Składy drużyn</summary>
+          <TeamRosters teams={game.teams} />
+        </details>
+      )}
+      {!single() && (
+        <Fixtures
+          matches={game.matches}
+          game={game}
+          live
+          history
+          correctScore={finished() ? undefined : props.commands.correctScore}
+        />
+      )}
       {!!table().length && (
-        <section class={"panel" + (finished() ? "" : " details-only")}>
+        <section data-testid="game-standings" class={"panel" + (finished() ? "" : " details-only")}>
           <h2>Tabela</h2>
           <ol class="rows">
             <For each={table()}>
@@ -441,10 +470,11 @@ function LiveGame(props: GameProps) {
                 <li class="kl-row">
                   <span>
                     <span class="queue-number">{index() + 1}</span>
-                    {team.name}
+                    <span data-testid="standing-name">{team.name}</span>
                   </span>
                   <span>
-                    {team.points} pkt · Mecze: {team.played}
+                    <span data-testid="standing-points">{team.points}</span> pkt · Mecze:{" "}
+                    {team.played}
                   </span>
                 </li>
               )}
@@ -452,9 +482,9 @@ function LiveGame(props: GameProps) {
           </ol>
         </section>
       )}
-      {!finished() && (
+      {!finished() && !single() && (
         <div class="details-only">
-          <Button variant="text" onClick={props.commands.finishGame}>
+          <Button variant="text" data-testid="game-finish" onClick={props.commands.finishGame}>
             Zakończ grę
           </Button>
         </div>

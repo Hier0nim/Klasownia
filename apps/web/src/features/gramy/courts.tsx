@@ -1,7 +1,7 @@
 import "./courts.css";
 import type { CourtPosition } from "./session.ts";
-import type { Team } from "../../app/workspace-schema.ts";
-import { For, Show, createMemo, flush, untrack } from "solid-js";
+import type { Team, Tournament } from "../../app/workspace-schema.ts";
+import { For, Show, createMemo, createSignal, flush, untrack } from "solid-js";
 import { Button } from "../../ui/controls.tsx";
 import { formatTime, secondsLeft } from "../cyk/clock.ts";
 import { teamPaint } from "../teams/team-colors.ts";
@@ -12,42 +12,81 @@ function ScoreTile(props: {
   teamIndex: number;
   score: number;
   scored: boolean;
-  paused: boolean;
-  adjust: (delta: -1 | 1) => void;
+  paused?: boolean;
+  adjust?: (delta: -1 | 1) => void;
 }) {
   return (
     <div
       class="court-team"
+      data-testid="court-team"
       style={{ "--team-paint": teamPaint(props.team.color ?? props.teamIndex) }}
     >
-      <strong>{props.team.name}</strong>
+      <strong data-testid="court-team-name">{props.team.name}</strong>
       {props.scored && (
         <>
-          <span class="court-tally" data-testid="court-tally">
+          <span
+            class="court-tally"
+            data-testid="court-tally"
+            style={{ "--digits": String(props.score).length }}
+          >
             {props.score}
           </span>
-          <div class="court-score-actions" hidden={props.paused}>
-            <Button
-              onClick={() => props.adjust(-1)}
-              aria-label={"Odejmij punkt: " + props.team.name}
-              title="Odejmij punkt"
-              disabled={!props.score || props.paused}
-            >
-              −
-            </Button>
-            <Button
-              data-testid="court-add-point"
-              onClick={() => props.adjust(1)}
-              aria-label={"Dodaj punkt: " + props.team.name}
-              title="Dodaj punkt"
-              disabled={props.paused}
-            >
-              +
-            </Button>
-          </div>
+          {props.adjust && (
+            <div class="court-score-actions" hidden={props.paused}>
+              <Button
+                data-testid="court-remove-point"
+                onClick={() => props.adjust?.(-1)}
+                aria-label={"Odejmij punkt: " + props.team.name}
+                title="Odejmij punkt"
+                disabled={!props.score || props.paused}
+              >
+                −
+              </Button>
+              <Button
+                data-testid="court-add-point"
+                onClick={() => props.adjust?.(1)}
+                aria-label={"Dodaj punkt: " + props.team.name}
+                title="Dodaj punkt"
+                disabled={props.paused}
+              >
+                +
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>
+  );
+}
+
+/** Use the names and colours recorded when the single match ended. */
+export function FinalScore(props: { game: Tournament }) {
+  const match = () => props.game.matches[0];
+  return (
+    <section
+      class="court-teams final-score"
+      aria-label="Wynik meczu"
+      data-testid="game-final-score"
+    >
+      <For each={[0, 1] as const}>
+        {(side) => {
+          const index = () => (side === 0 ? match().a : match().b);
+          return (
+            <ScoreTile
+              team={match().teams?.[side] ?? props.game.teams[index()]}
+              teamIndex={index()}
+              score={match().score[side]}
+              scored={props.game.score && match().done}
+            />
+          );
+        }}
+      </For>
+      {!match().done && (
+        <p class="muted" data-testid="game-no-result">
+          Mecz bez wyniku.
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -64,17 +103,59 @@ type CourtProps = {
 
 /** Render the current assignment for each court. @param props Tournament teams, assignments and current time. */
 export function Courts(props: CourtProps & { lineup: CourtPosition[] }) {
+  // Selection belongs to this view, never to the saved court assignments.
+  const [selected, select] = createSignal(1);
   return (
-    <div class="court-grid">
-      <For each={props.lineup} keyed={(position) => position.court}>
-        {(position) => <Court {...props} position={position()} />}
-      </For>
-    </div>
+    <>
+      {props.lineup.length > 1 && (
+        <div
+          class="court-switch"
+          data-testid="court-switch"
+          role="group"
+          aria-label="Wybierz boisko"
+        >
+          <For each={props.lineup} keyed={(position) => position.court}>
+            {(position) => (
+              <Button
+                data-testid="court-switch-button"
+                aria-pressed={selected() === position().court ? "true" : "false"}
+                aria-controls={"court-" + position().court}
+                onClick={() => select(position().court)}
+              >
+                Boisko <span data-testid="court-number">{position().court}</span>
+                {!!position().match?.clock.ends && (
+                  <span
+                    class="court-running"
+                    data-testid="court-running"
+                    role="img"
+                    aria-label="Zegar działa"
+                  />
+                )}
+              </Button>
+            )}
+          </For>
+        </div>
+      )}
+      <div class="court-grid">
+        <For each={props.lineup} keyed={(position) => position.court}>
+          {(position) => (
+            <Court
+              {...props}
+              position={position()}
+              selected={position().court === selected()}
+              select={() => select(position().court)}
+            />
+          )}
+        </For>
+      </div>
+    </>
   );
 }
 
 /** Update the fixture inside a stable court card. @param props Current assignment and clock readers. */
-function Court(props: CourtProps & { position: CourtPosition }) {
+function Court(
+  props: CourtProps & { position: CourtPosition; selected: boolean; select: () => void },
+) {
   const court = untrack(() => props.position.court);
   const index = () => props.position.index ?? -1;
   const canChoose = () => props.position.choices?.some((choice) => choice !== index());
@@ -97,6 +178,8 @@ function Court(props: CourtProps & { position: CourtPosition }) {
       tabindex="-1"
       id={"court-" + court}
       data-court-card={court}
+      data-selected={props.selected ? "true" : "false"}
+      onFocusIn={props.select}
       data-fixture={
         props.position.match
           ? `${index()}:${props.position.match.a}:${props.position.match.b}`
@@ -105,10 +188,12 @@ function Court(props: CourtProps & { position: CourtPosition }) {
       aria-label={"Boisko " + court}
     >
       <div class="court-head">
-        <h3>Boisko {court}</h3>
+        <h3>
+          Boisko <span data-testid="court-number">{court}</span>
+        </h3>
         <Show when={props.position.match} keyed>
           {(match) => (
-            <time id={"game-" + index() + "-clock"} role="timer">
+            <time id={"game-" + index() + "-clock"} role="timer" data-testid="court-time">
               {formatTime(secondsLeft(match.clock, props.now()))}
             </time>
           )}
@@ -127,7 +212,7 @@ function Court(props: CourtProps & { position: CourtPosition }) {
           const timeLeft = createMemo(() => Boolean(match.clock.ends || match.clock.left));
           return (
             <>
-              {!match.started && <p class="court-next">Następny mecz</p>}
+              {!match.started && props.teams.length > 2 && <p class="court-next">Następny mecz</p>}
               <div class="court-teams">
                 <ScoreTile
                   team={props.teams[match.a]}

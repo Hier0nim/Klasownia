@@ -207,6 +207,7 @@ test("a replay keeps the class snapshot and leaves the completed game in history
   const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
   await workspace.open(backup);
   await gramy.open();
+  await gramy.expectSingleResult(["A", "B"], []);
   await gramy.replayByKeyboard();
   await workspace.reload();
   await gramy.expectDraftName(original.sources.gramy.label);

@@ -60,22 +60,24 @@
   font-weight: 620;
 }
 .game-preview .fixture-list.panel {
-  padding-block: 6px;
   box-shadow: 0 2px 3px #1c303805;
 }
-.game-preview .fixture-list[open] {
+.game-disclosure.details-only {
+  padding-block: 6px;
+}
+.game-disclosure.details-only[open] {
   padding-bottom: 14px;
 }
-.game-setup details > summary {
+.game-disclosure > summary {
   cursor: pointer;
   min-height: 44px;
   align-content: center;
   list-style: none;
 }
-.game-setup summary::-webkit-details-marker {
+.game-disclosure > summary::-webkit-details-marker {
   display: none;
 }
-.game-setup summary::before {
+.game-disclosure > summary::before {
   content: "";
   display: inline-block;
   width: 7px;
@@ -86,7 +88,7 @@
   margin: 0 12px 2px 1px;
   opacity: 0.72;
 }
-.game-setup details[open] > summary::before {
+.game-disclosure[open] > summary::before {
   transform: rotate(45deg);
   vertical-align: 2px;
 }

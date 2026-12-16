@@ -1,5 +1,7 @@
 /// <reference lib="es2025.regexp" />
 import { expect, type Locator } from "@playwright/test";
+import { expectSingleResult } from "./game-court.ts";
+import { GamePlan } from "./game-plan.ts";
 
 /** Keyboard actions in the lesson switcher's list, archive and delete confirmation. */
 export class LessonLibrary {
@@ -54,6 +56,29 @@ export class LessonLibrary {
 
   async openLesson(name: string) {
     await this.row(name).getByTestId("lesson-open").press("Enter");
+    await expect(this.root).toBeHidden();
+  }
+
+  async inspectFinishedGame(name: string) {
+    await this.root.getByTestId("lesson-tab-finished").press("Enter");
+    await this.row(name).getByTestId("lesson-open").press("Enter");
+    await expect(this.root.getByTestId("dialog-heading")).toBeFocused();
+  }
+
+  async expectMatchWithoutRoster(teams: string[], scores: number[]) {
+    await expectSingleResult(this.root, teams, scores);
+    await expect(this.root.getByTestId("lesson-teams")).toHaveCount(0);
+  }
+
+  async openTournamentPlan() {
+    await expect(this.root.getByTestId("game-standings")).toBeVisible();
+    const plan = new GamePlan(this.root.getByTestId("game-plan"));
+    await plan.open();
+    return plan;
+  }
+
+  async dismissDetails() {
+    await this.root.page().keyboard.press("Escape");
     await expect(this.root).toBeHidden();
   }
 

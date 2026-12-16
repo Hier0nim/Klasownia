@@ -19,6 +19,17 @@ export class GamePlan {
     await expect(this.root).toHaveJSProperty("open", true);
   }
 
+  async expectFixtures(home: string[], away: string[]) {
+    await this.expectOpen();
+    await expect(this.root.getByTestId("match-home-name")).toHaveText(home);
+    await expect(this.root.getByTestId("match-away-name")).toHaveText(away);
+  }
+
+  async expectFinalResults(results: string[]) {
+    await expect(this.root.getByTestId("match-result")).toHaveText(results);
+    await expect(this.root.getByTestId("match-correct-score")).toHaveCount(0);
+  }
+
   async submitHomeCorrection(score: string) {
     await this.root.getByTestId("match-correct-score").click();
     await this.homeScore.fill(score);

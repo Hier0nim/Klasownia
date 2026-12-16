@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { ConfirmationDialog } from "../components/confirmation-dialog.ts";
-import { GameCourt } from "../components/game-court.ts";
+import { expectSingleResult, GameCourt } from "../components/game-court.ts";
 import { GamePlan } from "../components/game-plan.ts";
 import { TeamEditor } from "../components/team-editor.ts";
 import { LessonLibrary } from "../components/lesson-library.ts";
@@ -191,10 +191,58 @@ export class GramyPage {
     return new GameCourt(this.page.getByTestId("game-court").first());
   }
 
+  private courtNumber(number: number) {
+    return this.page.getByTestId("court-number").filter({ hasText: new RegExp(`^${number}$`) });
+  }
+
+  private courtSwitch(number: number) {
+    return this.page
+      .getByTestId("court-switch")
+      .getByTestId("court-switch-button")
+      .filter({ has: this.courtNumber(number) });
+  }
+
+  async switchCourt(number: number) {
+    const button = this.courtSwitch(number);
+    await button.press("Enter");
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    return new GameCourt(
+      this.page.getByTestId("game-court").filter({ has: this.courtNumber(number) }),
+    );
+  }
+
+  async expectRunningIndicator(number: number, running: boolean) {
+    await expect(this.courtSwitch(number).getByTestId("court-running")).toHaveCount(
+      running ? 1 : 0,
+    );
+  }
+
+  async expectAllCourts(count: number) {
+    await expect(this.page.getByTestId("court-switch")).toBeHidden();
+    await expect(this.page.getByTestId("game-court").filter({ visible: true })).toHaveCount(count);
+  }
+
+  async expectSingleResult(teams: string[], scores: number[]) {
+    await expectSingleResult(this.page, teams, scores);
+  }
+
+  async expectFinalStandings(teams: string[], points: number[]) {
+    await expect(this.page.getByTestId("game-court")).toHaveCount(0);
+    const table = this.page.getByTestId("game-standings");
+    await expect(table).toBeVisible();
+    await expect(table.getByTestId("standing-name")).toHaveText(teams);
+    await expect(table.getByTestId("standing-points")).toHaveText(points.map(String));
+  }
+
   async openPlan() {
     const plan = new GamePlan(this.page.getByTestId("game-plan"));
     await plan.open();
     return plan;
+  }
+
+  async expectLibraryTriggerFocused() {
+    await expect(this.libraryButton).toBeFocused();
   }
 
   async openLibrary() {
