@@ -9,6 +9,12 @@ export const persistence = await openPersistence({
   onChange: () => changes?.postMessage("saved"),
 });
 
+window.addEventListener("beforeunload", (event) => {
+  if (!persistence.hasPendingWrite()) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
+
 /** Recheck deferred changes after a local interaction or route change finishes. */
 export function recheckStorage() {
   settled.dispatchEvent(new Event("settled"));

@@ -1,8 +1,9 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
 import type { Tournament } from "../../../src/app/workspace-schema.ts";
 import { lessonBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/journey-test.ts";
+import { holdWrites, revision } from "../fixtures/storage.ts";
 
 /** Four teams fill two courts for exactly one round. */
 function twoCourts() {
@@ -164,6 +165,7 @@ test("the single final shows the recorded names and points instead of a tourname
 });
 
 test("switching between a manual assignment and a live match leaves both courts in place", async ({
+  page,
   workspace,
   gramy,
 }) => {
@@ -201,13 +203,55 @@ test("switching between a manual assignment and a live match leaves both courts 
   await first.expectTeams("Lisy", "Wilki");
   const second = await gramy.switchCourt(2);
   await second.expectTeams("Sowy", "Rysie");
+  const before = await revision(page);
   await second.scoreHomePointByKeyboard();
+  await expect.poll(() => revision(page)).toBe(before + 1);
   await workspace.reload();
   await first.expectTeams("Lisy", "Wilki");
   await first.expectHomeScore(3);
   await gramy.switchCourt(2);
   await second.expectTeams("Sowy", "Rysie");
   await second.expectHomeScore(1);
+});
+
+/** Check cancellation without navigating away or relying on automatic dialog handling. */
+function warnsBeforeUnload(page: Page) {
+  return page.evaluate(
+    () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+  );
+}
+
+test("reloading with queued points warns until the scores commit", async ({
+  page,
+  workspace,
+  gramy,
+}) => {
+  await workspace.open(twoCourts());
+  await gramy.open();
+  const first = await gramy.startGame();
+  await first.expectTeams("Sowy", "Rysie");
+  const blocker = await holdWrites(page);
+  try {
+    await first.scoreHomePointByKeyboard();
+    await first.scoreHomePointByKeyboard();
+    const [warning] = await Promise.all([
+      page.waitForEvent("dialog").then(async (dialog) => {
+        await dialog.dismiss();
+        return dialog.type();
+      }),
+      page.evaluate(() => location.reload()),
+    ]);
+    expect(warning).toBe("beforeunload");
+    await first.expectHomeScore(2);
+  } finally {
+    await blocker.evaluate((release) => release());
+  }
+  const backup = await workspace.toolMenu("gramy").openBackup();
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await backup.download("backup"));
+  expect(saved.workspace.game.matches[0].score).toEqual([2, 0]);
+  expect(await warnsBeforeUnload(page)).toBe(false);
+  await workspace.reload();
+  await first.expectHomeScore(2);
 });
 
 const longName = "KoszykarzeBezSpacjiZBardzoDługąNazwąDrużyny";

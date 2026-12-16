@@ -283,6 +283,24 @@ test("a failed conversion leaves the original intact and concurrent retries migr
   db.close();
 });
 
+test("writes stay pending until the last queued save settles, even on failure", async () => {
+  const { open } = await browser({ workspace: await fixture() });
+  const { workspace, hasPendingWrite } = await open();
+  const reset = failWrite();
+  try {
+    const first = workspace.settleClocks(0);
+    workspace.state.classes[0].name = "8C";
+    const last = workspace.save();
+    assert.equal(hasPendingWrite(), true);
+    assert.equal(await first, "saved");
+    assert.equal(hasPendingWrite(), true);
+    assert.equal(await last, "unavailable");
+    assert.equal(hasPendingWrite(), false);
+  } finally {
+    reset();
+  }
+});
+
 test("only changed documents advance together and notify after commit", async () => {
   const { openDB } = await import("idb");
   const storage = await legacyBrowser(JSON.stringify(legacySnapshot()));

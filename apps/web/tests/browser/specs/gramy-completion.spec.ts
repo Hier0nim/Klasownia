@@ -1,10 +1,10 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
-import { databaseName } from "../../../src/app/indexed-storage.ts";
 import { MatchCompletion } from "../components/match-completion.ts";
 import { TeamEditor } from "../components/team-editor.ts";
 import { lessonBackup } from "../data/backup-data.ts";
 import { test as base } from "../fixtures/journey-test.ts";
+import { revision } from "../fixtures/storage.ts";
 
 const test = base.extend<{ match: MatchCompletion }>({
   match: async ({ page }, use) => use(new MatchCompletion(page)),
@@ -33,25 +33,6 @@ function tournament(score: boolean, historical = false) {
       clock: { seconds: 240, left: 240, ends: 0 },
     }));
   });
-}
-
-/** Read the committed revision independently of the visible game. */
-async function revision(page: Page) {
-  return page.evaluate(
-    (name) =>
-      new Promise<number>((resolve, reject) => {
-        const open = indexedDB.open(name);
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const read = db.transaction("snapshots").objectStore("snapshots").get("revision");
-          read.onsuccess = () => resolve(read.result);
-          read.onerror = () => reject(read.error);
-          db.close();
-        };
-      }),
-    databaseName,
-  );
 }
 
 for (const score of [true, false]) {
