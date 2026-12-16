@@ -1,3 +1,9 @@
+.game-round {
+  min-width: 0;
+}
+.court-switch {
+  display: none;
+}
 .round-heading {
   display: flex;
   align-items: center;
@@ -49,6 +55,7 @@ body:not(.board) .game-board-name {
 }
 .court-team {
   display: grid;
+  container-type: inline-size;
   grid-template-rows: 1fr auto auto;
   gap: 5px;
   min-width: 0;
@@ -64,7 +71,9 @@ body:not(.board) .game-board-name {
   align-self: center;
 }
 .court-tally {
-  font-size: clamp(1.8rem, 5vw, 3.35rem);
+  --score-size: clamp(1.8rem, 5vw, 3.35rem);
+  /* Leave room for each tabular digit even in a two-column court. */
+  font-size: clamp(0.75rem, 144cqi / var(--digits), var(--score-size));
   font-variant-numeric: tabular-nums;
   font-weight: 760;
   line-height: 1;
@@ -90,10 +99,12 @@ body:not(.board) .game-board-name {
 }
 .fixture-list summary {
   cursor: pointer;
-  min-height: 32px;
+  min-height: 44px;
+  align-content: center;
   font-weight: 650;
 }
-.fixture-list[open] summary {
+.fixture-list details[open] > summary,
+.fixture-list[open] > summary {
   margin-bottom: 10px;
 }
 .schedule-name {
@@ -103,14 +114,8 @@ body:not(.board) .game-board-name {
 .board .game-round .court-card {
   padding: clamp(12px, 2vw, 25px);
 }
-.board .court-tally {
-  font-size: clamp(2.2rem, 8vw, 6rem);
-}
-
-@media (max-width: 550px) {
-  .court-grid {
-    gap: 8px;
-  }
+.board .court-grid .court-tally {
+  --score-size: clamp(3.3rem, 8vw, 6rem);
 }
 
 .court-waiting {
@@ -127,14 +132,34 @@ body:not(.board) .game-board-name {
   margin: 4px auto 0;
   min-height: 44px;
 }
-.game-setting {
+.match-choices {
   display: grid;
-  align-items: center;
-  grid-template-columns: minmax(0, 1fr) 4.5rem;
-  gap: 12px;
-}
-.game-setting .kl-label {
+  gap: 7px;
+  min-width: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+}
+.match-choices legend {
+  margin-bottom: 10px;
+  color: var(--kl-muted);
+}
+.match-choices .kl-choice {
+  min-height: 48px;
+  background: var(--kl-canvas);
+  overflow-wrap: anywhere;
+}
+.match-choices .kl-choice:has(:checked) {
+  border-color: var(--kl-paint-peach);
+  background: color-mix(in srgb, var(--kl-paint-peach) 30%, var(--kl-panel));
+}
+@media (min-width: 700px) {
+  dialog.kl-dialog:has(.match-choices > label:nth-of-type(6)) {
+    inline-size: min(47rem, calc(100% - 40px));
+  }
+  .match-choices:has(> label:nth-of-type(6)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .court-next {
   margin-bottom: 0.45rem;
@@ -144,4 +169,107 @@ body:not(.board) .game-board-name {
 .court-card:focus-visible {
   outline: 2px solid var(--kl-focus);
   outline-offset: 2px;
+}
+.final-score {
+  gap: 12px;
+}
+.final-score .court-team {
+  padding: clamp(18px, 4vw, 48px) 12px;
+  gap: 14px;
+  grid-template-rows: 1fr auto;
+}
+.final-score strong {
+  font-size: clamp(1.1rem, 2.4vw, 2rem);
+}
+.final-score .court-tally {
+  --score-size: clamp(4rem, 9vw, 8rem);
+  letter-spacing: -0.05em;
+}
+.final-score p {
+  grid-column: 1/-1;
+}
+@media (max-width: 699px) {
+  .game-session {
+    gap: 12px;
+  }
+  .court-switch {
+    display: flex;
+    overflow-x: auto;
+    gap: 3px;
+    padding: 4px;
+    margin-bottom: 10px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--kl-divider) 56%, transparent);
+  }
+  .court-switch .kl-button {
+    flex: 1 0 auto;
+    gap: 4px;
+    min-height: 44px;
+    padding: 4px 8px;
+    font-size: 0.92rem;
+    white-space: nowrap;
+    border: 0;
+    border-radius: 11px;
+    background: transparent;
+    color: var(--kl-muted);
+  }
+  .court-switch .kl-button[aria-pressed="true"] {
+    color: var(--kl-ink);
+    background: var(--kl-panel);
+    box-shadow: 0 1px 3px #151b221c;
+  }
+  .court-running {
+    height: 0.45em;
+    width: 0.45em;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .court-card[data-selected="false"] {
+    display: none;
+  }
+  .court-head time {
+    font-size: 2.4rem;
+  }
+  .court-grid .court-team {
+    padding: 16px 8px;
+    gap: 12px;
+  }
+  .court-grid .court-tally {
+    --score-size: 3.3rem;
+  }
+  .court-score-actions .kl-button {
+    min-height: 52px;
+    font-size: 1.4rem;
+  }
+  .round-heading {
+    gap: 0;
+  }
+  .round-heading h2 {
+    font-size: 1.22rem;
+  }
+  .round-heading .kl-actions {
+    gap: 4px;
+  }
+  .round-heading .kl-button {
+    padding-inline: 5px;
+    font-size: 0.91rem;
+  }
+}
+@media (max-width: 420px) {
+  .court-team strong {
+    font-size: clamp(0.88rem, 4vw, 1.05rem);
+  }
+  .final-score {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .final-score .court-team:has(.court-tally) {
+    grid-template-columns: minmax(0, 1fr) fit-content(65%);
+    grid-template-rows: auto;
+    align-items: center;
+    text-align: left;
+    padding: 16px 18px;
+  }
+  .final-score .court-tally {
+    --score-size: min(2.65rem, 92cqi / var(--digits));
+  }
 }

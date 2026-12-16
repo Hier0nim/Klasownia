@@ -1,6 +1,7 @@
 import { omit } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { Workspace } from "../app/workspace-schema.ts";
+import { discardDraft, keepEditing, requestDismiss } from "./dismiss.ts";
 
 /** Return the action that replaces the draft once the dialog is interactive again. */
 export type DialogProblem = { message: string; reload: () => Promise<false | (() => void)> };
@@ -26,6 +27,7 @@ export type ConfirmAction = (
 
 type ButtonProps = JSX.IntrinsicElements["button"] & {
   variant?: "primary" | "text" | "icon" | "danger";
+  "data-testid"?: string;
   "data-hint"?: string;
   "data-action"?: string;
 };
@@ -41,6 +43,65 @@ export function Button(props: ButtonProps) {
     >
       {props.children}
     </button>
+  );
+}
+
+/** Step an editable integer through the same input event as typing. */
+export function Stepper(props: {
+  id: string;
+  testId?: string;
+  label: string;
+  min: number;
+  max: number;
+  value: number;
+  change?: string;
+  update?: (field: HTMLInputElement) => void;
+}) {
+  let field!: HTMLInputElement;
+  function adjust(direction: 1 | -1) {
+    const value = Number.isFinite(field.valueAsNumber) ? field.valueAsNumber : props.value;
+    field.valueAsNumber = Math.min(props.max, Math.max(props.min, Math.round(value) + direction));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return (
+    <div class="step-row">
+      <label class="kl-label" for={props.id}>
+        {props.label}
+      </label>
+      <div class="stepper" data-testid={(props.testId ?? props.id) + "-stepper"}>
+        <Button
+          variant="text"
+          data-testid="step-decrease"
+          aria-label={"Zmniejsz: " + props.label}
+          onClick={() => adjust(-1)}
+        >
+          −
+        </Button>
+        <input
+          ref={field}
+          class="kl-field"
+          type="number"
+          inputmode="numeric"
+          id={props.id}
+          name={props.id}
+          required
+          min={props.min}
+          max={props.max}
+          value={props.value}
+          data-testid={props.testId ?? props.id}
+          data-change={props.change}
+          onInput={(event) => props.update?.(event.currentTarget)}
+        />
+        <Button
+          variant="text"
+          data-testid="step-increase"
+          aria-label={"Zwiększ: " + props.label}
+          onClick={() => adjust(1)}
+        >
+          +
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -76,6 +137,7 @@ export function BoardButton(
     <Button
       variant="text"
       class={["board-control", props.class]}
+      data-testid={props.exit ? "board-exit" : "board-enter"}
       data-action={props["data-action"]}
       title={props.exit ? "Wróć do widoku nauczyciela" : "Pokaż na pełnym ekranie"}
     >
@@ -101,6 +163,7 @@ export function Segmented<T extends string>(props: {
           <label>
             <input
               id={props.name + "-" + option.value}
+              data-testid={props.name + "-" + option.value}
               type="radio"
               name={props.name}
               value={option.value}
@@ -119,18 +182,77 @@ export function Segmented<T extends string>(props: {
 export function DialogFrame(props: {
   id: string;
   title: string;
+  dismissible?: boolean;
   children?: JSX.Element;
   actions?: JSX.Element;
 }) {
+  const heading = (
+    <h2 id={props.id} data-testid="dialog-heading" tabindex="-1">
+      {props.title}
+    </h2>
+  );
   return (
     <>
-      <div class="dialog-body">
-        <h2 id={props.id} tabindex="-1">
-          {props.title}
-        </h2>
+      {props.dismissible && (
+        <div class="dialog-heading">
+          {heading}
+          <button
+            class="dialog-dismiss kl-focus"
+            type="button"
+            aria-label="Zamknij okno"
+            data-testid="dialog-dismiss"
+            onClick={(event) => requestDismiss(event.currentTarget.closest("dialog"))}
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M6 18 18 6" />
+            </svg>
+          </button>
+        </div>
+      )}
+      <div class="dialog-body" data-testid={props.dismissible ? "dialog-body" : undefined}>
+        {!props.dismissible && heading}
         {props.children}
       </div>
-      {props.actions && <div class="dialog-actions">{props.actions}</div>}
+      {props.actions && (
+        <div class="dialog-actions" data-testid="dialog-actions">
+          {props.actions}
+        </div>
+      )}
+      {props.dismissible && (
+        <div
+          class="discard-choice"
+          data-testid="dialog-discard-choice"
+          hidden
+          role="group"
+          aria-label="Odrzucić zmiany?"
+        >
+          <strong>Odrzucić zmiany?</strong>
+          <Button
+            type="button"
+            data-testid="dialog-keep"
+            onClick={(event) => keepEditing(event.currentTarget.closest("dialog"))}
+          >
+            Wróć do edycji
+          </Button>
+          <Button
+            type="button"
+            variant="danger"
+            data-testid="dialog-discard"
+            onClick={(event) => discardDraft(event.currentTarget.closest("dialog"))}
+          >
+            Odrzuć zmiany
+          </Button>
+        </div>
+      )}
     </>
   );
 }
@@ -138,16 +260,23 @@ export function DialogFrame(props: {
 /** Keep form feedback beside its actions with a stable live region. */
 export function FormMessage(props: { id: string; message: string }) {
   return (
-    <p id={props.id} class="kl-form-message kl-error" role="status" hidden={!props.message}>
+    <p
+      id={props.id}
+      class="kl-form-message kl-error"
+      data-testid="form-message"
+      role="status"
+      hidden={!props.message}
+    >
       {props.message}
     </p>
   );
 }
 
 export interface OptionAction {
+  testId?: string;
   id?: string;
   label: string;
-  onClick: () => void;
+  onClick: (trigger: HTMLButtonElement) => void;
 }
 
 /** Use a native popover and return focus to its trigger before applying an action. */
@@ -181,11 +310,12 @@ export function Options(props: { id: string; label: string; actions: OptionActio
   }
 
   return (
-    <span class="options">
+    <span class="options" data-testid="options-menu">
       <button
         ref={trigger}
         type="button"
         class="kl-button kl-button--icon options-trigger"
+        data-testid="options-trigger"
         id={props.id + "-trigger"}
         aria-label={props.label}
         data-hint={props.label}
@@ -204,6 +334,7 @@ export function Options(props: { id: string; label: string; actions: OptionActio
         }}
         id={props.id}
         class="options-panel"
+        data-testid="options-panel"
         popover="auto"
         onKeyDown={moveFocus}
       >
@@ -212,10 +343,11 @@ export function Options(props: { id: string; label: string; actions: OptionActio
             type="button"
             class="options-item kl-focus"
             id={action.id}
+            data-testid={action.testId}
             onClick={() => {
               if (panel.matches(":popover-open")) panel.hidePopover();
               trigger.focus({ preventScroll: true });
-              action.onClick();
+              action.onClick(trigger);
             }}
           >
             {action.label}

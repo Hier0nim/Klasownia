@@ -1,6 +1,6 @@
 import { For, createMemo } from "solid-js";
 import { Button, Segmented } from "../../ui/controls.tsx";
-import { ToolMark } from "../../ui/patterns.tsx";
+import { Illustration } from "../../ui/art.tsx";
 import { Roster } from "../classes/views.tsx";
 
 /** Display a single draw or an ordered queue for the current lesson. */
@@ -11,6 +11,8 @@ export function Picker(
     setMode: (mode: "single" | "queue") => void;
   },
 ) {
+  // Route focus follows this ID when the queue swaps its primary button.
+  const queueActionId = "picker-queue-action";
   const picker = props.picker;
   const names = createMemo(() => new Map(props.students.map((person) => [person.id, person.name])));
   const queue = createMemo(() => picker.queue.filter((id) => names().has(id)));
@@ -38,18 +40,17 @@ export function Picker(
         </section>
       </aside>
       <div class="stack workspace-result">
-        <section
-          class="instrument kl-activity picker-instrument"
-          style={{ "--kl-activity-color": "var(--kl-paint-lilac)" }}
-        >
+        <section class="instrument kl-activity picker-instrument">
           <div class="picker-stage" data-draw-stage="">
-            <div class="draw-result" aria-live="polite">
+            <div class="draw-result" data-testid="draw-result" aria-live="polite">
               <div class="draw-winner">
                 {winner() ? (
-                  <div class="draw-name">{winner()}</div>
+                  <div class="draw-name" data-testid="draw-winner">
+                    {winner()}
+                  </div>
                 ) : (
                   <>
-                    <ToolMark class="stage-mark" tool="losik" />
+                    <Illustration tool="losik" />
                     <h2>
                       {done() ? "Koniec kolejki" : queueMode() ? "Kto po kim?" : "Kto zaczyna?"}
                     </h2>
@@ -81,7 +82,12 @@ export function Picker(
               {queueMode() ? (
                 queue().length ? (
                   <>
-                    <Button variant="primary" data-action="next-person">
+                    <Button
+                      id={queueActionId}
+                      variant="primary"
+                      data-action="next-person"
+                      data-testid="next-person"
+                    >
                       {queue().length === 1 ? "Zakończ kolejkę" : "Następna osoba"}
                     </Button>
                     <Button variant="text" data-action="defer-person" disabled={queue().length < 2}>
@@ -92,7 +98,13 @@ export function Picker(
                     </Button>
                   </>
                 ) : (
-                  <Button variant="primary" data-action="draw-queue" disabled={!props.count}>
+                  <Button
+                    id={queueActionId}
+                    variant="primary"
+                    data-action="draw-queue"
+                    data-testid="draw-queue"
+                    disabled={!props.count}
+                  >
                     {done() ? "Ułóż nową kolejkę" : "Ułóż kolejkę"}
                   </Button>
                 )
@@ -101,6 +113,7 @@ export function Picker(
                   <Button
                     variant="primary"
                     data-action="draw-person"
+                    data-testid="draw-person"
                     disabled={!props.count}
                     title={
                       remaining() ? "Losuj bez powtórek" : "Wszyscy obecni wracają do losowania"

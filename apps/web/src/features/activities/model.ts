@@ -1,4 +1,11 @@
-import type { ActivityHeader, SavedActivity, Workspace } from "../../app/workspace-schema.ts";
+import type {
+  ActivityHeader,
+  Roster,
+  SavedActivity,
+  SavedClass,
+  Student,
+  Workspace,
+} from "../../app/workspace-schema.ts";
 
 /** State keys for tools with multiple local activities. */
 const payloadKeys = { losik: "picker", sklady: "groups", gramy: "game" } as const;
@@ -90,6 +97,64 @@ export function hasActivity(record: Activity) {
     record.roster?.students.length ||
     (Array.isArray(record.data.teams) && record.data.teams.length),
   );
+}
+
+/** Archiving takes precedence over a tournament's completed status. */
+export function activitySection(tool: ActivityTool, record: Activity) {
+  if (record.archived) return "archive";
+  return tool === "gramy" && record.data.stage === "finished" ? "finished" : "current";
+}
+
+export type RosterEntry = { id?: string; name: string; students: Student[] };
+
+/** Copy participants without changing their IDs so the lesson can track attendance independently. */
+export function classRoster(entry: RosterEntry): Roster {
+  return {
+    classId: entry.id || "",
+    label: entry.name,
+    students: structuredClone(entry.students),
+    excluded: [],
+  };
+}
+
+/** Choose the roster for a new draw or division, never for a copy or replay.
+ * @param filter Undefined follows the previous class, an empty string selects one-off lists.
+ * Every other string is an explicit class ID, even "*".
+ */
+export function newLessonRoster(
+  classes: SavedClass[],
+  previous: Roster | undefined,
+  filter?: string,
+) {
+  const classId = filter ?? previous?.classId;
+  const entry = classes.find((item) => item.id === classId && !item.archived);
+  if (entry)
+    return classRoster({
+      ...entry,
+      students: entry.students.filter((student) => !student.temporary),
+    });
+  const reuseList = filter === undefined || (filter === "" && previous?.classId === "");
+  if (!previous || !reuseList) return;
+  return classRoster({
+    name: previous.label,
+    students: previous.students.filter((student) => !student.temporary),
+  });
+}
+
+/** Offer only lessons visible on the first library tab. Never reuse a named draft. */
+export function classLaunch(state: Workspace, tool: ActivityTool, classId: string) {
+  const current = activityRecord(state, tool);
+  const records = [current, ...activityIndex(state, tool).saved];
+  if (
+    records.some(
+      (record) =>
+        record.roster?.classId === classId &&
+        hasActivity(record) &&
+        activitySection(tool, record) === "current",
+    )
+  )
+    return "library";
+  return tool !== "gramy" && !hasActivity(current) ? "populate" : "create";
 }
 
 /** Summarize the saved progress shown in the lesson switcher. */

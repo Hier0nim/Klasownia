@@ -39,3 +39,201 @@
     padding: 10px;
   }
 }
+.team-layout.columns {
+  --rail: 364px;
+  gap: var(--kl-space-16);
+}
+.team-layout .setup {
+  gap: 0;
+}
+.team-layout .setup .section-head {
+  margin-bottom: 10px;
+}
+.team-layout .setup h2 {
+  font-size: 1.13rem;
+  letter-spacing: -0.03em;
+}
+.team-layout .setup .kl-button--text {
+  text-decoration: none;
+}
+.team-layout .kl-activity .subject {
+  width: clamp(96px, 12vw, 138px);
+  margin-left: -7px;
+}
+.division-settings {
+  min-width: 0;
+}
+.division-settings > summary,
+.kl-button.division-redraw {
+  display: none;
+}
+.division-settings .panel form {
+  gap: 12px;
+}
+.division-settings legend {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.division-settings .segments {
+  background: color-mix(in srgb, var(--kl-divider) 56%, transparent);
+  border: none;
+  border-radius: 14px;
+}
+.division-settings .segments label span {
+  font-size: 0.91rem;
+  padding: 5px;
+  border-radius: 11px;
+  min-height: 44px;
+}
+.split-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.split-presets .kl-button {
+  padding: 6px;
+  min-height: 44px;
+}
+.split-presets .kl-button[aria-pressed="true"] {
+  background: var(--kl-paint-sky);
+  color: var(--kl-ink-on-paint);
+  border-color: transparent;
+}
+#group-summary {
+  font-size: 0.95rem;
+  text-align: center;
+}
+.division-settings .pin-warning {
+  display: block;
+  margin-top: 6px;
+  color: var(--kl-ink);
+}
+.current-division {
+  font-size: 0.96rem;
+  font-weight: 600;
+}
+.board .team-layout .team-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+.board .team-layout .team-card {
+  font-size: clamp(1rem, 1.4vw, 1.6rem);
+}
+@media (min-width: 700px) {
+  .team-layout .setup {
+    border-radius: var(--kl-radius-panel);
+    background: var(--kl-panel);
+    border: 1px solid var(--kl-divider);
+    border-top: 5px solid var(--kl-paint-sky);
+  }
+  .team-layout .setup .panel {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    padding: 16px 18px;
+  }
+  .team-layout .setup .roster-summary {
+    margin: 0;
+    outline: none;
+    padding-block: 7px;
+  }
+  .division-settings {
+    border-top: 1px solid var(--kl-divider);
+  }
+  .board .team-grid:has(> .team-card:nth-child(4):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .team-layout .team-grid:has(> .team-card:nth-child(6)) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  }
+}
+@media (min-width: 700px) and (max-width: 980px) {
+  .team-layout.columns {
+    grid-template-columns: minmax(275px, 37%) minmax(0, 1fr);
+  }
+  .team-layout .setup .panel {
+    padding-inline: 14px;
+  }
+  .team-layout .division-settings .panel {
+    padding-block: 14px;
+  }
+  .division-settings .segments label span {
+    font-size: 0.875rem;
+  }
+}
+@media (max-width: 699px) {
+  .team-layout.columns {
+    gap: 12px;
+  }
+  .team-layout .setup .panel:not(.roster-summary) {
+    padding: 14px;
+  }
+  .team-layout:not(.running-layout) .workspace-result,
+  .team-layout.running-layout .division-settings .section-head {
+    display: none;
+  }
+  .team-layout.running-layout .division-settings > summary {
+    display: block;
+    padding: 10px 5px;
+    cursor: pointer;
+    min-height: 44px;
+    font-size: 0.94rem;
+    font-weight: 620;
+    list-style: none;
+  }
+  .division-settings > summary::-webkit-details-marker {
+    display: none;
+  }
+  .division-settings > summary::before {
+    content: "";
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+    margin: 0 12px 2px 1px;
+    opacity: 0.72;
+  }
+  .division-settings[open] > summary::before {
+    transform: rotate(45deg);
+    vertical-align: 2px;
+  }
+  body:not(.board) .team-layout.running-layout > .workspace-result {
+    grid-row: 2;
+  }
+  body:not(.board) .team-layout .groups-result {
+    align-content: start;
+    gap: 10px;
+  }
+  body:not(.board) .groups-result > .kl-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .groups-result .kl-button {
+    font-size: 0.94rem;
+    padding-inline: 6px;
+  }
+  .team-layout:has(.division-settings:not([open])) .groups-result > .kl-actions {
+    grid-row: 1;
+  }
+  .team-layout:has(.division-settings:not([open])) .division-redraw {
+    display: flex;
+  }
+  .team-layout:has(.division-settings[open]) [data-action="edit-teams"],
+  .groups-result [data-action="play-teams"] {
+    grid-column: 1/-1;
+  }
+  .groups-result [data-action="play-teams"] {
+    grid-row: 2;
+  }
+  .team-card {
+    border-radius: 14px;
+  }
+  .team-card h3 {
+    font-size: 1rem;
+  }
+}

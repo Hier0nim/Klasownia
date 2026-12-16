@@ -1,10 +1,12 @@
 import { For, Show, createSignal, flush } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
-import { Button, DialogFrame, Options } from "../../ui/controls.tsx";
+import { trackDraft } from "../../ui/dismiss.ts";
+import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
 import {
   activityLabels,
   activityName,
   activityProgress,
+  activitySection,
   type Activity,
   type ActivityTool,
 } from "./model.ts";
@@ -22,7 +24,10 @@ interface LibraryProps {
   live: () => boolean;
   canCopy: () => boolean;
   close: () => void;
-  create: (classId: string) => void;
+  /** Null while saving, an error on failure, otherwise empty. */
+  creationStatus: () => string | null;
+  resetCreation: () => void;
+  create: (classId?: string) => void;
   copy: () => void;
   open: (record: Activity) => void;
   rename: (
@@ -39,13 +44,18 @@ interface LibraryProps {
   restore: (record: Activity) => void;
 }
 
+/** Class IDs are opaque, including literal "*". Only the select uses sentinel values. */
+function classOption(id?: string) {
+  return id === undefined ? "*" : id === "" ? "" : "class:" + id;
+}
+
 function ActivityLibrary(props: LibraryProps) {
   const labels = activityLabels[props.tool];
   const [records, setRecords] = createSignal(props.records());
   const [editing, setEditing] = createSignal<string | null>(null);
   const [section, setSection] = createSignal("current");
   const [query, setQuery] = createSignal("");
-  const [classId, setClassId] = createSignal(props.classFilter || "*");
+  const [classId, setClassId] = createSignal(props.classFilter);
   const [detail, setDetail] = createSignal<Activity | null>(null);
   const [deleting, setDeleting] = createSignal(false);
   const classes = new Map(props.classes.map((entry) => [entry.id, entry.name]));
@@ -53,19 +63,14 @@ function ActivityLibrary(props: LibraryProps) {
     if (record.roster?.classId && !classes.has(record.roster.classId))
       classes.set(record.roster.classId, record.roster.label);
   }
-  /** Archiving takes precedence over a tournament's completed status. */
-  function sectionOf(record: Activity) {
-    if (record.archived) return "archive";
-    return props.tool === "gramy" && record.data.stage === "finished" ? "finished" : "current";
-  }
   const visible = () =>
     records().filter(
       (record) =>
-        sectionOf(record) === section() &&
+        activitySection(props.tool, record) === section() &&
         activityName(props.tool, record)
           .toLocaleLowerCase("pl")
           .includes(query().trim().toLocaleLowerCase("pl")) &&
-        (classId() === "*" || (record.roster?.classId || "") === classId()),
+        (classId() === undefined || (record.roster?.classId || "") === classId()),
     );
   let layout!: HTMLDivElement;
   let nameInput!: HTMLInputElement;
@@ -87,12 +92,15 @@ function ActivityLibrary(props: LibraryProps) {
 
   /** Refresh row summaries after a local edit. */
   function refresh() {
+    props.resetCreation();
     setRecords(props.records());
   }
 
   function rename(record: Activity) {
+    props.resetCreation();
     setEditing(record.id);
     flush();
+    trackDraft(nameInput.form!);
     nameInput.focus();
     nameInput.select();
   }
@@ -160,12 +168,20 @@ function ActivityLibrary(props: LibraryProps) {
   function row(record: Activity) {
     const current = record.id === props.current();
     const name = activityName(props.tool, record);
+    const label = record.roster?.label;
+    // Generated copies and numbered lessons already include the class name.
+    const showClass =
+      label && name !== label && !name.startsWith(label + " (") && !name.startsWith(label + " · ");
     const actions = [
-      { label: "Zmień nazwę", onClick: () => rename(record) },
-      { label: "Archiwizuj", onClick: () => archive(record) },
+      { testId: "lesson-rename", label: "Zmień nazwę", onClick: () => rename(record) },
+      { testId: "lesson-archive", label: "Archiwizuj", onClick: () => archive(record) },
     ];
     return (
-      <li class="lesson-row">
+      <li
+        class="lesson-row"
+        data-testid="lesson-row"
+        inert={editing() !== null && editing() !== record.id}
+      >
         <Show
           when={editing() === record.id}
           fallback={
@@ -173,23 +189,22 @@ function ActivityLibrary(props: LibraryProps) {
               <button
                 type="button"
                 class="lesson-open kl-focus"
+                data-testid="lesson-open"
+                aria-current={current ? "true" : undefined}
                 onClick={() =>
                   record.archived || record.data.stage === "finished"
                     ? inspect(record)
                     : props.open(record)
                 }
               >
-                <strong>{name}</strong>
+                <strong data-testid="lesson-name">{name}</strong>
                 <span>
-                  {[
-                    record.roster?.label !== name && record.roster?.label,
-                    activityProgress(props.tool, record),
-                  ]
+                  {[showClass && label, activityProgress(props.tool, record)]
                     .filter(Boolean)
                     .join(" / ")}
                 </span>
               </button>
-              {current && <small>Teraz otwarte</small>}
+              {current && <small>Otwarte</small>}
               {!record.archived && (
                 <Options id={"lesson-" + record.id} label={"Opcje: " + name} actions={actions} />
               )}
@@ -203,6 +218,8 @@ function ActivityLibrary(props: LibraryProps) {
             <input
               ref={nameInput}
               id="lesson-name"
+              name="lesson-name"
+              data-testid="lesson-name-input"
               class="kl-field"
               value={name}
               maxlength="60"
@@ -216,17 +233,33 @@ function ActivityLibrary(props: LibraryProps) {
   }
 
   return (
-    <div class="dialog-layout" ref={layout}>
+    <div class="dialog-layout" ref={layout} data-testid="lesson-library">
       <Show
         when={detail()}
         fallback={
           <DialogFrame
+            dismissible
             id="dialog-title"
             title={labels.title}
             actions={
               <>
-                <Button onClick={props.close}>Zamknij</Button>
-                <Button variant="primary" onClick={() => props.create(classId())}>
+                {props.creationStatus() === null && (
+                  <span role="status" data-testid="lesson-saving">
+                    Zapisywanie…
+                  </span>
+                )}
+                {props.creationStatus() && (
+                  <FormMessage id="lesson-save-message" message={props.creationStatus() ?? ""} />
+                )}
+                <Button data-testid="lesson-close" onClick={props.close}>
+                  Zamknij
+                </Button>
+                <Button
+                  variant="primary"
+                  data-testid="lesson-create"
+                  disabled={editing() !== null}
+                  onClick={() => props.create(classId())}
+                >
                   {labels.create}
                 </Button>
               </>
@@ -242,12 +275,10 @@ function ActivityLibrary(props: LibraryProps) {
               >
                 {([value, label]) => (
                   <Button
+                    data-testid={"lesson-tab-" + value}
                     aria-pressed={section() === value ? "true" : "false"}
-                    onClick={() => {
-                      setSection(value);
-                      setEditing(null);
-                      props.resetRename();
-                    }}
+                    disabled={editing() !== null}
+                    onClick={() => setSection(value)}
                   >
                     {label}
                   </Button>
@@ -260,13 +291,18 @@ function ActivityLibrary(props: LibraryProps) {
             <select
               class="kl-field"
               id="library-class"
-              value={classId()}
-              onChange={(event) => setClassId(event.currentTarget.value)}
+              data-testid="lesson-class-filter"
+              disabled={editing() !== null}
+              value={classOption(classId())}
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                setClassId(value === "*" ? undefined : value.replace(/^class:/, ""));
+              }}
             >
               <option value="*">Wszystkie klasy</option>
               <For each={[...classes]}>
                 {([id, name]) => (
-                  <option value={id} selected={id === classId()}>
+                  <option value={classOption(id)} selected={id === classId()}>
                     {name}
                   </option>
                 )}
@@ -275,11 +311,13 @@ function ActivityLibrary(props: LibraryProps) {
                 Bez przypisanej klasy
               </option>
             </select>
-            {records().length > 3 && (
+            {(records().length > 3 || query() !== "") && (
               <label class="kl-label">
                 Szukaj po nazwie
                 <input
                   type="search"
+                  data-testid="lesson-search"
+                  disabled={editing() !== null}
                   class="kl-field"
                   value={query()}
                   onInput={(event) => setQuery(event.currentTarget.value)}
@@ -306,7 +344,15 @@ function ActivityLibrary(props: LibraryProps) {
             </Show>
             {section() === "current" &&
               visible().some((record) => record.id === props.current()) &&
-              props.canCopy() && <Button onClick={props.copy}>Zachowaj kopię</Button>}
+              props.canCopy() && (
+                <Button
+                  data-testid="lesson-copy"
+                  disabled={editing() !== null}
+                  onClick={props.copy}
+                >
+                  Zachowaj kopię
+                </Button>
+              )}
             {section() === "current" && props.live() && (
               <p class="muted">Otwarcie innych trwających rozgrywek lub szkicu wstrzyma zegary.</p>
             )}
@@ -315,6 +361,7 @@ function ActivityLibrary(props: LibraryProps) {
       >
         {(record) => (
           <DialogFrame
+            dismissible
             id="dialog-title"
             title={activityName(props.tool, record())}
             actions={
@@ -323,16 +370,28 @@ function ActivityLibrary(props: LibraryProps) {
                 {record().archived &&
                   (deleting() ? (
                     <>
-                      <Button id="cancel-delete-lesson" onClick={() => confirmDeletion(false)}>
+                      <Button
+                        id="cancel-delete-lesson"
+                        data-testid="lesson-cancel-delete"
+                        onClick={() => confirmDeletion(false)}
+                      >
                         Anuluj
                       </Button>
-                      <Button variant="danger" onClick={() => remove(record())}>
+                      <Button
+                        variant="danger"
+                        data-testid="lesson-confirm-delete"
+                        onClick={() => remove(record())}
+                      >
                         Usuń trwale
                       </Button>
                     </>
                   ) : (
                     <>
-                      <Button id="delete-lesson" onClick={() => confirmDeletion(true)}>
+                      <Button
+                        id="delete-lesson"
+                        data-testid="lesson-delete"
+                        onClick={() => confirmDeletion(true)}
+                      >
                         Usuń
                       </Button>
                       <Button
@@ -340,7 +399,7 @@ function ActivityLibrary(props: LibraryProps) {
                           const item = record();
                           props.restore(item);
                           refresh();
-                          setSection(sectionOf(item));
+                          setSection(activitySection(props.tool, item));
                           inspect(null);
                         }}
                       >

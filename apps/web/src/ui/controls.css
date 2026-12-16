@@ -130,6 +130,58 @@
   padding: var(--kl-space-8) var(--kl-space-12);
 }
 
+.step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--kl-space-8);
+}
+.step-row .kl-label {
+  flex: 1 0 5rem;
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 550;
+}
+@media (min-width: 700px) {
+  .step-row .kl-label {
+    line-height: 1.28;
+  }
+}
+@media (min-width: 700px) and (max-width: 980px) {
+  .step-row .kl-label {
+    font-size: 0.875rem;
+  }
+}
+.stepper {
+  --kl-target: var(--kl-target-compact);
+  display: grid;
+  grid-template-columns: 44px 48px 44px;
+  border: 1px solid var(--kl-divider);
+  border-radius: 13px;
+  background: var(--kl-canvas);
+}
+.stepper .kl-button {
+  font-size: 1.28rem;
+  padding: 0;
+}
+.stepper .kl-field {
+  appearance: textfield;
+  text-align: center;
+  padding: 0 2px;
+  font-size: 1.05rem;
+  font-weight: 680;
+  line-height: 1.2;
+  border: 0;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px #151b221a;
+}
+.stepper input::-webkit-inner-spin-button,
+.stepper input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 textarea.kl-field {
   min-block-size: calc(2 * var(--kl-target));
   resize: vertical;
@@ -197,6 +249,82 @@ textarea.kl-field {
 
 .kl-dialog::backdrop {
   background: rgb(23 27 31 / 55%);
+}
+
+.dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: calc(var(--dialog-pad) - 8px) var(--dialog-pad) 4px;
+}
+.kl-dialog .dialog-heading h2 {
+  flex: 1;
+  max-height: max(2lh, 24dvh);
+  overflow: auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  margin: 0;
+}
+.kl-dialog .dialog-heading h2:focus-visible {
+  outline: 2px solid var(--kl-focus);
+  outline-offset: 2px;
+}
+.dialog-dismiss {
+  display: grid;
+  place-items: center;
+  margin-right: -8px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--kl-ink);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.dialog-dismiss:hover {
+  background: color-mix(in srgb, var(--kl-ink) 8%, transparent);
+}
+.discard-choice {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--kl-divider);
+  background: var(--kl-raised);
+  padding: 14px var(--dialog-pad) var(--inset);
+}
+.discard-choice strong {
+  margin-right: auto;
+}
+.dialog-heading ~ .dialog-actions .kl-button--primary {
+  font-weight: 720;
+}
+.dialog-actions:has(~ .discard-choice:not([hidden])) {
+  display: none;
+}
+.dialog-heading[inert],
+.dialog-heading + .dialog-body[inert] {
+  opacity: 0.55;
+}
+@media (max-width: 699px) {
+  .kl-dialog .dialog-heading h2 {
+    font-size: 1.32rem;
+  }
+  .discard-choice strong {
+    width: 100%;
+  }
+  .discard-choice .kl-button {
+    flex: 1;
+    white-space: normal;
+    font-size: 0.92rem;
+    padding: 5px;
+  }
 }
 
 .kl-button:focus-visible,
@@ -272,33 +400,6 @@ textarea.kl-field {
 }
 .lesson-open:hover strong {
   text-decoration: underline;
-}
-.lesson-switch.kl-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  max-width: 100%;
-  margin-top: 0.2rem;
-  padding: 0.35rem 0.7rem;
-  font-size: 0.9rem;
-  text-align: start;
-}
-.lesson-switch strong {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.lesson-switch span {
-  color: var(--kl-muted);
-  font-weight: 500;
-}
-.lesson-switch::after {
-  content: "";
-  flex: none;
-  width: 0.44rem;
-  height: 0.44rem;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-2px) rotate(45deg);
 }
 .kl-form-message.kl-error {
   flex-basis: 100%;

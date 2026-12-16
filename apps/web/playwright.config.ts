@@ -6,7 +6,13 @@ const firefox = process.env.KLASOWNIA_FIREFOX;
 
 export default defineConfig({
   testDir: "./tests/browser",
-  use: { baseURL: origin, reducedMotion: "reduce" },
+  retries: 0,
+  use: {
+    baseURL: origin,
+    reducedMotion: "reduce",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
   webServer: {
     command: "npm run preview -- --host 127.0.0.1 --port 4179 --strictPort --base /school/",
     url: origin + "/school/",

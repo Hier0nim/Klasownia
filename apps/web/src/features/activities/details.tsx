@@ -1,6 +1,7 @@
 import { For } from "solid-js";
 import { TeamRosters } from "../teams/rosters.tsx";
-import { Fixtures } from "../gramy/game.tsx";
+import { FinalScore } from "../gramy/courts.tsx";
+import { Fixtures, isSingleMatch } from "../gramy/game.tsx";
 import { standings, makeSchedule } from "../gramy/schedule.ts";
 import { activityProgress, type Activity, type ActivityTool } from "./model.ts";
 import type { Picker, Team, Tournament } from "../../app/workspace-schema.ts";
@@ -13,25 +14,28 @@ export function ActivityDetails(props: { record: Activity; tool: ActivityTool })
   const names = new Map(students.map((person) => [person.id, person.name]));
   const game = tool === "gramy" ? (data as Tournament) : null;
   const picker = tool === "losik" ? (data as Picker) : null;
-  const teams = tool === "losik" ? [] : (data as { teams: Team[] }).teams;
+  const final = game?.stage === "finished" && isSingleMatch(game) ? game : null;
+  const teams =
+    final?.matches[0].teams ?? (tool === "losik" ? [] : (data as { teams: Team[] }).teams);
   const matches = game ? (game.stage === "setup" ? makeSchedule(game) : game.matches) : [];
-  const table = game ? standings(game) : [];
+  const table = game && !final ? standings(game) : [];
   return (
     <div class="stack">
       <p class="muted">
         {[roster?.label, activityProgress(tool, record)].filter(Boolean).join(" / ")}
       </p>
-      {teams.length > 0 && (
-        <section>
+      {final && <FinalScore game={final} />}
+      {(final ? teams.some((team) => team.members.length) : teams.length > 0) && (
+        <section data-testid="lesson-teams">
           <h3>Składy drużyn</h3>
           <TeamRosters teams={teams} />
         </section>
       )}
-      {game && matches.length > 0 && (
+      {game && !final && matches.length > 0 && (
         <Fixtures game={game} matches={matches} live={game.stage !== "setup"} history />
       )}
       {table.length > 0 && (
-        <section>
+        <section data-testid="game-standings">
           <h3>Tabela</h3>
           <ol>
             <For each={table}>

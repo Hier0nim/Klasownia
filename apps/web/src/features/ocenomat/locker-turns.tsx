@@ -1,7 +1,6 @@
 import { Show, createMemo } from "solid-js";
 import type { LockerSession } from "../../app/workspace-schema.ts";
 import { Button } from "../../ui/controls.tsx";
-import { ToolMark } from "../../ui/patterns.tsx";
 
 type TurnActions = { draw: () => void; next: () => void; defer: () => void; queue: () => void };
 
@@ -16,6 +15,7 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
   const inQueue = () => session()?.mode === "queue";
   const hasQueue = () => inQueue() && queue().length > 0;
   const current = () => names().get((inQueue() ? queue()[0] : session()?.current) ?? "");
+  const finished = () => inQueue() && !current() && !!session()?.served.length;
   const next = () => (inQueue() ? names().get(queue()[1]) : undefined);
   const remaining = () => {
     const saved = session();
@@ -31,23 +31,25 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
     <div
       class="lesson-picker-slot"
       id="lesson-picker"
+      data-testid="locker-turns"
       ref={host}
       hidden={!session()?.students.length}
     >
       <Show when={session()?.students.length}>
         <section class="lesson-picker" aria-label="Losik">
-          <div class="lesson-picker-reading">
-            <ToolMark class="lesson-picker-icon" tool="losik" />
+          <div
+            class="lesson-picker-reading"
+            data-waiting={!current() && !finished() ? "" : undefined}
+          >
             <div aria-live="polite">
               <div class="draw-result locker-draw-result">
-                <p class="lesson-picker-name draw-winner">
+                <p
+                  class="lesson-picker-name draw-winner"
+                  data-testid={finished() ? "locker-queue-finished" : "locker-turn-result"}
+                >
                   <Show
                     when={current()}
-                    fallback={
-                      inQueue() && session()?.served.length
-                        ? "Koniec kolejki"
-                        : "Kto wybiera skrytkę?"
-                    }
+                    fallback={finished() ? "Koniec kolejki" : inQueue() ? "Kolejka" : "Losowanie"}
                   >
                     {(name) => <strong>{name()}</strong>}
                   </Show>
@@ -61,6 +63,7 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
               <>
                 <Button
                   id="locker-next"
+                  data-testid={queue().length === 1 ? "locker-finish-queue" : "locker-next-person"}
                   variant="primary"
                   title="Zakończ kolej tej osoby"
                   onClick={() => run("next")}
@@ -70,6 +73,7 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
                 {next() && (
                   <Button
                     id="locker-defer"
+                    data-testid="locker-defer"
                     variant="text"
                     title="Przenieś tę osobę na koniec kolejki"
                     onClick={() => run("defer")}
@@ -77,13 +81,19 @@ export function LockerTurns(props: { session?: LockerSession; actions: TurnActio
                     Na koniec kolejki
                   </Button>
                 )}
-                <Button id="locker-queue" variant="text" onClick={() => run("queue")}>
+                <Button
+                  id="locker-queue"
+                  data-testid="locker-queue"
+                  variant="text"
+                  onClick={() => run("queue")}
+                >
                   Pokaż kolejkę
                 </Button>
               </>
             ) : (
               <Button
                 id="locker-draw"
+                data-testid={inQueue() ? "locker-draw-queue" : "locker-draw-person"}
                 variant="primary"
                 title={
                   !inQueue() && !remaining()

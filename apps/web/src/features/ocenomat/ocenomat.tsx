@@ -1,6 +1,9 @@
 import { createMemo, createSignal, flush, For } from "solid-js";
 import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
-import { Field, PageHeading } from "../../ui/patterns.tsx";
+import { focusNavigation, navigationLayout, type ToolNavigation } from "../../app/navigation.ts";
+import { Illustration } from "../../ui/art.tsx";
+import { Icon } from "../../ui/icon.tsx";
+import { Field, PageHeading, ToolMenu } from "../../ui/patterns.tsx";
 import {
   uid,
   blankTask,
@@ -15,6 +18,7 @@ import {
   MAX_MACHINES,
 } from "./model.ts";
 import { persistence, recheckStorage } from "../../app/browser-storage.ts";
+import { installBackdrop } from "../../ui/backdrop.ts";
 import { requireId } from "../../ui/dom.ts";
 import { lockerTurnPicker, publishWorkspace } from "../../app/workspace.tsx";
 import { Lockers, MachineList, RevealDialog, type RevealedTask } from "./components.tsx";
@@ -41,6 +45,7 @@ const [state, setState] = createSignal(storage.state);
 const selectionKey = "klasownia-ocenomat-set";
 const [selectedId, setSelectedId] = createSignal(initialSelection());
 const [view, setView] = createSignal<View>("library");
+const [browsing, setBrowsing] = createSignal(false);
 let draft: CabinetSet | null = null;
 let originalSet: CabinetSet | undefined;
 let draftBaseline = "";
@@ -165,13 +170,7 @@ async function commit(id: string, before?: CabinetSet, after?: CabinetSet) {
       );
       return false;
     }
-    const current = state();
-    const machines = after
-      ? before
-        ? current.machines.map((machine) => (machine.id === id ? after : machine))
-        : [...current.machines, after]
-      : current.machines.filter((machine) => machine.id !== id);
-    setState({ ...current, machines });
+    setState(storage.state);
     if (!after && selectedId() === id) selectSet(null);
     flush();
     el("app-error").hidden = true;
@@ -201,11 +200,17 @@ function toast(text: string, undo: (() => void) | null = null) {
   }, 5500);
 }
 
-function undoTaskRemoval() {
-  const undo = undoRemoval;
+/** Only the task removal notice belongs to the outgoing draft. */
+function dismissTaskUndo() {
+  if (!undoRemoval) return;
   undoRemoval = null;
   el("toast").hidden = true;
   clearTimeout(toastTimer);
+}
+
+function undoTaskRemoval() {
+  const undo = undoRemoval;
+  dismissTaskUndo();
   undo?.();
 }
 /** Switch the visible view. @param focus Heading ID to focus after the change. */
@@ -222,6 +227,13 @@ function showView(name: View, focus?: string) {
 /** Show saved sets without leaving the current round. */
 function browseSets() {
   if (saving) return;
+  // A quick reopen can precede the queued close event. Unmount the old filter first.
+  if (browsing()) {
+    setBrowsing(false);
+    flush();
+  }
+  setBrowsing(true);
+  flush();
   showDialog("sets-dialog");
   el("sets-title").focus();
 }
@@ -266,10 +278,7 @@ function updateDraftStatus() {
   el("add-task").disabled = editorDraft().tasks.length >= MAX_TASKS;
   el("bulk-open").disabled =
     editorDraft().tasks.filter((t) => t.url.trim() || t.title.trim()).length >= MAX_TASKS;
-  el("task-limit").textContent =
-    editorDraft().tasks.length >= MAX_TASKS
-      ? "Osiągnięto limit 24 zadań."
-      : "Maksymalnie 24 zadania w zestawie.";
+  el("task-limit").textContent = `${n} / ${MAX_TASKS}`;
 }
 /** Open a saved set or an empty draft. @param id Saved set to edit, if any. */
 function openEditor(id: string | null = null, fromLesson = view() === "lesson") {
@@ -280,6 +289,7 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
   }
   const existing = id ? state().machines.find((m) => m.id === id) : null;
   if (id && !existing) return;
+  dismissTaskUndo();
   originalSet = existing ? structuredClone(existing) : undefined;
   setEditor({ creating: !id, fromLesson });
   setSaveProblem(
@@ -302,7 +312,7 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
   el("bulk-panel").hidden = true;
   el("bulk-open").setAttribute("aria-expanded", "false");
   el("bulk-links").value = "";
-  el("bulk-error").hidden = true;
+  clearBulkError();
   setColor(editorDraft().color);
   renderTasks();
   showView("editor", "editor-title");
@@ -341,6 +351,7 @@ function renderTasks() {
 }
 
 function clearDraft() {
+  dismissTaskUndo();
   draft = null;
   originalSet = undefined;
   setSaveProblem(null);
@@ -348,29 +359,38 @@ function clearDraft() {
 }
 
 /** Mount the draft form and keep row edits beside their controls. */
-function Editor() {
+function Editor(props: { navigation: ToolNavigation }) {
   return (
     <section
       id="editor-view"
+      data-testid="set-editor"
       class="view editor-view"
       aria-labelledby="editor-title"
       hidden={view() !== "editor"}
     >
-      <Button variant="text" class="back-button" id="editor-back" onClick={goHome}>
-        <span aria-hidden="true" class="back-arrow">
-          ←
-        </span>{" "}
-        {editor().fromLesson ? "Wróć do skrytek" : "Zestawy"}
-      </Button>
-      <h1 id="editor-title" tabindex="-1">
-        {editor().creating ? "Nowy zestaw" : "Edytuj zestaw"}
-      </h1>
+      <header class="edit-set-head">
+        <Button
+          variant="text"
+          class="back-button"
+          id="editor-back"
+          data-testid="set-editor-back"
+          onClick={goHome}
+          aria-label={editor().fromLesson ? "Wróć do skrytek" : "Wróć do zestawów"}
+        >
+          <EditorIcon path="M20 12H4m7-7-7 7 7 7" />
+        </Button>
+        <h1 id="editor-title" tabindex="-1">
+          {editor().creating ? "Nowy zestaw" : "Edytuj zestaw"}
+        </h1>
+        <ToolMenu tool="ocenomat" headingId="editor-title" navigation={props.navigation} />
+      </header>
       <form id="editor-form" novalidate onSubmit={saveEditor}>
         <div class="panel set-fields">
-          <Field id="edit-name" label="Nazwa">
+          <Field id="edit-name" label="Nazwa zestawu">
             <input
               class="kl-field"
               id="edit-name"
+              data-testid="set-name-input"
               maxlength="45"
               placeholder="np. Klasa 2 - matematyka"
               autocomplete="off"
@@ -384,7 +404,7 @@ function Editor() {
             />
           </Field>
           <fieldset class="color-field">
-            <legend>Kolor</legend>
+            <legend>Kolor skrytek</legend>
             <div class="color-options" id="color-options">
               <For each={COLORS}>
                 {(choice, index) => (
@@ -409,22 +429,29 @@ function Editor() {
           </fieldset>
         </div>
         <section class="panel tasks-section" aria-labelledby="tasks-title">
-          <h2 id="tasks-title">Zadania</h2>
-          <p class="field-help">Jeden link to jedna skrytka.</p>
+          <div class="tasks-head">
+            <h2 id="tasks-title">Zadania</h2>
+            <span class="limit-hint">
+              <span class="sr-only">Liczba zadań: </span>
+              <span id="task-limit" data-testid="set-task-count" />
+            </span>
+          </div>
+          <p class="field-help">Każdy link trafi do losowej skrytki.</p>
           <div id="task-list">
             <For each={tasks()}>{(task, index) => <TaskRow task={task} index={index} />}</For>
           </div>
           <div class="add-task-actions">
-            <Button id="add-task" onClick={addTask}>
+            <Button id="add-task" data-testid="set-task-add" onClick={addTask}>
               <EditorIcon path="M12 5v14M5 12h14" />
               Dodaj zadanie
             </Button>
             <Button
               variant="text"
               id="bulk-open"
+              data-testid="set-bulk-open"
               aria-expanded="false"
               aria-controls="bulk-panel"
-              onClick={() => toggleBulk(Boolean(el("bulk-panel").hidden))}
+              onClick={openBulk}
             >
               Wklej listę linków
             </Button>
@@ -434,32 +461,46 @@ function Editor() {
               <textarea
                 class="kl-field"
                 id="bulk-links"
+                data-testid="set-bulk-links"
+                aria-describedby="bulk-error"
                 rows="5"
                 placeholder={"https://forms.google.com/...\nhttps://forms.office.com/..."}
                 spellcheck={false}
                 autocapitalize="none"
-                onInput={updateDraftStatus}
+                onInput={() => {
+                  clearBulkError();
+                  updateDraftStatus();
+                }}
               />
             </Field>
-            <p class="field-error" id="bulk-error" role="alert" hidden />
+            <p
+              class="field-error"
+              id="bulk-error"
+              data-testid="set-bulk-error"
+              role="alert"
+              hidden
+            />
             <div class="bulk-actions">
-              <Button id="bulk-add" onClick={addBulkTasks}>
+              <Button id="bulk-add" data-testid="set-bulk-add" onClick={addBulkTasks}>
                 Dodaj linki
               </Button>
-              <Button variant="text" id="bulk-cancel" onClick={() => toggleBulk(false)}>
+              <Button
+                variant="text"
+                id="bulk-cancel"
+                data-testid="set-bulk-cancel"
+                onClick={() => closeBulk()}
+              >
                 Anuluj
               </Button>
             </div>
           </div>
-          <p class="field-help limit-hint" id="task-limit">
-            Maksymalnie 24 zadania w zestawie.
-          </p>
         </section>
         <div class="editor-danger" hidden={editor().creating}>
           <Button
             variant="text"
             class="danger"
             id="delete-machine"
+            data-testid="set-delete"
             aria-disabled={isEditorSaveBlocked() ? "true" : undefined}
             onClick={deleteMachine}
           >
@@ -476,6 +517,7 @@ function Editor() {
             <Button
               hidden={!canReloadDraft()}
               aria-disabled={editorBusy() ? "true" : undefined}
+              data-testid={saveProblem() === "conflict" ? "set-reload-conflict" : "set-reload"}
               onClick={loadEditor}
             >
               Wczytaj nowszy zapis
@@ -484,6 +526,7 @@ function Editor() {
               type="submit"
               variant="primary"
               id="save-machine"
+              data-testid="set-save"
               aria-disabled={isEditorSaveBlocked() ? "true" : undefined}
               aria-describedby={saveProblem() ? "editor-save-warning" : undefined}
             >
@@ -502,21 +545,49 @@ function Editor() {
   );
 }
 
+/** Keep small sets balanced and large sets within a few rows.
+ * @param count Number of doors. @param phone Use fewer columns on narrow screens.
+ */
+function lockerColumns(count: number, phone = false) {
+  if (count < 4) return Math.max(1, count);
+  if (count === 4) return 2;
+  if (count <= 6 || (phone && count <= 15)) return 3;
+  if (phone || count <= 16) return 4;
+  return count <= 20 ? 5 : 6;
+}
+
 /** Mount the cabinet library, editor, board and native dialogs. */
-export function Ocenomat() {
+export function Ocenomat(props: { navigation: ToolNavigation }) {
+  const setActions = [
+    { testId: "locker-edit-set", label: "Edytuj zestaw", onClick: editActiveLesson },
+    { testId: "locker-add-set", label: "Nowy zestaw", onClick: () => openEditor() },
+    { testId: "locker-new-round", label: newLockerRound, onClick: resetRound },
+  ];
   const machine = createMemo(active);
   const boxes = createMemo(() => machine()?.round?.boxes ?? []);
   const remaining = createMemo(() => boxes().filter((box) => !box.opened).length);
   const empty = () => !state().machines.length;
+  const session = lockerTurnPicker.session;
+  const withTurns = () => !!session()?.students.length;
+  /** Older snapshots already include guests in the present students. */
+  function rosterSize() {
+    const saved = session();
+    if (!saved) return 0;
+    const guests = saved.guests ?? [];
+    if (saved.roster) return saved.roster.length + guests.length;
+    const present = new Set(saved.students.map((person) => person.id));
+    return saved.students.length + guests.filter((person) => !present.has(person.id)).length;
+  }
   return (
     <div id="ocenomat-view" class="ocenomat" hidden>
       <div id="app-error" class="app-error" role="alert" hidden />
       <section
         class="view library-view"
+        data-testid="set-library"
         aria-labelledby="library-title"
         hidden={view() !== "library"}
       >
-        <PageHeading tool="ocenomat" headingId="library-title" />
+        <PageHeading tool="ocenomat" headingId="library-title" navigation={props.navigation} />
         <section class="panel">
           <div class="section-head">
             <h2>Zestawy</h2>
@@ -524,19 +595,20 @@ export function Ocenomat() {
               Nowy zestaw
             </Button>
           </div>
-          <div id="machine-list" hidden={empty()}>
+          {view() === "library" && !empty() && (
             <MachineList machines={state().machines} open={openLesson} edit={editSavedSet} />
-          </div>
-          <div class="empty-state" hidden={!empty()}>
+          )}
+          <div class="empty-state" data-testid="set-library-empty" hidden={!empty()}>
             <p class="muted">Dodaj linki do zadań, aby utworzyć skrytki z kodami QR.</p>
-            <Button variant="primary" onClick={() => openEditor()}>
+            <Button variant="primary" data-testid="set-create-first" onClick={() => openEditor()}>
               Nowy zestaw
             </Button>
           </div>
         </section>
       </section>
-      <Editor />
+      <Editor navigation={props.navigation} />
       <section
+        data-testid="locker-board"
         class={["view lesson-view", { few: boxes().length <= 6 }]}
         aria-labelledby="lesson-title"
         hidden={view() !== "lesson"}
@@ -549,75 +621,110 @@ export function Ocenomat() {
             library="Zestawy"
             name={machine()?.name}
             board
+            navigation={props.navigation}
+            phoneActions={setActions}
             onLibrary={browseSets}
           />
         </div>
-        <div class="locker-lesson-bar">
-          <div>
-            <strong class="board-set-name">{machine()?.name}</strong>
-            <p id="lesson-progress" aria-live="polite">
-              Pozostało skrytek: {remaining()} z {boxes().length}
-            </p>
-          </div>
-          <div class="lesson-tools">
-            <Button
-              variant="text"
-              id="lesson-losik"
-              title="Wybierz osoby do kolejki lub losowania"
-              onClick={lockerTurnPicker.configure}
-            >
-              Kto wybiera?
-            </Button>
-            <Options
-              id="lesson-menu"
-              label="Opcje zestawu"
-              actions={[
-                { label: newLockerRound, onClick: resetRound },
-                { label: "Edytuj zestaw", onClick: editActiveLesson },
-              ]}
-            />
-          </div>
-        </div>
-        <div class="demo-notice" hidden={!machine()?.demo}>
-          To przykład. Kody prowadzą do stron pokazowych.
-          <Button variant="text" onClick={() => openEditor()}>
-            Utwórz własny zestaw
-          </Button>
-        </div>
-        <LockerTurns session={lockerTurnPicker.session()} actions={lockerTurnPicker.actions} />
-        <div class="machine-stage">
-          <section
-            class="locker-machine"
-            aria-labelledby="locker-title"
-            style={{ "--door": COLORS[machine()?.color ?? 0].color }}
-          >
-            <div class="machine-roof">
-              <span class="machine-wordmark" aria-hidden="true">
-                ocenomat
-              </span>
-              <h2 id="locker-title">Wybierz skrytkę</h2>
+        <strong class="board-set-name">{machine()?.name}</strong>
+        <div
+          class="columns locker-layout"
+          style={{ "--door": COLORS[machine()?.color ?? 0].color }}
+        >
+          <aside class="locker-controls" aria-label="Prowadzenie lekcji">
+            <section class={["locker-set", { "is-demo": !!machine()?.demo }]}>
+              <div class="locker-set-head lesson-tools">
+                <h2>{taskCount(boxes().length)}</h2>
+                {navigationLayout() === "desktop" && (
+                  <Options id="lesson-menu" label="Opcje zestawu" actions={setActions} />
+                )}
+              </div>
+              {machine()?.demo ? (
+                <>
+                  <p>Przykładowe zadania z kodami QR.</p>
+                  <Button
+                    variant="primary"
+                    data-testid="locker-create-own"
+                    onClick={() => openEditor()}
+                  >
+                    <Icon name="plus" />
+                    Utwórz własny zestaw
+                  </Button>
+                </>
+              ) : (
+                <Button data-testid="locker-edit-tasks" onClick={editActiveLesson}>
+                  <Icon name="edit" />
+                  Edytuj zadania
+                </Button>
+              )}
+            </section>
+            <div class="locker-participants">
+              <Button
+                variant="text"
+                id="lesson-losik"
+                data-testid="locker-configure-turns"
+                onClick={lockerTurnPicker.configure}
+                aria-haspopup="dialog"
+              >
+                <Illustration tool="losik" />
+                <span>
+                  {withTurns() && <span class="sr-only">Kto wybiera skrytkę? </span>}
+                  {withTurns() ? session()?.rosterLabel || "Uczestnicy" : "Kto wybiera?"}
+                  {withTurns() && (
+                    <small data-testid="locker-attendance-count">
+                      Obecni: {session()?.students.length} z {rosterSize()}
+                    </small>
+                  )}
+                </span>
+                <Icon name="edit" />
+              </Button>
+              <LockerTurns session={session()} actions={lockerTurnPicker.actions} />
             </div>
-            <div class="locker-grid" id="locker-grid">
-              <Lockers boxes={boxes()} open={openBox} />
-            </div>
-            <div class="machine-plinth" aria-hidden="true">
+          </aside>
+          <div class="machine-stage" data-count={boxes().length}>
+            <section class="locker-machine" aria-labelledby="locker-title">
+              <div class="machine-roof">
+                <h2 id="locker-title">{remaining() ? "Wybierz skrytkę" : "Wszystkie otwarte"}</h2>
+                <p id="lesson-progress" data-testid="locker-progress" aria-live="polite">
+                  Pozostało skrytek: {remaining()} z {boxes().length}
+                </p>
+              </div>
+              <div
+                class="locker-grid"
+                id="locker-grid"
+                style={{
+                  "--columns": lockerColumns(boxes().length),
+                  "--phone-columns": lockerColumns(boxes().length, true),
+                }}
+              >
+                <Lockers boxes={boxes()} open={openBox} />
+              </div>
+              <div class="machine-plinth" aria-hidden="true">
+                <i />
+                <i />
+              </div>
+            </section>
+            <div class="machine-feet" aria-hidden="true">
               <i />
               <i />
             </div>
-          </section>
-          <div class="machine-feet" aria-hidden="true">
-            <i />
-            <i />
+            <div class="lesson-complete" hidden={!boxes().length || remaining() !== 0}>
+              <Button variant="primary" data-testid="locker-next-round" onClick={resetRound}>
+                {newLockerRound}
+              </Button>
+            </div>
           </div>
-        </div>
-        <div class="lesson-complete" hidden={!boxes().length || remaining() !== 0}>
-          <p>Wszystkie skrytki otwarte.</p>
-          <Button onClick={resetRound}>{newLockerRound}</Button>
         </div>
       </section>
-      <dialog id="sets-dialog" class="kl-dialog dialog" aria-labelledby="sets-title">
+      <dialog
+        id="sets-dialog"
+        data-testid="set-picker"
+        class="kl-dialog dialog"
+        aria-labelledby="sets-title"
+      >
         <div class="dialog-layout">
           <DialogFrame
+            dismissible
             id="sets-title"
             title="Zestawy"
             actions={
@@ -635,31 +742,48 @@ export function Ocenomat() {
               </>
             }
           >
-            <div id="set-choices">
+            {browsing() && (
               <MachineList
                 machines={state().machines}
+                currentId={machine()?.id}
                 open={(id) => chooseSet(openLesson, id)}
                 edit={(id) => chooseSet(editSavedSet, id)}
               />
-            </div>
+            )}
           </DialogFrame>
         </div>
       </dialog>
-      <dialog id="reveal-dialog" class="reveal-dialog kl-dialog" aria-labelledby="reveal-heading">
+      <dialog
+        id="reveal-dialog"
+        data-testid="locker-reveal"
+        class="reveal-dialog kl-dialog"
+        aria-labelledby="reveal-heading"
+      >
         <RevealDialog task={revealed()} close={() => el("reveal-dialog").close()} />
       </dialog>
-      <dialog id="confirm-dialog" class="small-dialog kl-dialog" aria-labelledby="confirm-title">
+      <dialog
+        id="confirm-dialog"
+        data-testid="set-confirmation"
+        class="small-dialog kl-dialog"
+        aria-labelledby="confirm-title"
+      >
         <div class="dialog-layout">
           <DialogFrame
+            dismissible
             id="confirm-title"
             title={confirmation().title}
             actions={
               <>
-                <Button id="confirm-no" onClick={() => settleConfirm(false)}>
+                <Button
+                  id="confirm-no"
+                  data-testid="set-cancel"
+                  onClick={() => settleConfirm(false)}
+                >
                   {confirmation().cancel}
                 </Button>
                 <Button
                   variant={confirmation().danger ? "danger" : "primary"}
+                  data-testid={confirmation().danger ? "set-confirm-discard" : "set-confirm"}
                   onClick={() => settleConfirm(true)}
                 >
                   {confirmation().action}
@@ -671,9 +795,22 @@ export function Ocenomat() {
           </DialogFrame>
         </div>
       </dialog>
-      <div class="alert toast" id="toast" role="status" aria-live="polite" hidden>
+      <div
+        class="alert toast"
+        id="toast"
+        data-testid="set-notification"
+        role="status"
+        aria-live="polite"
+        hidden
+      >
         <span id="toast-text" />
-        <Button variant="text" id="toast-undo" hidden onClick={undoTaskRemoval}>
+        <Button
+          variant="text"
+          id="toast-undo"
+          data-testid="set-task-undo"
+          hidden
+          onClick={undoTaskRemoval}
+        >
           Cofnij
         </Button>
       </div>
@@ -692,48 +829,54 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
     task.title && !(editorDraft().demo && /^Zadanie pokazowe/.test(task.title)),
   );
   return (
-    <div class="task-row">
-      <div class="task-row-top">
-        <label for={urlId()}>Zadanie {number()}</label>
-        <Button
-          variant="icon"
-          class="remove-task"
-          data-remove={props.index()}
-          aria-label={"Usuń zadanie " + number()}
-          title={"Usuń zadanie " + number()}
-          onClick={() => removeTask(props.index())}
-        >
-          <EditorIcon path={trashPath} />
-        </Button>
-      </div>
+    <div class="task-row" data-testid="set-task">
+      <label class="task-number" for={urlId()}>
+        <span class="sr-only">Zadanie </span>
+        {number()}
+      </label>
       <input
         class="kl-field"
         id={urlId()}
         type="text"
+        data-testid="set-task-url"
         inputmode="url"
         autocomplete="off"
         autocapitalize="none"
         spellcheck={false}
         maxlength="1800"
         value={task.url}
-        placeholder="https://forms.google.com/..."
+        placeholder="Wklej link do zadania"
+        onPaste={pasteTaskLinks}
         aria-describedby={errorId()}
         onInput={(event) => {
           task.url = event.currentTarget.value;
           event.currentTarget.removeAttribute("aria-invalid");
           el(errorId()).hidden = true;
+          el(errorId()).textContent = "";
           updateDraftStatus();
         }}
       />
-      <p id={errorId()} class="field-error" hidden />
+      <Button
+        variant="icon"
+        class="remove-task"
+        data-testid="set-task-remove"
+        data-remove={props.index()}
+        aria-label={"Usuń zadanie " + number()}
+        title={"Usuń zadanie " + number()}
+        onClick={() => removeTask(props.index())}
+      >
+        <EditorIcon path={trashPath} />
+      </Button>
+      <p id={errorId()} data-testid="set-task-error" class="field-error" hidden />
       <details class="task-title-details" open={titleOpen}>
-        <summary>Nazwa zadania (opcjonalnie)</summary>
+        <summary data-testid="set-task-title-toggle">Nazwa zadania (opcjonalnie)</summary>
         <label class="sr-only" for={titleId()}>
           Nazwa zadania {number()}
         </label>
         <input
           class="kl-field"
           id={titleId()}
+          data-testid="set-task-title"
           maxlength="100"
           value={task.title}
           placeholder="np. Ułamki - zestaw A"
@@ -748,27 +891,27 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
 }
 /** Remove a task row and offer undo until the notification closes. */
 function removeTask(index: number) {
-  const draftId = editorDraft().id,
-    removed = editorDraft().tasks.splice(index, 1)[0];
-  if (!editorDraft().tasks.length) editorDraft().tasks.push(blankTask());
+  const editing = editorDraft(),
+    removed = editing.tasks.splice(index, 1)[0];
+  if (!editing.tasks.length) editing.tasks.push(blankTask());
   renderTasks();
   updateDraftStatus();
-  el("url-" + Math.min(index, editorDraft().tasks.length - 1)).focus();
+  el("url-" + Math.min(index, editing.tasks.length - 1)).focus();
   if (removed.url || removed.title)
     toast("Usunięto zadanie.", () => {
-      if (view() !== "editor" || draft?.id !== draftId) return;
+      if (saving || view() !== "editor" || draft !== editing) return;
       const onlyBlank =
-        editorDraft().tasks.length === 1 &&
-        !editorDraft().tasks[0].url &&
-        !editorDraft().tasks[0].title;
-      if (onlyBlank) editorDraft().tasks = [];
-      if (editorDraft().tasks.length >= MAX_TASKS) {
+        editing.tasks.length === 1 && !editing.tasks[0].url && !editing.tasks[0].title;
+      if (onlyBlank) editing.tasks = [];
+      if (editing.tasks.length >= MAX_TASKS) {
         toast("Brak miejsca. Usuń pusty wiersz i spróbuj ponownie.");
         return;
       }
-      editorDraft().tasks.splice(Math.min(index, editorDraft().tasks.length), 0, removed);
+      const restored = Math.min(index, editing.tasks.length);
+      editing.tasks.splice(restored, 0, removed);
       renderTasks();
       updateDraftStatus();
+      el("url-" + restored).focus();
     });
 }
 /** Append an empty task row and focus it. */
@@ -779,10 +922,42 @@ function addTask() {
   updateDraftStatus();
   el("url-" + (editorDraft().tasks.length - 1)).focus();
 }
-function toggleBulk(enabled: boolean) {
-  el("bulk-panel").hidden = !enabled;
-  el("bulk-open").setAttribute("aria-expanded", String(enabled));
-  if (enabled) el("bulk-links").focus();
+/** Review multiline pastes without overwriting a task or merging URLs into one field. */
+function pasteTaskLinks(event: ClipboardEvent) {
+  const links = event.clipboardData?.getData("text/plain").trim();
+  if (!links || !/[\r\n]/.test(links)) return;
+  event.preventDefault();
+  const field = el("bulk-links");
+  field.value = [field.value.trim(), links].filter(Boolean).join("\n");
+  openBulk();
+  updateDraftStatus();
+}
+
+/** Hidden text still contributes to the link field's accessible description. */
+function clearBulkError() {
+  el("bulk-error").hidden = true;
+  el("bulk-error").textContent = "";
+}
+
+/** Keep pending lines when the teacher returns to the list from a task field. */
+function openBulk() {
+  el("bulk-panel").hidden = false;
+  el("bulk-open").setAttribute("aria-expanded", "true");
+  clearBulkError();
+  el("bulk-links").focus();
+}
+
+/** Clear accepted or cancelled lines so a later save cannot add them again.
+ * @param firstAdded Index of the first new task, absent on cancel.
+ */
+function closeBulk(firstAdded?: number) {
+  el("bulk-panel").hidden = true;
+  el("bulk-open").setAttribute("aria-expanded", "false");
+  el("bulk-links").value = "";
+  clearBulkError();
+  updateDraftStatus();
+  if (firstAdded !== undefined) el("url-" + firstAdded).focus();
+  else if (el("bulk-open").disabled) el("url-" + (editorDraft().tasks.length - 1)).focus();
   else el("bulk-open").focus();
 }
 /** Replace blank rows with validated links from bulk paste. */
@@ -816,12 +991,8 @@ function addBulkTasks() {
       url: normalizeURL(s),
     })),
   );
-  el("bulk-links").value = "";
-  el("bulk-error").hidden = true;
-  toggleBulk(false);
   renderTasks();
-  updateDraftStatus();
-  toast("Dodano " + taskCount(lines.length) + ".");
+  closeBulk(existing.length);
   return true;
 }
 /** Trim task fields. @returns The tasks, or null after focusing an invalid field. */
@@ -1082,8 +1253,7 @@ async function openBox(id: string, opener: HTMLButtonElement) {
 }
 /** Hide the contextual lesson options. */
 function closeMenu() {
-  const menu = el("lesson-menu");
-  if (menu?.matches(":popover-open")) menu.hidePopover();
+  el("ocenomat-view").querySelector<HTMLElement>(".options-panel:popover-open")?.hidePopover();
 }
 /** Start a fresh randomized round after confirmation. */
 async function resetRound() {
@@ -1103,7 +1273,6 @@ async function resetRound() {
   if (!(await commit(m.id, m, { ...m, round }))) return;
   syncLockerTurns();
   el("lesson-title").focus();
-  toast("Rozpoczęto nową rundę skrytek.");
 }
 /** Connect the mounted view to browser-level dialog and navigation events. */
 export function initialize() {
@@ -1113,6 +1282,9 @@ export function initialize() {
     );
   else if (!persistence.readable)
     showError("Przeglądarka nie udostępniła zapisanych zestawów. Sprawdź dostęp do zapisu.");
+  installBackdrop(el("sets-dialog"), () => el("sets-dialog").close());
+  installBackdrop(el("reveal-dialog"), () => el("reveal-dialog").close());
+  installBackdrop(el("confirm-dialog"), () => settleConfirm(false));
   el("confirm-dialog").addEventListener("cancel", (e) => {
     e.preventDefault();
     settleConfirm(false);
@@ -1122,6 +1294,7 @@ export function initialize() {
     .forEach((d) =>
       d.addEventListener("close", () => {
         if (d.open) return;
+        if (d.id === "sets-dialog") setBrowsing(false);
         const opener = dialogOpeners.get(d.id);
         dialogOpeners.delete(d.id);
         // A confirmed action may already have moved focus to a new view.
@@ -1133,12 +1306,10 @@ export function initialize() {
           !d.contains(focused)
         )
           return;
-        if (
-          opener?.isConnected &&
-          !opener.closest("[hidden]") &&
-          !document.querySelector("dialog[open]")
-        )
-          opener.focus();
+        if (!opener || document.querySelector("dialog[open]")) return;
+        if (opener.getClientRects().length) opener.focus();
+        else if (opener.matches(".options-trigger, .top a"))
+          focusNavigation(null, view() === "lesson" ? "set" : "home");
       }),
     );
   document.addEventListener("keydown", (e) => {

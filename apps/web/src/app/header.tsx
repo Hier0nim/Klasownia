@@ -14,32 +14,46 @@ function readTheme(): ThemePreference | null {
   }
 }
 
-/** Draw the Klasownia board logo. */
+/** School bell with ringing lines that follow the current theme. */
 function BrandMark() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect
-        x="3"
-        y="3"
-        width="18"
-        height="14"
-        rx="2"
-        fill="var(--kl-action)"
-        stroke="currentColor"
-        stroke-width="1.8"
-      />
-      <path d="M3 20h11" fill="none" stroke="currentColor" stroke-width="1.8" />
-      <rect x="16.5" y="19" width="4.5" height="2" rx="1" fill="currentColor" />
+    <svg aria-hidden="true" viewBox="0 0 32 32">
+      <g
+        stroke="#29343b"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        fill="none"
+        stroke-width="2.25"
+      >
+        <g transform="rotate(13 16 16)">
+          <circle cx="16" cy="5.5" r="3" fill="#fffdf3" />
+          <circle cx="16" cy="24" r="5" fill="#fb9a79" />
+          <path d="M4 24v-2C10 17 3 6 16 6s6 11 12 16v2Z" fill="#ffda59" />
+          <path d="M11.5 14q0-3 3-4" stroke="#fffdf3" stroke-width="2.4" />
+        </g>
+        <path stroke="currentColor" d="m3 5 3 3m-4 4h3" />
+      </g>
     </svg>
   );
 }
 
+const system = window.matchMedia("(prefers-color-scheme: dark)");
+const [systemDark, setSystemDark] = createSignal(system.matches);
+const [override, setOverride] = createSignal(readTheme());
+const dark = () => (override() ? override() === "dark" : systemDark());
+/** Apply the selected theme immediately and save it locally. */
+export function toggleTheme() {
+  const value = dark() ? "light" : "dark";
+  setOverride(value);
+  try {
+    localStorage.setItem(themeKey, value);
+  } catch {
+    /* Keep the selection for this page when browser storage is unavailable. */
+  }
+}
+
 /** Keep the document theme in sync with this browser's saved preference. */
 function ThemeToggle() {
-  const system = window.matchMedia("(prefers-color-scheme: dark)");
-  const [systemDark, setSystemDark] = createSignal(system.matches);
-  const [override, setOverride] = createSignal(readTheme());
-  const dark = () => (override() ? override() === "dark" : systemDark());
   const label = () => (dark() ? "Włącz jasny motyw" : "Włącz ciemny motyw");
 
   createEffect(override, (value) => {
@@ -57,17 +71,6 @@ function ThemeToggle() {
     if (event.key === themeKey || event.key === null) setOverride(readTheme());
   }
 
-  /** Apply the selected theme immediately and save it locally. */
-  function toggle() {
-    const value = dark() ? "light" : "dark";
-    setOverride(value);
-    try {
-      localStorage.setItem(themeKey, value);
-    } catch {
-      /* Keep the selection for this page when browser storage is unavailable. */
-    }
-  }
-
   system.addEventListener("change", onSystemChange);
   window.addEventListener("storage", onStorage);
   onCleanup(() => {
@@ -79,9 +82,10 @@ function ThemeToggle() {
     <Button
       variant="icon"
       class="theme-toggle"
+      data-testid="theme-toggle"
       aria-label={label()}
       title={label()}
-      onClick={toggle}
+      onClick={toggleTheme}
     >
       <svg
         class="icon"
@@ -116,10 +120,10 @@ export function Header() {
           <span>Klasownia</span>
         </a>
         <nav aria-label="Nawigacja">
-          <a class="kl-button home-link" data-nav="home" href="#/">
+          <a class="kl-button home-link" data-testid="home-link" data-nav="home" href="#/">
             Narzędzia
           </a>
-          <a class="kl-button" data-nav="klasy" href="#/klasy">
+          <a class="kl-button" data-nav="klasy" data-testid="classes-link" href="#/klasy">
             Moje klasy
           </a>
           <ThemeToggle />

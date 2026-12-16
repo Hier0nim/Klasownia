@@ -1,4 +1,4 @@
-import { createMemo, createSignal, flush, For, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { render as renderSolid, type JSX } from "@solidjs/web";
 import {
   Button,
@@ -7,7 +7,10 @@ import {
   type DialogAction,
   type DialogProblem,
 } from "../ui/controls.tsx";
-import { Field } from "../ui/patterns.tsx";
+import { installBackdrop } from "../ui/backdrop.ts";
+import { guardDraft, hasDialogDraft, requestDismiss, trackDraft } from "../ui/dismiss.ts";
+import { createTurnSettings } from "../features/ocenomat/turn-settings.ts";
+import { TurnSettings } from "../features/ocenomat/turn-settings-view.tsx";
 import {
   pickStudent,
   advancePickerTurn,
@@ -15,12 +18,23 @@ import {
   deferPickerTurn,
   updateAttendance,
 } from "../features/losik/turns.ts";
-import { id, namesFrom, studentsFrom } from "./storage.ts";
+import { id, initialGame } from "./storage.ts";
 import { persistence, recheckStorage } from "./browser-storage.ts";
 import { watchTabSaves } from "./tab-sync.ts";
 import { tools, type Tool } from "./tools.ts";
 import { mountLibrary } from "../features/activities/library.tsx";
+import { Attendance } from "../features/classes/attendance.tsx";
+import { createAttendance } from "../features/classes/attendance-model.ts";
+import { RosterEditor } from "../features/classes/roster-editor.tsx";
+import {
+  canEditRoster,
+  readRoster,
+  refreshedStudents,
+  uniqueStudentIds,
+} from "../features/classes/roster-model.ts";
+import { updateTimer } from "../features/cyk/timing.ts";
 import { createTimerCommands } from "../features/cyk/commands.ts";
+import { changeGameClass, quickTeams, replayDraft } from "../features/gramy/draft.ts";
 import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
 import { mountTeamEditor } from "../features/teams/team-editor.tsx";
@@ -31,6 +45,10 @@ import {
   activateActivity,
   activityLabels,
   activityName,
+  classLaunch,
+  classRoster,
+  newLessonRoster,
+  type RosterEntry,
   hasActivity,
   copyDivision,
   gameDraft,
@@ -38,20 +56,16 @@ import {
   type Activity,
   type ActivityTool,
 } from "../features/activities/model.ts";
+import { focusNavigation, type ToolNavigation } from "./navigation.ts";
 import { mountRoute, type RouteSnapshot } from "./routes.tsx";
-import { drawDivision, updateDivisionAttendance } from "../features/teams/division-model.ts";
+import {
+  drawDivision,
+  dropsPinnedTeam,
+  updateDivisionAttendance,
+} from "../features/teams/division-model.ts";
 import { requireId, requireElement } from "../ui/dom.ts";
-import type {
-  LockerSession,
-  Roster,
-  Student,
-  Team,
-  Tournament,
-  Workspace,
-} from "./workspace-schema.ts";
+import type { LockerSession, Roster, Student, Team, Workspace } from "./workspace-schema.ts";
 import type { initialize as initializeOcenomat } from "../features/ocenomat/ocenomat.tsx";
-
-type RosterEntry = { id?: string; name: string; students: Student[] };
 
 /** Read the text produced by a native form control. @param data Submitted form. @param key Control name. */
 function formText(data: FormData, key: string) {
@@ -85,26 +99,31 @@ let requestedFullscreen = false;
 /** Status shown when the browser keeps a projected view inside its window. */
 const boardWindowNotice = "Pełny ekran jest niedostępny. Tablica działa w oknie.";
 let toastTimeout: ReturnType<typeof setTimeout> | undefined;
+let feedbackFrame = 0;
 let dialogAction: DialogAction | null = null;
 let dialogUsesWorkspaceSave = true;
-let dialogCompletion: { message?: string; resetForm?: () => void };
-let submittingForm: HTMLFormElement | null = null;
+let dialogCompletion: {
+  message?: string;
+  resetForm?: () => void;
+  focusAfterSave?: string;
+  afterSave?: () => void;
+};
+let submittingForm: HTMLElement | null = null;
 const [dialogMessage, setDialogMessage] = createSignal("");
 const [dialogProblem, setDialogProblem] = createSignal<DialogProblem>();
 const [confirmingReload, setConfirmingReload] = createSignal(false);
 const [timerSaveResult, setTimerSaveResult] = createSignal<keyof typeof saveNotices>("saved");
 const [savingTimerSettings, setSavingTimerSettings] = createSignal(false);
 let dialogOpener: HTMLElement | null = null;
-let disposeForm: (() => void) | null = null;
+let disposeDialog: (() => void) | null = null;
 let main: HTMLElement;
 let dialog: HTMLDialogElement;
 let status: HTMLElement;
 let route: ReturnType<typeof mountRoute> | null = null;
 let routeActivity: string | undefined;
 const [now, setNow] = createSignal(Date.now());
-let disposeTeamEditor: (() => void) | null = null;
-let disposeLibrary: (() => void) | null = null;
 let ocenomat: ReturnType<typeof initializeOcenomat>;
+let navigation: ToolNavigation;
 let decidingRoute = false;
 let renderedHash = location.hash;
 let renderedEntry = window.navigation?.currentEntry?.key;
@@ -115,6 +134,7 @@ async function save() {
   const result = await workspace.save();
   recheckStorage();
   reportSave(result);
+  return result;
 }
 
 function reportSave(result: keyof typeof saveNotices) {
@@ -122,9 +142,21 @@ function reportSave(result: keyof typeof saveNotices) {
   const message = saveNotices[result];
   if (label.textContent === message) return;
   label.textContent = message;
+  label.toggleAttribute("data-warning", result !== "saved");
   if (result === "damaged" || result === "unavailable") announce(message);
 }
-/** Show a short local confirmation in the status region. */
+/** Leave a blank frame so a repeated result produces a new live region update. */
+function describeResult(message: string) {
+  const feedback = requireId("activity-feedback");
+  cancelAnimationFrame(feedbackFrame);
+  feedback.textContent = "";
+  feedbackFrame = requestAnimationFrame(() => {
+    feedbackFrame = requestAnimationFrame(() => {
+      feedback.textContent = message;
+    });
+  });
+}
+/** Show a warning or a change that needs visible confirmation. */
 function announce(message: string) {
   clearTimeout(toastTimeout);
   status.hidden = false;
@@ -152,7 +184,7 @@ function participants(tool: string, draft = state) {
   const list = source(tool, draft);
   return list.students.filter((student) => !list.excluded.includes(student.id));
 }
-/** Start an independent draft with the tool's current settings. @param key New activity ID. */
+/** Reset game rules, but keep draw and division settings. @param key New activity ID. */
 function freshActivity<K extends ActivityTool>(
   tool: K,
   key: string,
@@ -169,7 +201,7 @@ function freshActivity(
 ): Activity {
   const data =
     tool === "gramy"
-      ? { ...draft.game, teams: [], matches: [], courtChoices: {}, stage: "setup" as const }
+      ? initialGame()
       : tool === "sklady"
         ? { ...draft.groups, teams: [], locked: [] }
         : { ...draft.picker, drawn: [], queue: [], served: [], current: "" };
@@ -179,22 +211,13 @@ function freshActivity(
 /** Pause running matches before switching to another saved tournament. */
 function switchActivity(tool: ActivityTool, next: Activity, draft = state) {
   const current = activityRecord(draft, tool);
-  if (current.id === next.id) return;
+  if (current.id === next.id) return false;
   if (tool === "gramy" && draft.game.stage === "live") {
     pauseGameClocks(draft.game, true);
     draft.game.stage = "paused";
   }
   activateActivity(draft, tool, next, hasActivity(current));
-}
-
-/** Copy participants without changing their IDs so the lesson can track attendance independently. */
-function classRoster(entry: RosterEntry): Roster {
-  return {
-    classId: entry.id || "",
-    label: entry.name,
-    students: structuredClone(entry.students),
-    excluded: [],
-  };
+  return true;
 }
 
 /** Reuse the linked lesson when possible. A blank draft can take a roster without switching lessons. */
@@ -216,13 +239,59 @@ function applySource(tool: ActivityTool, entry: RosterEntry, draft: Workspace) {
   else switchActivity(tool, existing || freshActivity(tool, id(), "", roster, draft), draft);
 }
 
-/** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
-function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
-  const index = () => activityIndex(state, tool);
-  dialogOpener = activeControl();
+/** Release the previous view even if its native close event is still queued. */
+function clearDialog() {
+  disposeDialog?.();
+  disposeDialog = null;
   dialogAction = null;
-  dialog.replaceChildren();
-  disposeLibrary = mountLibrary(dialog, {
+  resetDialogSave();
+  dialog.classList.remove("team-dialog");
+  dialog.setAttribute("aria-labelledby", "dialog-title");
+}
+
+function prepareDialog() {
+  if (!dialog.open) dialogOpener = activeControl();
+  clearDialog();
+}
+
+/** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
+function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
+  const index = () => activityIndex(state, tool);
+  const [creationStatus, setCreationStatus] = createSignal<string | null>("");
+
+  /** Keep the existing lesson visible until the new selection and its history commit. */
+  async function saveLesson(next: Activity) {
+    if (submittingForm) return;
+    const owner = requireElement(".dialog-layout", dialog);
+    setCreationStatus(null);
+    const result = await whileSubmitting(owner, async () => {
+      // A queued class or settings edit can replace parts of state when it commits.
+      if (persistence.hasPendingWrite() && (await persistence.hasNewerSave())) return "stale";
+      if (!dialog.open || !dialog.contains(owner)) return;
+      const draft = structuredClone(state);
+      switchActivity(tool, next, draft);
+      return workspace.saveProposal(draft);
+    });
+    if (!result) return;
+    if (result === "saved") {
+      // A tick during the write already queued clock settlement and played any cue.
+      updateTimer(state.timer, now());
+      expireMatchClocks(state.game, now());
+      publishSavedWorkspace(persistence.cabinet.state);
+      if (dialog.contains(owner)) dialog.close();
+      return;
+    }
+    setCreationStatus(
+      result === "stale"
+        ? newerSaveConflict + " Zamknij okno, aby sprawdzić nowszy zapis."
+        : result === "unavailable"
+          ? formSaveFailed
+          : saveNotices[result],
+    );
+  }
+
+  prepareDialog();
+  disposeDialog = mountLibrary(dialog, {
     tool,
     classFilter,
     classes: state.classes,
@@ -230,8 +299,10 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
     current: () => index().active.id,
     live: () => tool === "gramy" && state.game.stage === "live",
     canCopy: () => tool === "sklady" && state.groups.teams.length > 0,
-    close: () => dialog.close(),
-    create: (filter) => newActivity(tool, filter),
+    close: () => requestDismiss(dialog),
+    creationStatus,
+    resetCreation: () => setCreationStatus(""),
+    create: (filter) => newActivity(tool, filter, saveLesson),
     copy() {
       if (tool !== "sklady") return;
       const current = activityRecord(state, "sklady");
@@ -242,14 +313,12 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
       let name = base;
       let number = 2;
       while (names.has(name)) name = base + " " + number++;
-      switchActivity(tool, copyDivision(current, id(), name));
-      dialog.close();
-      commit();
+      void saveLesson(copyDivision(current, id(), name));
     },
     open(record) {
-      switchActivity(tool, record);
+      const changed = switchActivity(tool, record);
       dialog.close();
-      commit();
+      if (changed) commit();
     },
     rename(form, key, name, saved, reload) {
       const draft = structuredClone(state);
@@ -259,7 +328,14 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
       else record.name = name;
       void runDialogSave(form, () => saveDialogProposal(draft, reload), saved);
     },
-    renameActions: (cancel) => <DialogSaveActions submit="Zapisz" cancel={cancel} />,
+    renameActions: (cancel) => (
+      <DialogSaveActions
+        submit="Zapisz"
+        cancel={() => {
+          if (!guardDraft(dialog, cancel)) cancel();
+        }}
+      />
+    ),
     resetRename: resetDialogSave,
     archive(record) {
       if (record.id === index().active.id) switchActivity(tool, freshActivity(tool, id()));
@@ -277,40 +353,26 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter = "*") {
       commit();
     },
   });
-  dialog.showModal();
+  showDialog();
 }
 
-/** Start another lesson without changing the saved class. */
-function newActivity(tool: ActivityTool, filter = "*") {
-  const previous = activityRecord(state, tool);
-  const index = activityIndex(state, tool);
-  const entry = findClass(filter);
-  const roster =
-    filter === "*" || previous.roster?.classId === filter
-      ? structuredClone(previous.roster)
-      : entry
-        ? classRoster(entry)
-        : undefined;
+/** Include history when numbering a new lesson. */
+function nextActivityName(tool: ActivityTool, roster?: Roster) {
+  const records = [activityRecord(state, tool), ...activityIndex(state, tool).saved];
   const base = roster?.label || activityLabels[tool].defaultName;
-  const names = new Set(
-    [previous, ...index.saved].filter(hasActivity).map((record) => activityName(tool, record)),
-  );
+  const names = new Set(records.filter(hasActivity).map((record) => activityName(tool, record)));
   let number = 2;
   let name = base;
   while (names.has(name)) name = base + " (" + number++ + ")";
-  const next = freshActivity(tool, id(), name, roster);
-  if (
-    tool === "gramy" &&
-    previous.data.stage === "finished" &&
-    (filter === "*" || filter === (previous.roster?.classId || ""))
-  ) {
-    (next.data as Tournament).teams = state.game.teams.map((team) => ({
-      ...team,
-      members: team.members
-        .filter((member) => !member.temporary)
-        .map((member) => ({ ...member, absent: false })),
-    }));
-  }
+  return name;
+}
+
+/** New games use only an explicitly selected class. Draws and divisions can reuse their list. */
+function newActivity(tool: ActivityTool, filter?: string, saveLesson?: (next: Activity) => void) {
+  const previous = tool === "gramy" ? undefined : state.sources[tool];
+  const roster = newLessonRoster(state.classes, previous, filter);
+  const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
+  if (tool !== "gramy" && saveLesson) return saveLesson(next);
   switchActivity(tool, next);
   if (dialog.open) dialog.close();
   commit();
@@ -319,19 +381,27 @@ function newActivity(tool: ActivityTool, filter = "*") {
 function refreshSource(tool: ActivityTool) {
   const list = state.sources[tool];
   if (!list) return;
+  if (
+    tool === "gramy" &&
+    (state.game.stage !== "setup" || state.game.teams.length || !hasRosterChange(list))
+  )
+    return;
   const entry = findClass(list.classId);
   if (!entry || entry.archived) return;
-  const temporary = list.students.filter((student) => student.temporary);
-  list.students = [...entry.students.map((student) => ({ ...student })), ...temporary];
+  const students = refreshedStudents(entry.students, list.students);
+  if (!students) return showRosterWarning();
+  list.students = students;
   list.label = entry.name;
   list.excluded = list.excluded.filter((key) =>
     list.students.some((student) => student.id === key),
   );
+  // Refresh removes its own button. Keep the keyboard in the open setup section.
+  if (tool === "gramy") requireId("tournament-class").focus();
   if (tool === "sklady") adjustGroupAttendance();
   if (tool === "losik") updateAttendance(state.picker, participants(tool));
   save();
   render();
-  announce("Odświeżono listę uczestników.");
+  describeResult("Odświeżono listę uczestników.");
 }
 /** Return true if a tool's class has newer roster data. */
 function hasRosterChange(list: Roster) {
@@ -351,27 +421,32 @@ function openDialog(
   submit?: string,
   action: DialogAction | null = null,
   saveScope: "workspace" | "item" = "workspace",
-  completion: typeof dialogCompletion = {},
+  { changed, ...completion }: typeof dialogCompletion & { changed?: () => boolean } = {},
 ) {
-  if (!dialog.open) dialogOpener = activeControl();
+  prepareDialog();
   dialogAction = action;
   dialogUsesWorkspaceSave = saveScope === "workspace";
   dialogCompletion = completion;
-  resetDialogSave();
-  disposeForm?.();
-  disposeForm = renderSolid(() => {
+  disposeDialog = renderSolid(() => {
     const frame = (
       <DialogFrame
+        dismissible
         id="dialog-title"
         title={title}
-        actions={<DialogSaveActions submit={submit} cancel={() => dialog.close()} />}
+        actions={<DialogSaveActions submit={submit} cancel={() => requestDismiss(dialog)} />}
       >
         {content()}
       </DialogFrame>
     );
     return submit ? <form>{frame}</form> : <div class="dialog-layout">{frame}</div>;
   }, dialog);
-  const heading = requireId("dialog-title");
+  if (submit) trackDraft(requireElement<HTMLFormElement>("form", dialog), changed);
+  showDialog();
+}
+
+/** Focus the heading on phones without bringing up the on-screen keyboard. */
+function showDialog() {
+  const heading = requireElement("h2", dialog);
   const field = dialog.querySelector<HTMLElement>("[autofocus]");
   const initial = matchMedia("(max-width: 600px)").matches ? heading : (field ?? heading);
   if (initial === heading) {
@@ -399,9 +474,15 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
         when={confirmingReload()}
         fallback={
           <>
-            <Button onClick={props.cancel}>{props.submit ? "Anuluj" : "Zamknij"}</Button>
+            <Button onClick={props.cancel} data-testid="dialog-cancel">
+              {props.submit ? "Anuluj" : "Zamknij"}
+            </Button>
             <Show when={dialogProblem()}>
-              <Button id="dialog-load-save" onClick={confirmDialogReload}>
+              <Button
+                id="dialog-load-save"
+                data-testid="dialog-reload"
+                onClick={confirmDialogReload}
+              >
                 Wczytaj nowszy zapis
               </Button>
             </Show>
@@ -410,6 +491,7 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
                 variant="primary"
                 type="submit"
                 aria-disabled={dialogProblem() ? "true" : undefined}
+                data-testid="dialog-submit"
                 aria-describedby={dialogMessage() ? "dialog-save-message" : undefined}
               >
                 {props.submit}
@@ -418,10 +500,15 @@ function DialogSaveActions(props: { submit?: string; cancel: () => void }) {
           </>
         }
       >
-        <Button id="dialog-keep-draft" variant="text" onClick={keepDialogDraft}>
+        <Button
+          id="dialog-keep-draft"
+          data-testid="dialog-keep-draft"
+          variant="text"
+          onClick={keepDialogDraft}
+        >
           Wróć do zmian
         </Button>
-        <Button variant="danger" onClick={reloadDialog}>
+        <Button variant="danger" onClick={reloadDialog} data-testid="dialog-discard-draft">
           Odrzuć zmiany i wczytaj
         </Button>
       </Show>
@@ -469,8 +556,32 @@ async function reloadClass(key?: string) {
     if (key && !findClass(key)) {
       dialog.close();
       announce("Tej klasy nie ma w nowszym zapisie.");
+    } else if (
+      key &&
+      isActivityTool(currentPage) &&
+      (findClass(key)?.archived ||
+        source(currentPage).classId !== key ||
+        (currentPage === "gramy" && state.game.stage !== "setup"))
+    ) {
+      dialog.close();
     } else editClass(key);
   };
+}
+
+/** Leave ambiguous legacy data intact and keep the backup action available. */
+function blockedRoster(students: Student[], className?: string) {
+  if (canEditRoster(students, className)) return false;
+  showRosterWarning();
+  return true;
+}
+
+function showRosterWarning() {
+  openDialog("Nie można edytować listy", () => (
+    <p data-testid="roster-warning">
+      Lista zawiera powtórzone identyfikatory, puste imiona lub tekst, którego nie można wyświetlić
+      w jednym wierszu. Dane pozostały bez zmian. Możesz pobrać kopię zapasową.
+    </p>
+  ));
 }
 
 /** Edit a saved class or start a new one, optionally from a tool's roster. */
@@ -478,39 +589,31 @@ function editClass(key?: string, tool?: ActivityTool) {
   const entry = findClass(key);
   const list = tool ? source(tool) : null;
   const initial = entry?.students || list?.students || [];
+  if (blockedRoster(initial, entry?.name)) return;
   const saveAsClass = !entry && list ? "Zapisz jako klasę" : null;
   openDialog(
     entry ? "Edytuj klasę" : (saveAsClass ?? "Dodaj klasę"),
     () => (
-      <>
-        <Field id="class-name" label="Nazwa klasy">
-          <input
-            class="kl-field"
-            id="class-name"
-            name="class-name"
-            value={entry?.name || ""}
-            required
-            maxlength="60"
-            placeholder="np. 7B"
-            autofocus
-          />
-        </Field>
-        <NamesField id="class-list" rows={8} students={initial} />
-      </>
+      <RosterEditor
+        className={entry?.name ?? ""}
+        students={initial}
+        note={
+          entry && currentPage !== "klasy"
+            ? "Edytujesz zapisaną klasę. Trwające zajęcia zachowają dotychczasową listę."
+            : undefined
+        }
+      />
     ),
     entry ? "Zapisz zmiany" : (saveAsClass ?? "Zapisz klasę"),
     (data, draft) => {
-      const students = studentsFrom(namesFrom(data.get("class-list")), initial);
-      const name = formText(data, "class-name").trim();
+      const students = readRoster(data, initial, list ? "promote" : "edit");
+      if (!students) return "Sprawdź imiona na liście.";
+      const value = formText(data, "class-name");
+      const name = value === entry?.name ? value : value.trim();
       if (!name || !students.length) return "Wpisz nazwę i co najmniej jedno imię.";
       const next = { ...entry, id: entry?.id ?? id(), name, students };
       if (!list || entry) {
-        return saveClassChange(
-          next.id,
-          entry,
-          next,
-          entry ? "Zapisano zmiany." : "Zapisano klasę.",
-        ).then((result) =>
+        return saveClassChange(next.id, entry, next).then((result) =>
           result === "stale"
             ? { message: newerSaveConflict, reload: () => reloadClass(key) }
             : result === "saved"
@@ -527,7 +630,10 @@ function editClass(key?: string, tool?: ActivityTool) {
       return "";
     },
     list && !entry ? "workspace" : "item",
-    list && !entry ? { message: "Zapisano klasę." } : undefined,
+    {
+      message: entry ? "Zapisano zmiany." : "Zapisano klasę.",
+      focusAfterSave: !entry && !list && !state.classes.length ? "#add-class" : undefined,
+    },
   );
 }
 
@@ -539,13 +645,14 @@ async function saveClassChange(
   key: string,
   before: (typeof state.classes)[number] | undefined,
   after: (typeof state.classes)[number] | undefined,
-  success: string,
+  notice?: string,
 ) {
   const result = await workspace.saveClass(key, before, after);
   recheckStorage();
   if (result === "saved") {
     replaceClasses(state.classes);
-    announce(success);
+    if (isActivityTool(currentPage)) render();
+    if (notice) announce(notice);
   }
   return result;
 }
@@ -553,6 +660,7 @@ async function saveClassChange(
 async function toggleClassArchive(key: string) {
   const entry = findClass(key);
   if (!entry) return;
+  const classRoute = route;
   const archived = !entry.archived;
   const result = await saveClassChange(
     key,
@@ -560,16 +668,19 @@ async function toggleClassArchive(key: string) {
     { ...entry, archived },
     archived ? "Przeniesiono klasę do archiwum." : "Przywrócono klasę.",
   );
-  if (result === "saved") requireId("add-class").focus({ preventScroll: true });
-  else announce(result === "stale" ? newerSaveConflict : saveNotices[result]);
+  if (result !== "saved") announce(result === "stale" ? newerSaveConflict : saveNotices[result]);
+  else if (route === classRoute && !document.querySelector("dialog[open]"))
+    requireId("add-class").focus();
 }
 
 function inspectClass(key: string) {
   const entry = findClass(key);
   if (!entry) return;
   openDialog(entry.name, () => (
-    <ul>
-      <For each={entry.students}>{(student) => <li>{student.name}</li>}</For>
+    <ul class="class-preview">
+      <For each={entry.students}>
+        {(student) => <li data-testid="class-student">{student.name}</li>}
+      </For>
     </ul>
   ));
 }
@@ -586,6 +697,7 @@ function removeClass(key: string) {
       return result === "saved" ? "" : result === "stale" ? newerSaveConflict : saveNotices[result];
     },
     "item",
+    { focusAfterSave: state.classes.length === 1 ? "#add-class" : undefined },
   );
 }
 
@@ -593,32 +705,62 @@ function removeClass(key: string) {
 function launchClass(key: string, tool: ActivityTool) {
   const entry = findClass(key);
   if (!entry) return;
-  if (
-    [activityRecord(state, tool), ...activityIndex(state, tool).saved].some(
-      (record) => record.roster?.classId === key,
-    )
-  ) {
+  const launch = classLaunch(state, tool, key);
+  if (launch === "library") {
     location.hash = "/" + tool;
     showActivities(tool, key);
     return;
   }
-  if (tool === "gramy") newActivity(tool, key);
-  else if (source(tool).classId !== key) setSource(tool, entry);
+  const roster = classRoster(entry);
+  if (launch === "populate") {
+    // An ID-only draft can still contain stale draws or locks from an imported save.
+    const current = activityRecord(state, tool);
+    Object.assign(current.data, freshActivity(tool, current.id).data);
+    state.sources[tool] = roster;
+  } else if (tool === "gramy") {
+    switchActivity(tool, {
+      id: id(),
+      name: nextActivityName(tool, roster),
+      roster,
+      data: initialGame(),
+    });
+  } else switchActivity(tool, freshActivity(tool, id(), "", roster));
+  commit();
   location.hash = "/" + tool;
 }
 
-/** Ask for a one-off roster for tool using names on separate lines. */
-function pasteRoster(tool: ActivityTool) {
-  const list = source(tool);
+/** Only a new list changes the active lesson. Edits keep its source link and attendance. */
+function openRoster(tool: "losik" | "sklady", editing: boolean) {
+  const list = editing ? source(tool) : undefined;
+  if (list) {
+    const entry = findClass(list.classId);
+    if (entry && !entry.archived) return editClass(entry.id);
+    if (blockedRoster(list.students)) return;
+  }
+  const initial = list?.students ?? [];
   openDialog(
-    "Wklej listę",
+    editing ? "Edytuj listę" : "Nowa lista",
     () => (
-      <NamesField id="pasted" rows={7} students={list.classId ? [] : list.students} autofocus />
+      <RosterEditor
+        students={initial}
+        note={editing ? "Zmiany dotyczą tylko tych zajęć." : undefined}
+      />
     ),
-    "Użyj listy",
+    editing ? "Zapisz zmiany" : "Użyj listy",
     (data, draft) => {
-      const students = studentsFrom(namesFrom(data.get("pasted")));
+      const students = readRoster(data, initial, "edit");
+      if (!students) return "Sprawdź imiona na liście.";
       if (!students.length) return "Wpisz co najmniej jedno imię.";
+      if (editing) {
+        const roster = draft.sources[tool];
+        roster.students = students;
+        const ids = new Set(students.map((student) => student.id));
+        roster.excluded = roster.excluded.filter((key) => ids.has(key));
+        const present = participants(tool, draft);
+        if (tool === "losik") updateAttendance(draft.picker, present);
+        else updateDivisionAttendance(draft.groups, present);
+        return "";
+      }
       const records = [activityRecord(draft, tool), ...activityIndex(draft, tool).saved];
       const labels = new Set(records.map((record) => record.roster?.label));
       let label = "Lista jednorazowa";
@@ -627,101 +769,91 @@ function pasteRoster(tool: ActivityTool) {
       applySource(tool, { name: label, students }, draft);
       return "";
     },
+    "workspace",
+    // Creating a list replaces the opener with a button inside a collapsed chooser.
+    { focusAfterSave: editing ? undefined : `#participants-${tool} > summary` },
   );
 }
-/** Edit a roster as one name per line. @param props Field ID, size, roster and initial focus. */
-function NamesField(props: { id: string; rows: number; students: Student[]; autofocus?: boolean }) {
-  const hint = props.id + "-hint";
-  return (
-    <Field id={props.id} label="Imiona">
-      <textarea
-        class="kl-field"
-        id={props.id}
-        name={props.id}
-        rows={props.rows}
-        value={props.students.map((student) => student.name).join("\n")}
-        required
-        autofocus={props.autofocus}
-        aria-describedby={hint}
-      />
-      <p class="kl-hint" id={hint}>
-        Jedno imię w każdym wierszu.
-      </p>
-    </Field>
-  );
-}
-
-/** Render the attendance checklist. @param props Available participants and present IDs. */
-function AttendanceChoices(props: { students: Student[]; present: Set<string> }) {
-  return (
-    <div class="checklist">
-      <For each={props.students}>
-        {(student) => (
-          <label class="kl-choice">
-            <input
-              type="checkbox"
-              name="present"
-              value={student.id}
-              checked={props.present.has(student.id)}
-            />
-            {student.name}
-          </label>
-        )}
-      </For>
-    </div>
-  );
-}
-
-/** Enter a temporary participant. @param props Native form field name. */
-function GuestField(props: { id: string }) {
-  return (
-    <Field id={props.id} label="Dodaj osobę na dziś">
-      <input class="kl-field" id={props.id} name={props.id} maxlength="80" placeholder="Imię" />
-    </Field>
-  );
-}
-
-/** Edit today's participants and optionally add one temporary guest to tool. */
+/** Edit this lesson only. An empty selection keeps the roster but excludes everyone. */
 function editParticipants(tool: ActivityTool) {
   const list = state.sources[tool];
   if (!list) return;
+  const attendance = createAttendance(
+    list.students,
+    new Set(participants(tool).map((student) => student.id)),
+  );
+  if (!attendance) {
+    openDialog("Nie można zmienić obecności", () => (
+      <p data-testid="attendance-warning">
+        Lista zawiera powtórzone identyfikatory. Dane pozostały bez zmian. Możesz pobrać kopię
+        zapasową.
+      </p>
+    ));
+    return;
+  }
   openDialog(
     "Obecność",
-    () => (
-      <>
-        <p class="muted">Odznacz nieobecnych na tę aktywność. Lista klasy zostanie bez zmian.</p>
-        <AttendanceChoices
-          students={list.students}
-          present={new Set(participants(tool).map((student) => student.id))}
-        />
-        <GuestField id="guest" />
-      </>
-    ),
+    () => <Attendance draft={attendance} />,
     "Zapisz zmiany",
-    (data, draft) => {
+    (_, draft) => {
+      const choices = attendance.read();
+      if (!choices) return null;
       const list = draft.sources[tool];
-      const present = data.getAll("present");
       list.excluded = list.students
-        .filter((student) => !present.includes(student.id))
+        .filter((student) => !choices.present.has(student.id))
         .map((student) => student.id);
-      const guest = formText(data, "guest").trim();
-      if (guest) {
-        const student = { id: id(), name: guest, temporary: true };
-        list.students.push(student);
-      }
+      list.students.push(...choices.added);
       if (tool === "losik") updateAttendance(draft.picker, participants(tool, draft));
       if (tool === "sklady") updateDivisionAttendance(draft.groups, participants(tool, draft));
       return "";
     },
     "workspace",
-    { message: "Zapisano uczestników." },
+    { changed: attendance.changed, message: "Zapisano uczestników." },
   );
 }
 /** Generate balanced teams from active students, retaining valid locked placements. */
-function drawGroups() {
-  if (!drawDivision(state.groups, participants("sklady"))) return;
-  commit();
-  announce("Wylosowano składy.");
+function drawGroups(form: HTMLFormElement, submitter: HTMLElement | null) {
+  const opener = activeControl();
+  const quantity = requireElement<HTMLInputElement>("input[type=number]", form);
+  const value = quantity.value;
+  // A later edit, navigation or dialog owns focus while the write is pending.
+  function afterSave() {
+    if (
+      !quantity.isConnected ||
+      quantity.value !== value ||
+      location.hash !== renderedHash ||
+      document.querySelector("dialog[open]") ||
+      activeControl() !== opener ||
+      (opener !== submitter && opener !== quantity && opener !== document.body)
+    )
+      return;
+    form.dispatchEvent(new Event("division-saved"));
+  }
+
+  const students = participants("sklady");
+  if (dropsPinnedTeam(state.groups, students)) {
+    openDialog(
+      "Odpiąć miejsca w usuwanych drużynach?",
+      () => (
+        <p data-testid="division-pin-warning">
+          Osoby z usuwanych drużyn trafią do nowych składów. Pozostałe przypięcia zostaną zachowane.
+        </p>
+      ),
+      "Odepnij i losuj",
+      (_, draft) => {
+        drawDivision(draft.groups, participants("sklady", draft));
+        return "";
+      },
+      "workspace",
+      { message: "Wylosowano składy.", afterSave },
+    );
+    return;
+  }
+  if (!drawDivision(state.groups, students)) return;
+  void commit().then((result) => {
+    if (result === "saved") afterSave();
+  });
+  describeResult("Wylosowano składy.");
 }
 /** Update drawn teams after an attendance change without reshuffling their members. */
 function adjustGroupAttendance() {
@@ -730,27 +862,28 @@ function adjustGroupAttendance() {
 
 /** Open the team editor. @param forGame Edit Gramy teams instead of the current division. */
 function editTeams(forGame = false) {
-  if (!dialog.open) dialogOpener = activeControl();
-  disposeTeamEditor?.();
-  dialogAction = null;
-  dialog.replaceChildren();
-  dialog.classList.add("team-dialog");
-  dialog.setAttribute("aria-labelledby", "team-dialog-title");
   const groups = state.groups;
   const game = state.game;
   const teams = forGame ? game.teams : groups.teams;
+  // Moves address a pupil by ID across the entire editable lineup, not across snapshots.
+  if (!uniqueStudentIds(teams.flatMap((team) => team.members))) return showRosterWarning();
+  prepareDialog();
+  dialog.classList.add("team-dialog");
+  dialog.setAttribute("aria-labelledby", "team-dialog-title");
   const tool = forGame ? "gramy" : "sklady";
   const lesson = activityIndex(state, tool).active.id;
   const initial: Team[] = teams.length
     ? teams
     : [1, 2].map((number) => ({ name: "Drużyna " + number, members: [] }));
-  disposeTeamEditor = mountTeamEditor(dialog, {
+  disposeDialog = mountTeamEditor(dialog, {
     mode: forGame ? "session" : "groups",
     structure: forGame && game.stage === "setup",
     teams: initial.map((team, index) => ({ ...team, color: team.color ?? index })),
     locked: forGame ? [] : groups.locked,
     newId: id,
-    saveActions: (label) => <DialogSaveActions submit={label} cancel={() => dialog.close()} />,
+    saveActions: (label) => (
+      <DialogSaveActions submit={label} cancel={() => requestDismiss(dialog)} />
+    ),
     save(form, teams, locks) {
       const draft = structuredClone(state);
       // A live fixture references stable team indices, so only setup can change the team count.
@@ -779,13 +912,12 @@ function editTeams(forGame = false) {
           }),
         () => {
           dialog.close();
-          announce(forGame ? "Zapisano drużyny." : "Zapisano składy.");
+          describeResult(forGame ? "Zapisano drużyny." : "Zapisano składy.");
         },
       );
     },
   });
-  if (!dialog.open) dialog.showModal();
-  else requireId("team-dialog-title").focus();
+  showDialog();
 }
 
 /** Draw the next person in the standalone Losik tool. */
@@ -843,114 +975,14 @@ function configureLockerTurns() {
   const session = lockerSession;
   const setId = Object.keys(lockerSessions).find((key) => lockerSessions[key] === session);
   if (!setId) return;
-  const fromLosik = participants("losik");
-  const rosters = new Map<string, { label?: string; students: Student[] }>(
-    state.classes
-      .filter((entry) => !entry.archived && entry.students.length)
-      .map((entry) => ["class:" + entry.id, { label: entry.name, students: entry.students }]),
-  );
-  if (fromLosik.length) rosters.set("losik", { label: "Uczestnicy z Losika", students: fromLosik });
-  if (session.rosterKey && !rosters.has(session.rosterKey)) {
-    rosters.set(session.rosterKey, {
-      label: session.rosterLabel,
-      students: session.roster || session.students,
-    });
-  }
-
+  const settings = createTurnSettings(session, state, participants("losik"));
   openDialog(
     "Kto wybiera skrytkę?",
-    () => {
-      const [key, setKey] = createSignal(session.rosterKey);
-      const attendance = createMemo(() => {
-        const available = rosters.get(key())?.students || [];
-        const same = key() === session.rosterKey;
-        return {
-          students: [...available, ...(same ? session.guests || [] : [])],
-          present: new Set((same ? session.students : available).map((student) => student.id)),
-        };
-      });
-      return (
-        <>
-          <p class="muted">Wybierz osoby do kolejki lub losowania.</p>
-          <Field id="locker-roster" label="Lista uczestników">
-            <select
-              class="kl-field"
-              id="locker-roster"
-              name="locker-roster"
-              onChange={(event) => setKey(event.currentTarget.value)}
-            >
-              <option value="" selected={!session.rosterKey}>
-                Bez Losika
-              </option>
-              <For each={Array.from(rosters)}>
-                {([value, entry]) => (
-                  <option value={value} selected={session.rosterKey === value}>
-                    {entry.label}
-                  </option>
-                )}
-              </For>
-            </select>
-          </Field>
-          <Field id="locker-turn-mode" label="Tryb losowania">
-            <select
-              class="kl-field"
-              id="locker-turn-mode"
-              name="locker-turn-mode"
-              disabled={!key()}
-            >
-              <option value="single" selected={session.mode === "single"}>
-                Jedna osoba
-              </option>
-              <option value="queue" selected={session.mode === "queue"}>
-                Kolejka
-              </option>
-            </select>
-          </Field>
-          <details id="locker-attendance" hidden={!key()}>
-            <summary>Obecność</summary>
-            <Show when={attendance()} keyed>
-              {(choices) => <AttendanceChoices {...choices} />}
-            </Show>
-            <GuestField id="locker-guest" />
-          </details>
-          {!rosters.size && (
-            <p class="kl-hint">Dodaj klasę w Moich klasach albo wklej listę w Losiku.</p>
-          )}
-        </>
-      );
-    },
-    "Zapisz ustawienia",
-    (data, draft) => {
-      const session = draft.lockerSessions?.[setId];
-      if (!session) return "Ta runda nie jest już dostępna.";
-      const key = formText(data, "locker-roster");
-      const requestedMode = formText(data, "locker-turn-mode");
-      const mode =
-        requestedMode === "single" || requestedMode === "queue" ? requestedMode : session.mode;
-      const roster = rosters.get(key);
-      const present = new Set(data.getAll("present"));
-      const previousGuests = key && key === session.rosterKey ? session.guests || [] : [];
-      const guest = formText(data, "locker-guest").trim();
-      const added = guest && key ? { id: id(), name: guest, temporary: true } : null;
-      const guests = added ? [...previousGuests, added] : previousGuests;
-      const available = [...(roster?.students || []), ...guests];
-      const students = available.filter((member) => present.has(member.id) || member === added);
-      if (key && !students.length) return "Zaznacz co najmniej jedną osobę albo wyłącz Losik.";
-      if (key !== session.rosterKey || mode !== session.mode) {
-        Object.assign(session, { drawn: [], queue: [], served: [], current: "" });
-      } else {
-        updateAttendance(session, students);
-      }
-      Object.assign(session, {
-        rosterKey: key,
-        rosterLabel: roster?.label,
-        roster: roster?.students,
-        guests,
-        mode,
-        students,
-      });
-      return "";
-    },
+    () => <TurnSettings settings={settings} />,
+    "Zapisz zmiany",
+    (_, draft) => settings.apply(draft.lockerSessions?.[setId]),
+    "workspace",
+    { changed: settings.changed },
   );
 }
 
@@ -986,7 +1018,7 @@ function showFullQueue(queue: string[], students: Student[]) {
             <span class="queue-number" aria-hidden="true">
               {index() + 1}
             </span>
-            <span>{names.get(key)}</span>
+            <span data-testid="queue-pupil">{names.get(key)}</span>
             {index() === 0 && <span class="queue-current-label">Teraz</span>}
           </li>
         )}
@@ -1129,6 +1161,18 @@ const routeCallbacks = {
     remove: removeClass,
     launch: launchClass,
   },
+  /** Configure the next draw without changing the displayed teams or pins.
+   * @param mode Team count or target size. @param value Optional preset for that mode.
+   */
+  configureGroups(mode: "count" | "size", value?: number) {
+    if (value !== undefined) {
+      const max = mode === "count" ? 40 : 60;
+      if (!Number.isInteger(value) || value < 1 || value > max) return;
+      state.groups[mode] = value;
+    }
+    state.groups.mode = mode;
+    commit();
+  },
   /** Save the standalone draw mode. @param mode Selected radio option. */
   setPickerMode(mode: "single" | "queue") {
     state.picker.mode = mode;
@@ -1143,14 +1187,52 @@ const routeCallbacks = {
     },
     /** Copy the selected class to the active tournament. @param classId Class ID, or empty to clear. */
     selectClass(classId: string) {
+      if (state.game.stage !== "setup" || source("gramy").classId === classId) return;
       const entry = findClass(classId);
-      if (entry) state.sources.gramy = classRoster(entry);
-      else delete state.sources.gramy;
+      if (classId && (!entry || entry.archived || blockedRoster(entry.students, entry.name)))
+        return;
+      if (state.game.teams.some((team) => team.members.length)) {
+        confirmAction(
+          entry ? "Zmienić klasę i wylosować składy?" : "Odłączyć klasę?",
+          entry
+            ? `Obecnych graczy zastąpią osoby z listy „${entry.name}”. Nazwy drużyn i ustawienia pozostaną bez zmian.`
+            : "Gracze zostaną w drużynach. Rozgrywki nie będą przypisane do klasy.",
+          entry ? "Zmień i losuj" : "Odłącz klasę",
+          (draft) => changeGameClass(draft, entry),
+        );
+        return;
+      }
+      changeGameClass(state, entry);
       commit();
     },
     editTeams: () => editTeams(true),
     requestTeams: requestGameTeams,
-    newGame: () => newActivity("gramy"),
+    quickMatch() {
+      if (state.game.stage !== "setup" || state.game.teams.length) return;
+      state.game.teams = quickTeams();
+      commit();
+      flush();
+      requireId("game-edit-teams").focus();
+    },
+    newGame() {
+      if (board) endBoard(false);
+      newActivity("gramy");
+      flush();
+      requireId("game-quick").focus();
+    },
+    replay() {
+      if (state.game.stage !== "finished") return;
+      if (board) endBoard(false);
+      const draft = replayDraft(activityRecord(state, "gramy"));
+      switchActivity("gramy", {
+        ...draft,
+        id: id(),
+        name: nextActivityName("gramy", draft.roster),
+      });
+      commit();
+      flush();
+      requireId("game-edit-teams").focus();
+    },
   },
 };
 
@@ -1245,7 +1327,11 @@ function tick() {
   const matchChanged = expireMatchClocks(state.game, time);
   if (cykChanged || matchChanged) void workspace.settleClocks(time).then(recheckStorage);
   setNow(time);
-  if ((currentPage === "gramy" && matchChanged) || (currentPage === "cyk" && cykChanged)) render();
+  if (
+    (currentPage === "gramy" && matchChanged) ||
+    ((currentPage === "cyk" || currentPage === "home") && cykChanged)
+  )
+    render();
 }
 /** Focus the replacement control, its court card, or the main landmark.
  * @param control Previously focused control.
@@ -1278,6 +1364,7 @@ function routeSnapshot(
 ): RouteSnapshot {
   switch (tool) {
     case "home":
+      return { tool, clock: state.timer.clock, stage: state.game.stage };
     case "klasy":
       return { tool };
     case "cyk":
@@ -1288,6 +1375,7 @@ function routeSnapshot(
         ...heading,
         classes: state.classes,
         roster: source(tool),
+        changed: hasRosterChange(source(tool)),
         game: state.game,
         draftName: activityIndex(state, tool).active.name,
         board: state.game.stage === "live" || state.game.stage === "paused",
@@ -1355,7 +1443,7 @@ function render() {
     route.update?.(snapshot);
   } else {
     route?.dispose();
-    route = mountRoute(main, snapshot, routeCallbacks);
+    route = mountRoute(main, snapshot, { ...routeCallbacks, navigation });
     routeActivity = record?.id;
   }
   if (!focused) return;
@@ -1378,11 +1466,12 @@ function render() {
 }
 /** Persist a local state change and render the updated route. */
 function commit() {
-  save();
+  const pending = save();
   render();
+  return pending;
 }
 /** Enlarge the activity and request fullscreen. @param opener Control to focus on exit. */
-function startBoard(opener: HTMLElement) {
+export function startBoard(opener: HTMLElement) {
   previousBoardFocus = opener;
   board = true;
   document.body.classList.add("board");
@@ -1413,18 +1502,20 @@ function endBoard(restoreFocus = true) {
   board = false;
   document.body.classList.remove("board");
   delete document.body.dataset.klMode;
-  if (requestedFullscreen && document.fullscreenElement === document.documentElement) {
-    document.exitFullscreen().catch(() => {});
-  }
+  const leavingFullscreen =
+    requestedFullscreen && document.fullscreenElement === document.documentElement;
   requestedFullscreen = false;
   if (status.textContent === boardWindowNotice) status.hidden = true;
 
-  if (restoreFocus) {
-    const opener = previousBoardFocus?.isConnected
-      ? previousBoardFocus
-      : main.querySelector<HTMLElement>("[data-action=board]");
-    opener?.focus({ preventScroll: true });
-  }
+  // Firefox restores the original viewport only after leaving fullscreen.
+  const page = currentPage;
+  const opener = previousBoardFocus;
+  const restore = () => {
+    if (restoreFocus && !board && page === currentPage && !document.querySelector("dialog[open]"))
+      focusNavigation(opener, "board");
+  };
+  if (leavingFullscreen) document.exitFullscreen().then(restore, restore);
+  else restore();
 }
 
 /** Restore normal layout if the browser itself exits fullscreen. */
@@ -1457,7 +1548,7 @@ async function restoreRenderedRoute() {
 async function navigate(linkHash?: string) {
   if (decidingRoute) return;
   const leavingOcenomat = currentPage === "ocenomat";
-  if (pageFor(linkHash ?? location.hash) !== currentPage && (leavingOcenomat || hasInlineDraft())) {
+  if (pageFor(linkHash ?? location.hash) !== currentPage && needsLeaveDecision()) {
     const startHash = location.hash;
     decidingRoute = true;
     try {
@@ -1479,6 +1570,7 @@ async function navigate(linkHash?: string) {
   if (next === "sklady" && currentPage !== next) teamDestination ??= state.teamDestination;
   if (next !== "sklady" && clearTeamDestination()) save();
   currentPage = next;
+  document.body.dataset.page = next;
   if (board) endBoard(false);
   render();
   window.scrollTo(0, 0);
@@ -1486,10 +1578,21 @@ async function navigate(linkHash?: string) {
   else if (next !== "ocenomat") requireId("main").focus({ preventScroll: true });
   recheckStorage();
 }
+/** Protect pending work before changing history from a phone menu or navigation link. */
+function needsLeaveDecision() {
+  return currentPage === "ocenomat" || hasInlineDraft();
+}
+
+/** Menu destinations follow the same leave guard as native links. */
+export function goToTool(hash: "#/" | "#/klasy") {
+  if (needsLeaveDecision()) void navigate(hash);
+  else location.hash = hash;
+}
+
 /** Keep the current history entry when a teacher cancels leaving a draft. */
 function guardDraftLink(event: MouseEvent) {
   if (
-    (currentPage !== "ocenomat" && !hasInlineDraft()) ||
+    !needsLeaveDecision() ||
     event.defaultPrevented ||
     event.button ||
     event.altKey ||
@@ -1552,17 +1655,21 @@ function handleAction(control: HTMLElement) {
   const { action, tool } = control.dataset;
   const picker = state.picker;
   switch (action) {
-    case "close-dialog":
-      dialog.close();
-      return;
     case "board":
       return board ? endBoard() : startBoard(control);
     case "show-activities":
       return isActivityTool(tool) ? showActivities(tool) : undefined;
     case "save-roster-class":
       return isActivityTool(tool) ? editClass(undefined, tool) : undefined;
+    case "edit-roster":
+      if (tool === "gramy" && state.game.stage === "setup") {
+        const entry = findClass(source(tool).classId);
+        if (entry && !entry.archived) editClass(entry.id);
+      } else if (tool === "losik" || tool === "sklady") openRoster(tool, true);
+      return;
     case "paste":
-      return isActivityTool(tool) ? pasteRoster(tool) : undefined;
+      if (tool === "losik" || tool === "sklady") openRoster(tool, false);
+      return;
     case "participants":
       return isActivityTool(tool) ? editParticipants(tool) : undefined;
     case "refresh-roster":
@@ -1617,10 +1724,6 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
       else if (!entry && source(tool).classId) setSource(tool, { name: "", students: [] });
       return;
     }
-    case "group-mode":
-      if (value !== "count" && value !== "size") return;
-      groups.mode = value;
-      break;
     case "group-count":
     case "group-size": {
       if (change === "group-count") groups.count = Number(value);
@@ -1630,10 +1733,9 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
     default:
       return;
   }
-  commit();
 }
 /** Keep the form and focus intact while an async action is running. */
-async function whileSubmitting<T>(form: HTMLFormElement, action: () => Promise<T>) {
+async function whileSubmitting<T>(form: HTMLElement, action: () => Promise<T>) {
   const focused = activeControl();
   submittingForm = form;
   dialog.inert = true;
@@ -1695,7 +1797,7 @@ async function submitForm(event: SubmitEvent) {
   const data = new FormData(form);
   if (dialog.contains(form) && dialogAction) {
     const apply = dialogAction;
-    const { message, resetForm } = dialogCompletion;
+    const { message, resetForm, focusAfterSave, afterSave } = dialogCompletion;
     const close = () => {
       if (resetForm) {
         flush();
@@ -1714,27 +1816,30 @@ async function submitForm(event: SubmitEvent) {
       },
       () => {
         close();
-        if (message) announce(message);
+        if (focusAfterSave) {
+          flush();
+          main.querySelector<HTMLElement>(focusAfterSave)?.focus();
+        }
+        afterSave?.();
+        if (message) describeResult(message);
       },
     );
   } else if (form.id === "group-form") {
     const groups = state.groups;
     if (data.has("group-count")) groups.count = Number(data.get("group-count"));
     if (data.has("group-size")) groups.size = Number(data.get("group-size"));
-    drawGroups();
+    drawGroups(form, event.submitter);
   }
 }
 /** Connect the shell, native dialogs, and route listeners. */
-export function initialize(ocenomatView: typeof ocenomat) {
+export function initialize(ocenomatView: typeof ocenomat, actions: ToolNavigation) {
+  navigation = actions;
   ocenomat = ocenomatView;
   main = requireId("activity-view");
   dialog = requireId<HTMLDialogElement>("dialog");
   status = requireId("status");
-  if (persistence.damaged !== null || !persistence.readable) {
-    const message = saveNotices[persistence.damaged !== null ? "damaged" : "unavailable"];
-    requireId("local-label").textContent = message;
-    announce(message);
-  }
+  if (persistence.damaged !== null || !persistence.readable)
+    reportSave(persistence.damaged !== null ? "damaged" : "unavailable");
   requireId("app").addEventListener("click", guardDraftLink);
   const dispatch = (event: MouseEvent) => {
     const control =
@@ -1754,11 +1859,14 @@ export function initialize(ocenomatView: typeof ocenomat) {
   });
   main.addEventListener("submit", submitForm);
   dialog.addEventListener("submit", submitForm);
+  installBackdrop(dialog, () => {
+    if (!confirmingReload() && !hasDialogDraft(dialog)) requestDismiss(dialog);
+  });
   dialog.addEventListener("cancel", (event) => {
     if (submittingForm || confirmingReload()) {
       event.preventDefault();
       if (!submittingForm) keepDialogDraft();
-    }
+    } else if (guardDraft(dialog)) event.preventDefault();
   });
   main.addEventListener("input", (event) => {
     const control = event.target;
@@ -1775,25 +1883,20 @@ export function initialize(ocenomatView: typeof ocenomat) {
     if (event.key === "Escape" && board && !document.querySelector("dialog[open]")) endBoard();
   });
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
     const opener = dialogOpener;
     const focused = activeControl();
     const shouldRestore =
       !focused || focused === document.body || focused === opener || dialog.contains(focused);
     dialogOpener = null;
-    disposeForm?.();
-    disposeForm = null;
-    dialogAction = null;
-    resetDialogSave();
-    disposeLibrary?.();
-    disposeLibrary = null;
-    if (disposeTeamEditor) {
-      disposeTeamEditor();
-      disposeTeamEditor = null;
-      dialog.classList.remove("team-dialog");
-      dialog.setAttribute("aria-labelledby", "dialog-title");
-    }
+    clearDialog();
     if (!shouldRestore || !opener) return;
-    if (opener.getClientRects().length && !opener.matches(":disabled")) opener.focus();
+    if (opener.getClientRects().length && !opener.matches(":disabled")) {
+      opener.focus();
+      // A rename or a cleared filter can move the already focused row offscreen.
+      if (opener.closest(".class-row")) opener.scrollIntoView({ block: "nearest" });
+    } else if (opener.closest(".phone-options, .top") || opener.matches(".phone-back"))
+      focusNavigation(null);
     else restoreRouteFocus(opener, opener.closest("[data-court-card]")?.id);
   });
   window.addEventListener("hashchange", () => void navigate());

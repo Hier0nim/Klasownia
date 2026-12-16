@@ -2,26 +2,37 @@ import { installHints } from "../ui/hints.ts";
 import { requireId } from "../ui/dom.ts";
 import { render } from "@solidjs/web";
 import { BoardButton } from "../ui/controls.tsx";
-import { Header } from "./header.tsx";
+import { Header, toggleTheme } from "./header.tsx";
 import { initialize as initializeOcenomat, Ocenomat } from "../features/ocenomat/ocenomat.tsx";
-import { BackupControl } from "./backup-dialog.tsx";
-import { initialize } from "./workspace.tsx";
+import { createBackupDialog } from "./backup-dialog.tsx";
+import { watchNavigationLayout, type ToolNavigation } from "./navigation.ts";
+import { initialize, goToTool, startBoard } from "./workspace.tsx";
 import { persistence } from "./browser-storage.ts";
 import { SaveNotice } from "./save-notice.tsx";
 import "../theme/base.css";
 import "./layout.css";
+import "./launcher.css";
 import "../features/ocenomat/ocenomat.css";
+
+const backup = createBackupDialog({ damaged: persistence.damaged, ocenomat: () => ocenomat });
+const navigation: ToolNavigation = {
+  goTo: goToTool,
+  startBoard,
+  toggleTheme,
+  openBackup: backup.open,
+};
 
 /** Mount the shared app shell before connecting existing activity logic. */
 function App() {
+  watchNavigationLayout();
   return (
     <>
       <Header />
       <SaveNotice />
       <BoardButton exit class="board-exit" data-action="board" />
-      <main class="shell" id="main" tabindex="-1">
+      <main class="shell" data-testid="workspace-main" id="main" tabindex="-1">
         <div id="activity-view"></div>
-        <Ocenomat />
+        <Ocenomat navigation={navigation} />
       </main>
       <footer class="app-footer">
         <div class="shell">
@@ -39,17 +50,38 @@ function App() {
           </span>
           <div class="local-tools">
             <span id="local-label">Dane zapisują się w tej przeglądarce.</span>
-            <BackupControl damaged={persistence.damaged} ocenomat={() => ocenomat} />
+            <button
+              class="backup-link kl-focus"
+              data-testid="backup-open"
+              type="button"
+              onClick={(event) => navigation.openBackup(event.currentTarget)}
+              aria-haspopup="dialog"
+            >
+              Kopia zapasowa
+            </button>
           </div>
         </div>
       </footer>
-      <dialog id="dialog" class="kl-dialog dialog" aria-labelledby="dialog-title"></dialog>
-      <div id="status" class="alert" role="status" hidden></div>
+      <backup.Dialog />
+      <dialog
+        id="dialog"
+        data-testid="workspace-dialog"
+        class="kl-dialog dialog"
+        aria-labelledby="dialog-title"
+      ></dialog>
+      <div
+        id="activity-feedback"
+        data-testid="activity-feedback"
+        class="sr-only"
+        role="status"
+        aria-atomic="true"
+      />
+      <div id="status" data-testid="workspace-status" class="alert" role="status" hidden />
     </>
   );
 }
 
 render(() => <App />, requireId("app"));
 const ocenomat = initializeOcenomat();
-initialize(ocenomat);
+initialize(ocenomat, navigation);
 installHints(document);

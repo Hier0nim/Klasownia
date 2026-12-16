@@ -23,8 +23,8 @@
   --kl-target: 48px;
   --kl-target-compact: 44px;
   --kl-action-gap: var(--kl-space-8);
-  --kl-radius-control: 8px;
-  --kl-radius-panel: 12px;
+  --kl-radius-control: 12px;
+  --kl-radius-panel: 20px;
 
   /* Activity paint. Set --kl-activity-color on the element that carries the paint or its parent. */
   --kl-paint-locker: #f8ce56;
@@ -38,12 +38,12 @@
   --kl-ink-on-paint: #30363b;
 
   /* Page, panel, and dialog colors. */
-  --kl-canvas: light-dark(#f3f5f7, #171b1f);
+  --kl-canvas: light-dark(#f8f8f5, #181c21);
   --kl-panel: light-dark(#ffffff, #20252a);
   --kl-raised: light-dark(#ffffff, #292f35);
 
   /* Text, separators, and meaningful boundaries. */
-  --kl-ink: light-dark(#30363b, #f1f3f2);
+  --kl-ink: light-dark(#242e36, #f4f4f3);
   --kl-muted: light-dark(#626c75, #b6bdc3);
   --kl-divider: light-dark(#dce1e5, #414950);
   --kl-control-edge: light-dark(#798690, #77848f);

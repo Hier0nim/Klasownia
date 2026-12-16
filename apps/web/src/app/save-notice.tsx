@@ -26,15 +26,16 @@ export function SaveNotice() {
   return (
     <>
       <Show when={showSaveNotice()}>
-        <aside class="alert save-notice" aria-label="Nowszy zapis">
+        <aside class="alert save-notice" data-testid="save-notice" aria-label="Nowszy zapis">
           <span role="status">Inna karta zapisała nowsze dane.</span>
-          <Button ref={trigger} variant="text" onClick={load}>
+          <Button data-testid="save-notice-load" ref={trigger} variant="text" onClick={load}>
             Wczytaj nowszy zapis
           </Button>
         </aside>
       </Show>
       <dialog
         ref={dialog}
+        data-testid="save-notice-dialog"
         class="kl-dialog dialog"
         aria-labelledby="newer-save-title"
         onCancel={(event) => {
@@ -56,6 +57,7 @@ export function SaveNotice() {
                 </Button>
                 <Button
                   variant="danger"
+                  data-testid="save-notice-discard"
                   aria-disabled={loading() ? "true" : undefined}
                   onClick={reload}
                 >

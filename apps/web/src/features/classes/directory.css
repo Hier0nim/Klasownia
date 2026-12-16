@@ -1,0 +1,208 @@
+.class-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.class-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 14px;
+  align-items: center;
+  background: var(--kl-panel);
+  border: 1px solid var(--kl-divider);
+  border-radius: var(--kl-radius-panel);
+  padding: 15px 14px 15px 21px;
+}
+.class-row :is(.class-summary, .options-trigger) {
+  scroll-margin-block: 6px;
+}
+.class-summary {
+  text-align: left;
+  border: 0;
+  padding: 0;
+  color: var(--kl-ink);
+  background: transparent;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  min-height: 46px;
+  border-radius: 6px;
+}
+.class-summary strong {
+  display: block;
+  font-size: 1.25rem;
+  font-weight: 720;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.class-summary svg {
+  color: var(--kl-muted);
+  margin-left: 9px;
+  width: 16px;
+  vertical-align: -1px;
+}
+.class-summary span {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.94rem;
+  color: var(--kl-muted);
+  line-height: 1.35;
+}
+.class-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: clamp(350px, 38vw, 418px);
+  gap: 8px;
+}
+.class-tools .kl-button {
+  background: color-mix(in srgb, var(--paint) 34%, var(--kl-panel));
+  border-color: transparent;
+  color: var(--kl-ink);
+  gap: 6px;
+  padding: 0 4px;
+  min-width: 0;
+}
+.class-tools .subject {
+  width: 32px;
+  margin: 0;
+}
+.class-archive h2 {
+  margin: 26px 0 12px;
+  font-size: 1.125rem;
+}
+.class-archive .class-row {
+  padding-block: 10px;
+}
+.class-archive strong {
+  font-size: 1.1rem;
+}
+.class-empty {
+  display: grid;
+  justify-items: center;
+  padding: 32px 16px;
+  text-align: center;
+  gap: 12px;
+}
+.class-empty strong {
+  font-size: 1.3rem;
+}
+.class-empty p {
+  margin: 0;
+  color: var(--kl-muted);
+  max-width: 36ch;
+}
+.class-search {
+  position: relative;
+  display: block;
+  margin-bottom: 14px;
+}
+.class-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  transform: translateY(-50%);
+  color: var(--kl-muted);
+  pointer-events: none;
+}
+.class-search input::placeholder {
+  color: var(--kl-muted);
+  opacity: 1;
+}
+.class-search input.kl-field {
+  width: 100%;
+  border-color: color-mix(in srgb, var(--kl-control-edge) 66%, var(--kl-panel));
+  padding-left: 42px;
+  font-size: 1rem;
+}
+.class-empty .subject {
+  width: clamp(96px, 12vw, 138px);
+  margin-left: -7px;
+}
+.class-empty .kl-button--primary {
+  font-weight: 720;
+}
+.class-preview {
+  display: grid;
+  gap: 7px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.class-preview li {
+  background: var(--kl-canvas);
+  border-radius: 10px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 700px) {
+  dialog.kl-dialog:has(.class-preview) {
+    inline-size: min(43rem, calc(100% - 40px));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .class-directory .kl-button {
+    transition:
+      background 0.16s,
+      transform 0.15s;
+  }
+  .class-directory .kl-button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+@media (hover: hover) {
+  .class-tools .kl-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--paint) 55%, var(--kl-panel));
+    border-color: transparent;
+  }
+  .class-summary:hover strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+@media (max-width: 699px) {
+  .class-preview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .class-empty .subject {
+    width: clamp(63px, 20vw, 95px);
+    margin-left: -4px;
+  }
+  .class-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 16px;
+  }
+  .class-summary {
+    padding-left: 2px;
+  }
+  .class-tools {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+    gap: 6px;
+  }
+  .class-tools .kl-button {
+    font-size: 0.91rem;
+    gap: 3px;
+    min-height: 44px;
+    padding: 0 2px;
+  }
+  .class-tools .subject {
+    width: 27px;
+  }
+  .class-archive .class-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 5px;
+  }
+  .class-archive .kl-button {
+    padding-inline: 9px;
+    font-size: 0.9rem;
+  }
+}
+@media (max-width: 365px) {
+  .class-tools .subject {
+    display: none;
+  }
+}

@@ -16,12 +16,17 @@ import {
 
 export type GameSetting = "courts" | "duration" | "minutes" | "change";
 
+/** The workspace dialog can focus a replacement control after a successful save. */
+type GameDialog = (
+  ...args: [...Parameters<OpenDialog>, scope?: "workspace", options?: { focusAfterSave: string }]
+) => void;
+
 /** Connect the tournament controls to the active saved game.
  * @param active Read the active tournament. @param ui Save and show dialogs.
  */
 export function createGameCommands(
   active: () => Tournament,
-  ui: { commit: () => void; openDialog: OpenDialog; confirm: ConfirmAction },
+  ui: { commit: () => void; openDialog: GameDialog; confirm: ConfirmAction },
 ) {
   /** Apply an action that starts a match on its assigned court.
    * @param index Fixture index. @param court Court number. @param apply Score or clock change.
@@ -73,9 +78,29 @@ export function createGameCommands(
         match.score[side] = Math.min(maxMatchScore, Math.max(0, match.score[side] + delta));
       });
     },
-    /** Finish a match and update the court. @param index Fixture index. @param court Court number. */
+    /** Return true only for immediate completion, not a pending confirmation.
+     * @param index Fixture index. @param court Court number. */
     completeMatch(index: number, court: number) {
-      if (!finishMatch(active(), index, court)) return false;
+      const game = active();
+      const match = game.matches[index];
+      if (match && !match.started) {
+        if (game.stage !== "live" || !canPlayOn(game.matches, index, court)) return false;
+        const teams = `${game.teams[match.a].name} i ${game.teams[match.b].name}`;
+        const outcome = game.score
+          ? "Zapiszesz wynik 0 : 0."
+          : "Mecz zostanie oznaczony jako rozegrany.";
+        ui.openDialog(
+          "Zakończyć nierozpoczęty mecz?",
+          () => <p>{`${teams}. ${outcome}`}</p>,
+          "Zakończ mecz",
+          (_, draft) =>
+            finishMatch(draft.game, index, court) ? "" : "Ten mecz nie jest już dostępny.",
+          "workspace",
+          { focusAfterSave: `#court-clock-${court}, #court-match-picker-${court}` },
+        );
+        return false;
+      }
+      if (!finishMatch(game, index, court)) return false;
       ui.commit();
       return true;
     },
@@ -85,23 +110,42 @@ export function createGameCommands(
       const current = courtLineup(game).find((entry) => entry.court === court);
       const choices = availableMatches(game.matches, court);
       if (game.stage !== "live" || !current || !choices.length) return;
+      const selected = current.index ?? choices[0];
+      let currentChoice: HTMLLabelElement | undefined;
       ui.openDialog(
         "Boisko " + court,
         () => (
-          <Field id="court-match" label="Mecz">
-            <select class="kl-field" id="court-match" name="court-match" autofocus>
-              <For each={choices}>
-                {(index) => {
-                  const { a, b } = game.matches[index];
-                  return (
-                    <option value={index} selected={current.index === index}>
-                      {game.teams[a].name} – {game.teams[b].name}
-                    </option>
-                  );
-                }}
-              </For>
-            </select>
-          </Field>
+          <fieldset class="match-choices" data-testid="court-match-list">
+            <legend>Wybierz mecz</legend>
+            <For each={choices}>
+              {(index) => {
+                const { a, b } = game.matches[index];
+                return (
+                  <label
+                    class="kl-choice"
+                    data-testid="court-match-choice"
+                    ref={(row) => {
+                      if (index === selected) currentChoice = row;
+                    }}
+                  >
+                    <input
+                      type="radio"
+                      name="court-match"
+                      data-testid="court-match"
+                      value={index}
+                      checked={index === selected}
+                      autofocus={index === selected}
+                      required
+                    />
+                    <span>
+                      <span data-testid="match-home-name">{game.teams[a].name}</span> –{" "}
+                      <span data-testid="match-away-name">{game.teams[b].name}</span>
+                    </span>
+                  </label>
+                );
+              }}
+            </For>
+          </fieldset>
         ),
         action,
         (data, draft) =>
@@ -109,19 +153,23 @@ export function createGameCommands(
             ? ""
             : "Ten mecz nie jest już dostępny.",
       );
+      // Phones focus the dialog heading, even when the current pairing is below the fold.
+      currentChoice?.scrollIntoView({ block: "nearest" });
     },
     /** Edit the score of a completed match. @param index Fixture index. */
     correctScore(index: number) {
       const game = active();
       const match = game.matches[index];
+      const [home, away] = match.teams ?? [game.teams[match.a], game.teams[match.b]];
       ui.openDialog(
         "Popraw wynik",
         () => (
           <div class="field-pair">
-            <Field id="home-score" label={game.teams[match.a].name}>
+            <Field id="home-score" label={home.name}>
               <input
                 class="kl-field"
                 id="home-score"
+                data-testid="match-home-score"
                 name="home-score"
                 type="number"
                 value={match.score[0]}
@@ -130,10 +178,11 @@ export function createGameCommands(
                 max={maxMatchScore}
               />
             </Field>
-            <Field id="away-score" label={game.teams[match.b].name}>
+            <Field id="away-score" label={away.name}>
               <input
                 class="kl-field"
                 id="away-score"
+                data-testid="match-away-score"
                 name="away-score"
                 type="number"
                 value={match.score[1]}

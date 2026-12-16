@@ -21,16 +21,26 @@ body:has(dialog[open]) {
   overflow: hidden;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  :is(.top, .page-actions, .app-footer) .kl-button {
+    transition:
+      background 0.16s,
+      transform 0.15s;
+  }
+  :is(.top, .page-actions, .app-footer) .kl-button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
 .top {
-  border-bottom: 1px solid var(--kl-divider);
-  background: var(--kl-panel);
+  background: var(--kl-canvas);
 }
 .top .shell {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  height: 74px;
+  height: 78px;
+  border-bottom: 1px solid var(--kl-divider);
 }
 .top .brand {
   display: inline-flex;
@@ -38,7 +48,7 @@ body:has(dialog[open]) {
   gap: 7px;
   color: var(--kl-ink);
   min-height: 48px;
-  font-size: 1.28rem;
+  font-size: 1.55rem;
   font-weight: 780;
   letter-spacing: -0.05em;
   text-decoration: none;
@@ -59,9 +69,9 @@ body:has(dialog[open]) {
   border-color: transparent;
   background: transparent;
 }
-.top nav a[aria-current],
-.top nav .theme-toggle:hover {
-  background: var(--kl-canvas);
+.top nav a[aria-current] {
+  background: var(--kl-panel);
+  box-shadow: 0 1px 5px #14283714;
 }
 .icon {
   display: inline-block;
@@ -168,6 +178,19 @@ dialog.kl-dialog > .dialog-layout {
   gap: 0;
   max-height: calc(100dvh - 26px);
 }
+dialog.kl-dialog > :is(form, .dialog-layout):has(> .dialog-heading) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.dialog-heading + .dialog-body {
+  min-width: 0;
+  padding-top: 8px;
+}
+@media (max-height: 500px) {
+  .dialog-heading ~ :is(.dialog-actions, .discard-choice) {
+    max-height: 55dvh;
+    overflow: auto;
+  }
+}
 .dialog-body {
   min-height: 0;
   overflow: auto;
@@ -192,16 +215,27 @@ dialog.kl-dialog > .dialog-layout {
   white-space: normal;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 699px) {
   .top .shell {
     height: 62px;
+  }
+  .top .brand {
+    font-size: 1.28rem;
+  }
+  .top .brand svg {
+    width: 30px;
+    height: 30px;
+  }
+  .top nav a.kl-button {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .top .shell {
     gap: 4px;
   }
   .top nav {
     gap: 0;
-  }
-  .top nav .home-link {
-    display: none;
   }
   .top nav .kl-button {
     padding-inline: 8px;
@@ -230,16 +264,6 @@ dialog.kl-dialog > .dialog-layout {
     font-size: 1rem;
   }
 }
-@media (max-width: 350px) {
-  .top .brand {
-    font-size: 1.08rem;
-  }
-  .top .brand svg {
-    width: 29px;
-    height: 29px;
-  }
-}
-
 .options {
   display: inline-flex;
 }
@@ -321,18 +345,6 @@ dialog.kl-dialog > .dialog-layout {
 .back-arrow {
   font-size: 1.15em;
   line-height: 1;
-}
-@media (max-width: 600px) {
-  .top nav .home-link {
-    display: inline-flex;
-  }
-  .top .brand span {
-    display: none;
-  }
-  .top .brand {
-    min-width: 44px;
-    justify-content: center;
-  }
 }
 
 .kl-button--text:not(a) {

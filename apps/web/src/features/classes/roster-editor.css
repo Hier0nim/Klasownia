@@ -1,0 +1,275 @@
+@media (min-width: 601px) {
+  dialog.kl-dialog:has(.roll-editor) {
+    inline-size: min(49rem, calc(100% - 32px));
+  }
+  dialog.kl-dialog:has(.roll-editor .pupil-row:nth-of-type(13)) {
+    inline-size: min(58rem, calc(100% - 32px));
+  }
+}
+.dialog .dialog-body:has(.roll-editor) {
+  display: block;
+  min-width: 0;
+  scroll-padding-top: 68px;
+}
+.roll-editor,
+.roll-tools,
+.roll-entry,
+.roll-class,
+.roll-grid {
+  min-width: 0;
+}
+.roll-editor {
+  container-type: inline-size;
+}
+.roll-tools {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.roll-class {
+  flex: 1 1 190px;
+}
+.roll-entry {
+  flex: 2 1 332px;
+}
+.roll-input {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.roll-editor .kl-field:where(:not([aria-invalid="true"])) {
+  border-color: color-mix(in srgb, var(--kl-control-edge) 66%, var(--kl-panel));
+}
+.roll-input .kl-field,
+.roll-class .kl-field {
+  min-width: 0;
+  height: 48px;
+  line-height: 24px;
+  padding: 11px 12px;
+  font-size: 1rem;
+}
+.roll-input textarea.kl-field {
+  min-block-size: 48px;
+  flex: 1;
+  resize: none;
+  white-space: pre;
+  overflow: auto;
+}
+.roll-input button.kl-button {
+  flex: none;
+  padding-inline: 14px;
+  gap: 5px;
+}
+.roll-editor .kl-hint {
+  margin: var(--kl-space-8) 0;
+}
+.roll-editor > .kl-hint:first-child {
+  margin: 0 0 12px;
+}
+.roll-head,
+.roll-head strong,
+.roll-find,
+.pupil-row,
+.roll-remove,
+.pupil-index,
+.roll-head strong span {
+  display: flex;
+  align-items: center;
+}
+.roll-head {
+  position: sticky;
+  top: -8px;
+  background: var(--kl-raised);
+  z-index: 1;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+  padding: 5px 0 8px;
+  min-height: 54px;
+}
+.roll-head strong {
+  gap: 7px;
+  letter-spacing: -0.02em;
+}
+.roll-head strong span {
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--kl-action) 35%, var(--kl-raised));
+  font-size: 0.875rem;
+  border-radius: 9px;
+}
+.roll-find {
+  gap: 6px;
+  border: 1px solid var(--kl-divider);
+  border-radius: 11px;
+  max-width: 56%;
+  padding: 0 9px;
+  color: var(--kl-muted);
+}
+.roll-find svg {
+  flex: none;
+}
+.roll-find input,
+.pupil-row input[type="text"] {
+  min-width: 0;
+  flex: 1;
+  max-width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--kl-ink);
+  font: inherit;
+  padding: 0;
+  height: 44px;
+  text-overflow: ellipsis;
+}
+.roll-find input {
+  height: 42px;
+  width: 10rem;
+}
+.roll-find:focus-within,
+.pupil-row:focus-within {
+  outline: 2px solid var(--kl-focus);
+  outline-offset: -2px;
+  background: var(--kl-panel);
+}
+.roll-grid {
+  display: grid;
+  align-content: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 246px), 1fr));
+  gap: 7px 12px;
+}
+.pupil-row {
+  min-width: 0;
+  gap: 9px;
+  background: var(--kl-canvas);
+  border: 1px solid var(--kl-divider);
+  border-radius: 12px;
+  padding-left: 9px;
+}
+.pupil-index {
+  justify-content: center;
+  min-width: 24px;
+  font-size: 0.81rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--kl-muted);
+  font-weight: 570;
+}
+.pupil-row input[type="text"] {
+  font-weight: 530;
+}
+.pupil-row input[type="text"]:focus {
+  box-shadow: none;
+  outline: none;
+}
+.pupil-row[data-removed="true"] input {
+  text-decoration: line-through;
+  color: var(--kl-muted);
+}
+.roll-remove,
+.roll-clear {
+  cursor: pointer;
+  background: transparent;
+  color: var(--kl-muted);
+  font: inherit;
+  border: 0;
+  min-height: var(--kl-target-compact);
+}
+.roll-remove {
+  min-width: var(--kl-target-compact);
+  justify-content: center;
+  border-radius: 11px;
+  padding: 0 9px;
+  font-size: 0.9rem;
+}
+.pupil-row[data-removed="true"] .roll-remove,
+.roll-clear {
+  color: var(--kl-ink);
+  font-weight: 650;
+}
+.pupil-row[data-repeat="true"] .pupil-index {
+  background: var(--kl-action);
+  color: var(--kl-ink-on-paint);
+  border-radius: 7px;
+  min-height: 24px;
+}
+.roll-status {
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kl-dialog:has(.roll-editor) .kl-button {
+    transition:
+      background 0.16s,
+      transform 0.15s;
+  }
+  .kl-dialog:has(.roll-editor) .kl-button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+@media (hover: hover) {
+  .roll-remove:hover {
+    color: var(--kl-danger-fill);
+    background: var(--kl-panel);
+  }
+  .pupil-row:hover {
+    border-color: var(--kl-control-edge);
+  }
+}
+@media (max-width: 600px) {
+  dialog.kl-dialog:has(.roll-editor .pupil-row:nth-of-type(6)) {
+    inset: 0;
+    block-size: 100dvh;
+    max-block-size: 100dvh;
+    inline-size: 100%;
+    border: none;
+    border-radius: 0;
+    padding-top: env(safe-area-inset-top);
+  }
+  dialog.kl-dialog:has(.roll-editor .pupil-row:nth-of-type(6)) > form {
+    block-size: 100%;
+    max-block-size: 100%;
+  }
+  .roll-input button.kl-button {
+    padding-inline: 10px;
+  }
+  .roll-tools {
+    gap: 10px;
+  }
+  .roll-grid {
+    gap: 6px;
+  }
+}
+@container (max-width:310px) {
+  .roll-input button svg {
+    display: none;
+  }
+  .roll-input .kl-field {
+    padding-inline: 7px;
+  }
+}
+
+.roll-editor[data-filtered="true"] .roll-grid {
+  min-height: min(
+    calc(100dvh - 310px),
+    calc(round(up, var(--pupil-total) / var(--cols, 1), 1) * 53px - 7px)
+  );
+}
+@container (min-width:504px) {
+  .roll-grid {
+    --cols: 2;
+  }
+}
+@container (min-width:762px) {
+  .roll-grid {
+    --cols: 3;
+  }
+}
+
+@media (max-width: 600px) {
+  .roll-editor[data-filtered="true"] .roll-grid {
+    min-height: 0;
+  }
+}

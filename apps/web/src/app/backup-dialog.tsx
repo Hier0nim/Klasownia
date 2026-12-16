@@ -2,6 +2,7 @@ import { createSignal, flush } from "solid-js";
 import { Button, DialogFrame } from "../ui/controls.tsx";
 import { requireId } from "../ui/dom.ts";
 import { parseBackup, type ParsedBackup } from "./backup.ts";
+import { focusNavigation } from "./navigation.ts";
 import { persistence } from "./browser-storage.ts";
 
 /** Download JSON or the original bytes of a damaged save. */
@@ -15,7 +16,7 @@ function download(contents: string, prefix: string) {
 }
 
 /** Offer a backup or restore. The Ocenomat editor can block restore while it has unsaved work. */
-export function BackupControl(props: {
+export function createBackupDialog(props: {
   damaged: string | null;
   ocenomat: () => { isDirty: () => boolean; isSaving: () => boolean };
 }) {
@@ -24,11 +25,12 @@ export function BackupControl(props: {
   const [message, setMessage] = createSignal("");
   const [dirty, setDirty] = createSignal(false);
   const [restoring, setRestoring] = createSignal(false);
-  let dialog!: HTMLDialogElement, fileField!: HTMLInputElement, trigger!: HTMLButtonElement;
+  let dialog!: HTMLDialogElement, fileField!: HTMLInputElement, trigger!: HTMLElement;
   let revision = 0;
 
   /** Refresh backup scope whenever the teacher opens the dialog. */
-  function open() {
+  function open(opener: HTMLElement) {
+    trigger = opener;
     setBackup(null);
     setMessage("");
     setDirty(props.ocenomat().isDirty() || props.ocenomat().isSaving());
@@ -111,27 +113,20 @@ export function BackupControl(props: {
     return `Ta kopia zastąpi klasy, aktywności i zestawy Ocenomatu. Klasy: ${selected.workspace.classes.length}. Zestawy: ${sets}. Motyw się nie zmieni.`;
   }
 
-  return (
-    <>
-      <button
-        class="backup-link kl-focus"
-        type="button"
-        ref={trigger}
-        onClick={open}
-        aria-haspopup="dialog"
-      >
-        Kopia zapasowa
-      </button>
+  return {
+    open,
+    Dialog: () => (
       <dialog
         ref={dialog}
         class="kl-dialog dialog"
         aria-labelledby="backup-heading"
+        data-testid="backup-dialog"
         onCancel={(event) => {
           if (restoring()) event.preventDefault();
         }}
         onClose={() => {
           revision++;
-          trigger.focus();
+          focusNavigation(trigger, "backup");
         }}
       >
         <div class="dialog-layout">
@@ -140,20 +135,34 @@ export function BackupControl(props: {
             title={backup() ? "Wczytać kopię?" : "Kopia zapasowa"}
             actions={
               <>
-                <Button variant="text" disabled={restoring()} onClick={() => dialog.close()}>
+                <Button
+                  variant="text"
+                  disabled={restoring()}
+                  data-testid="backup-close"
+                  onClick={() => dialog.close()}
+                >
                   {backup() ? "Anuluj" : "Zamknij"}
                 </Button>
                 {backup() ? (
-                  <Button variant="primary" disabled={restoring()} onClick={restore}>
+                  <Button
+                    variant="primary"
+                    disabled={restoring()}
+                    data-testid="backup-restore"
+                    onClick={restore}
+                  >
                     Wczytaj kopię
                   </Button>
                 ) : (
                   <>
-                    <Button disabled={dirty()} onClick={() => fileField.click()}>
+                    <Button
+                      disabled={dirty()}
+                      data-testid="backup-choose-file"
+                      onClick={() => fileField.click()}
+                    >
                       Wybierz plik kopii
                     </Button>
                     {!needsRecovery && (
-                      <Button variant="primary" onClick={exportFile}>
+                      <Button variant="primary" onClick={exportFile} data-testid="backup-download">
                         Pobierz kopię
                       </Button>
                     )}
@@ -175,6 +184,7 @@ export function BackupControl(props: {
                   Nie można odczytać zapisu. Pobierz oryginał, a potem wczytaj pełną kopię Klasowni.
                 </p>
                 <Button
+                  data-testid="backup-download-damaged"
                   onClick={() => {
                     if (props.damaged !== null) download(props.damaged, "klasownia-odzyskiwanie");
                   }}
@@ -183,7 +193,7 @@ export function BackupControl(props: {
                 </Button>
               </>
             )}
-            <p role="status" hidden={!message()}>
+            <p role="status" data-testid="backup-status" hidden={!message()}>
               {message()}
             </p>
             <input
@@ -196,6 +206,6 @@ export function BackupControl(props: {
           </DialogFrame>
         </div>
       </dialog>
-    </>
-  );
+    ),
+  };
 }

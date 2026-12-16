@@ -21,24 +21,34 @@ function roundRobin(teamCount: number) {
 export function makeSchedule(game: Tournament): Fixture[] {
   const teams = game.teams.length;
   if (teams < 2) return [];
-  const rounds = roundRobin(teams);
-  const availableSlots = Math.floor((game.duration + game.change) / (game.minutes + game.change));
+  // A single match uses its own clock, not the tournament budget.
+  const availableSlots =
+    teams === 2 ? 1 : Math.floor((game.duration + game.change) / (game.minutes + game.change));
   if (!availableSlots) return [];
   const maxPerSlot = Math.min(game.courts, Math.floor(teams / 2));
-  const pairs = rounds.flat();
+  const pairs = roundRobin(teams).flat();
   const matches: Fixture[] = [];
   const played = Array<number>(teams).fill(0);
   let previous = new Set<number>();
   for (let round = 0; round < availableSlots && pairs.length; round++) {
     const current = new Set<number>();
     for (let court = 1; court <= maxPerSlot; court++) {
-      const eligible = pairs.filter((pair) => !pair.some((team) => current.has(team)));
-      if (!eligible.length) break;
-      const pairWeight = (pair: number[]) =>
-        pair.reduce((total, team) => total + played[team] * 8 + Number(previous.has(team)), 0);
-      eligible.sort((first, second) => pairWeight(first) - pairWeight(second));
-      const [pair] = pairs.splice(pairs.indexOf(eligible[0]), 1);
-      const [a, b] = pair;
+      // Keep round-robin order for ties without sorting all remaining pairs per court.
+      let best = -1;
+      let bestWeight = Infinity;
+      for (let index = 0; index < pairs.length; index++) {
+        const [a, b] = pairs[index];
+        if (current.has(a) || current.has(b)) continue;
+        const weight =
+          (played[a] + played[b]) * 8 + Number(previous.has(a)) + Number(previous.has(b));
+        if (weight < bestWeight) {
+          best = index;
+          bestWeight = weight;
+          if (!weight) break;
+        }
+      }
+      if (best < 0) break;
+      const [[a, b]] = pairs.splice(best, 1);
       played[a]++;
       played[b]++;
       current.add(a);
@@ -56,8 +66,56 @@ export function makeSchedule(game: Tournament): Fixture[] {
     }
     previous = current;
   }
+  balanceSchedule(matches, played);
   return matches;
 }
+
+/** Balance only newly generated fixtures without moving their slots or courts.
+ * @param matches Fresh plan. @param played Appearance counts by team index.
+ */
+function balanceSchedule(matches: Fixture[], played: number[]) {
+  while (true) {
+    const high = played.indexOf(Math.max(...played));
+    const low = played.indexOf(Math.min(...played));
+    if (played[high] - played[low] < 2) return;
+
+    // Swap linked fixtures together to avoid double bookings and repeat opponents.
+    // Each fixture has at most one neighbour by slot and one by opponent. Both
+    // alternate high and low, so a chain with a surplus transfers exactly one game.
+    const involved = (team: number) => team === high || team === low;
+    const remaining = new Set(
+      matches.flatMap((match) => {
+        if (involved(match.a) === involved(match.b)) return [];
+        const side = involved(match.a) ? "a" : "b";
+        const opponent = side === "a" ? match.b : match.a;
+        return [{ match, side, opponent } as const];
+      }),
+    );
+    let transferred = false;
+    for (const first of remaining) {
+      const chain = [first];
+      remaining.delete(first);
+      let surplus = 0;
+      for (const link of chain) {
+        surplus += link.match[link.side] === high ? 1 : -1;
+        for (const next of remaining) {
+          if (link.match.slot === next.match.slot || link.opponent === next.opponent) {
+            remaining.delete(next);
+            chain.push(next);
+          }
+        }
+      }
+      if (surplus !== 1) continue;
+      for (const { match, side } of chain) match[side] = match[side] === high ? low : high;
+      played[high]--;
+      played[low]++;
+      transferred = true;
+      break;
+    }
+    if (!transferred) return;
+  }
+}
+
 /** Show games per team and planned minutes, including breaks between time slots. */
 export function scheduleSummary(schedule: Fixture[], game: Tournament) {
   const counts = game.teams.map(
