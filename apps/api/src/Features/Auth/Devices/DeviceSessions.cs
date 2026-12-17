@@ -18,6 +18,9 @@ internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns
     /// <summary>Available only after cookie validation on an authorized request.</summary>
     public DeviceSession Current { get; private set; } = null!;
 
+    /// <summary>Until the first upload, a satellite cannot replace the origin or grant itself a new login.</summary>
+    public bool WaitingForUpload { get; private set; }
+
     /// <summary>Return a refusal without committing, or null after issuing and committing the session.</summary>
     public async Task<IResult?> TryBrowserSignInAsync(HttpContext context, DeviceSession device,
         IDbContextTransaction transaction, CancellationToken cancellationToken)
@@ -87,11 +90,14 @@ internal sealed class DeviceSessions(KlasowniaDbContext db, IMemoryCache signIns
         var identifier = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
         if (Guid.TryParse(identifier, out var id))
         {
-            var session = await db.DeviceSessions.AsNoTracking().SingleOrDefaultAsync(d =>
-                d.Id == id && db.Workspaces.Any(w => w.Id == d.WorkspaceId), context.HttpContext.RequestAborted);
+            var session = await (from device in db.DeviceSessions.AsNoTracking()
+                                 join workspace in db.Workspaces on device.WorkspaceId equals workspace.Id
+                                 where device.Id == id
+                                 select new { Device = device, workspace.Cursor }).SingleOrDefaultAsync(context.HttpContext.RequestAborted);
             if (session is not null)
             {
-                Current = session;
+                Current = session.Device;
+                WaitingForUpload = Current.IsPaired && session.Cursor == 0;
                 return;
             }
         }

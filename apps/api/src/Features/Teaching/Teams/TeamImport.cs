@@ -6,9 +6,12 @@ namespace Klasownia.Api.Teaching.Teams;
 
 internal sealed class TeamImport(ImportRows rows)
 {
+    internal static void CheckSettings(string mode, int count, int size) =>
+        Require(mode is "count" or "size" && count is >= 1 and <= 40 && size is >= 1 and <= 60);
+
     internal void ImportDivision(Lesson lesson, Groups groups, LessonImport.LessonIds? ids)
     {
-        Require(groups.Mode is "count" or "size" && groups.Count is >= 1 and <= 40 && groups.Size is >= 1 and <= 60);
+        CheckSettings(groups.Mode, groups.Count, groups.Size);
         var division = new Division
         {
             WorkspaceId = rows.WorkspaceId,

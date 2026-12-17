@@ -7,6 +7,7 @@ using Klasownia.Api.Classes;
 using Klasownia.Api.Tests.Support;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,6 +25,74 @@ public sealed class EmailTests : IAsyncDisposable
     private const string EmailRequest = "/api/auth/email/request";
     private const string EmailVerify = "/api/auth/email/verify";
     private const string Email = "teacher@example.invalid";
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DevenvNeverContactsBrevoEvenWithCredentialsAsync(bool pickupExists)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await using var factory = _app.Factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Devenv");
+                builder.UseSetting("MailPickupPath", pickupExists ? directory.FullName : Path.Combine(directory.FullName, "missing"));
+            });
+            using var client = _app.Client(factory: factory);
+            using var response = await EmailPostAsync(client, EmailRequest, new { email = Email, purpose = "sign-in" });
+            Assert.Empty(_app.Factory.Mail.Messages);
+            if (!pickupExists)
+            {
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+                return;
+            }
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+            var file = Assert.Single(directory.GetFiles("*.txt"));
+            var lines = await File.ReadAllLinesAsync(file.FullName, Token);
+            Assert.Equal($"To: {Email}", lines[0]);
+            Assert.Equal("Purpose: sign-in", lines[1]);
+            var code = lines[2]["Code: ".Length..];
+            await VerifyAsync(client, new EmailCode(result.GetProperty("id").GetGuid(), code));
+            _app.AssertNotLogged(Email, code);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task OnlySignInAcceptsADeviceNameAndTheHeadReportsLinkStatusAsync()
+    {
+        using var browser = _app.Client();
+        var challenge = await RequestCodeAsync(browser);
+        foreach (var deviceName in new[] { new string('a', 49), "name\n" })
+        {
+            using var invalid = await EmailPostAsync(browser, EmailVerify, new { challenge.Id, challenge.Code, deviceName });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        const string name = "Private device label";
+        using var signedIn = await EmailPostAsync(browser, EmailVerify,
+            new { challenge.Id, challenge.Code, deviceName = $"  {name}  " });
+        Assert.Equal(HttpStatusCode.NoContent, signedIn.StatusCode);
+        Assert.Equal(name, Assert.Single(await ListAsync(browser)).Name);
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var session = await db.DeviceSessions.SingleAsync(Token);
+        Assert.NotNull(session.ProtectedName);
+        Assert.DoesNotContain(name, session.ProtectedName);
+        var head = await browser.GetFromJsonAsync<JsonElement>(SyncRequests.SyncPath, Token);
+        Assert.True(head.GetProperty("emailLinked").GetBoolean());
+        Assert.DoesNotContain(Email, head.GetRawText());
+        var link = await RequestCodeAsync(browser, Email, "link");
+        using var denied = await EmailPostAsync(browser, EmailVerify, new { link.Id, link.Code, deviceName = "rename" });
+        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        await VerifyAsync(browser, link);
+        Assert.Equal(name, Assert.Single(await ListAsync(browser)).Name);
+        _app.AssertNotLogged(name);
+    }
 
     [Fact]
     public async Task VerifiedEmailOpensOneWorkspaceAcrossKeyRotationRestartAndLogoutAsync()
@@ -363,13 +432,21 @@ public sealed class EmailTests : IAsyncDisposable
         for (var i = 0; i < 3; i++)
         {
             await RequestCodeAsync(client);
+            _app.Clock.Now = _app.Clock.Now.AddSeconds(10.25);
         }
         using var another = _app.Client();
         using var blocked = await EmailPostAsync(another, EmailRequest, new { email = Email.ToUpperInvariant(), purpose = "sign-in" });
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        var error = await blocked.Content.ReadFromJsonAsync<JsonElement>(Token);
+        Assert.Single(error.EnumerateObject());
+        Assert.Equal("emailDeliveryLimited", error.GetProperty("code").GetString());
+        Assert.Equal(TimeSpan.FromSeconds(570), blocked.Headers.RetryAfter?.Delta);
+        Assert.Contains("Retry-After", blocked.Headers.GetValues("Access-Control-Expose-Headers"));
         await RequestCodeAsync(another, "another@example.invalid");
         using var limited = await EmailPostAsync(client, EmailRequest, new { email = "third@example.invalid", purpose = "sign-in" });
         Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Empty(await limited.Content.ReadAsStringAsync(Token));
+        Assert.InRange(limited.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0, 1, 120);
         Assert.Equal(4, _app.Factory.Mail.Messages.Count);
     }
 

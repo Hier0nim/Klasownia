@@ -21,6 +21,10 @@ internal static class RecoveryEndpoints
         KlasowniaDbContext db, CancellationToken cancellationToken)
     {
         context.Response.Headers.CacheControl = "no-store";
+        if (sessions.WaitingForUpload)
+        {
+            return Results.Conflict();
+        }
         var file = Encoding.ASCII.GetBytes(Prefix + RandomNumberGenerator.GetHexString(SecretDigits));
         var hash = SHA256.HashData(file);
         var current = sessions.Current;
@@ -28,7 +32,7 @@ internal static class RecoveryEndpoints
         var updated = await db.Workspaces.Where(w => w.Id == current.WorkspaceId &&
             db.DeviceSessions.Any(d => d.WorkspaceId == w.Id && d.Id == current.Id))
             .ExecuteUpdateAsync(setters => setters.SetProperty(w => w.RecoveryKeyHash, hash), cancellationToken);
-        return updated == 1 ? Results.File(file, ContentType, "klasownia.klucz") : Results.Unauthorized();
+        return updated == 1 ? Results.File(file, ContentType, "klasownia.key") : Results.Unauthorized();
     }
 
     private static async Task<IResult> UseAsync(HttpContext context, DeviceSessions sessions,

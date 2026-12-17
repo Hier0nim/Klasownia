@@ -30,7 +30,7 @@ public sealed class DatabaseStartupTests : IDisposable
     {
         await StartAndCheckHealthAsync();
         Assert.Equal("wal", Execute("PRAGMA journal_mode;"));
-        Assert.Equal(1L, Execute("""
+        Assert.Equal(3L, Execute("""
             SELECT COUNT(*) FROM __EFMigrationsHistory;
             """));
         Assert.Equal(0L, Execute("SELECT COUNT(*) FROM sqlite_schema WHERE name = 'Documents';"));
@@ -52,6 +52,33 @@ public sealed class DatabaseStartupTests : IDisposable
             Assert.Equal(before, Execute(query));
             Assert.Equal("wal", Execute("PRAGMA journal_mode;"));
         }
+    }
+
+    [Fact]
+    public async Task UpgradeKeepsExistingSessionsAndInvalidatesLegacyInvitationsAsync()
+    {
+        var options = new DbContextOptionsBuilder<KlasowniaDbContext>().UseSqlite(ConnectionString).Options;
+        await using (var db = new KlasowniaDbContext(options, new EphemeralDataProtectionProvider()))
+        {
+            await db.Database.MigrateAsync("20261217124753_Initial", TestContext.Current.CancellationToken);
+        }
+        Execute("""
+            INSERT INTO Workspaces (Id, Generation, Cursor, MinimumCursor, CreatedAt)
+                VALUES ('F721206A-AEB7-4E16-A4FB-472CA3241FA3', 7, 0, 0, '2026-01-01 12:00:00+00:00');
+            INSERT INTO DeviceSessions (Id, WorkspaceId, CreatedAt)
+                SELECT 'DEF65E24-7FAF-45DB-B5E2-BE425AF62297', Id, CreatedAt FROM Workspaces;
+            INSERT INTO Pairings (Id, CodeHash, RequesterHash, ExpiresUtc, ApprovedById)
+                SELECT '790CE462-CB50-432E-A8DC-8D76C8977F9D', randomblob(32), randomblob(32), '2030-01-01', Id
+                FROM DeviceSessions;
+            """);
+        const string query = """
+            SELECT w.Id || w.Generation || d.Id || d.CreatedAt
+            FROM Workspaces w JOIN DeviceSessions d ON d.WorkspaceId = w.Id
+            """;
+        var before = Assert.IsType<string>(Execute(query));
+        await StartAndCheckHealthAsync();
+        Assert.Equal(before, Execute(query + " WHERE d.ProtectedName IS NULL AND d.IsPaired = 0;"));
+        Assert.Equal(0L, Execute("SELECT COUNT(*) FROM Pairings;"));
     }
 
     [Fact]

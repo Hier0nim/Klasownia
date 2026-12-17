@@ -235,16 +235,17 @@ public sealed class FullSetTests : IAsyncDisposable
     {
         var id = await _app.CreateWorkspaceAsync();
         using var client = await _app.SyncClientAsync(id);
+        var device = await DeviceIdAsync(client);
         if (route == Restore)
         {
-            await SyncJsonAsync(client.PostAsJsonAsync(Transfer(Upload, await DeviceIdAsync(client)), TeachingData(id, classes: 1), Token));
+            await SyncJsonAsync(client.PostAsJsonAsync(Transfer(Upload, device), TeachingData(id, classes: 1), Token));
         }
-        var before = await SyncJsonAsync(client.GetAsync(TeachingQuery(id, await DeviceIdAsync(client)), Token));
+        var before = await SyncJsonAsync(client.GetAsync(TeachingQuery(id, device), Token));
         var set = TeachingData(id, before.GetProperty("cursor").GetInt64());
         var docs = set.Documents;
         Row[] Library(int count, string locker, string? implicitTool = null)
         {
-            var ids = Enumerable.Range(1, count).Select(i => i.ToString()).ToArray();
+            var ids = new[] { locker }.Concat(Enumerable.Range(1, count - 1).Select(i => i.ToString())).ToArray();
             var activities = new[] { "losik", "sklady", "gramy" }.Where(tool => tool != implicitTool)
                 .ToDictionary(tool => tool, _ => new { active = "initial", saved = Array.Empty<string>() });
             var index = JsonSerializer.Serialize(new
@@ -260,26 +261,34 @@ public sealed class FullSetTests : IAsyncDisposable
             [
                 new("index", index), docs[1],
                 .. docs[2..].Select(d => d with { Contents = d.Contents.Replace("\"name\":\"\"", "\"name\":\"Named\"") }),
-                new($"locker:{locker}", """{"roundId":"r","rosterKey":"g","students":[],"mode":"single","drawn":[],"queue":[],"served":[],"current":""}"""),
-                .. ids.Select(key => new Row($"cabinet:{key}", $$"""{"id":"{{key}}","name":"A","color":0,"tasks":[],"round":null}""")),
+                new($"locker:{locker}", $$"""{"roundId":"box-{{locker}}","rosterKey":"g","students":[],"mode":"single","drawn":[],"queue":[],"served":[],"current":""}"""),
+                .. ids.Select(key => new Row($"cabinet:{key}", JsonSerializer.Serialize(new
+                {
+                    id = key,
+                    name = "A",
+                    color = 0,
+                    tasks = new[] { new { id = $"task-{key}", title = "Task", url = "https://example.org/" } },
+                    round = new { number = 1, boxes = new[] { new { id = $"box-{key}", taskId = $"task-{key}", opened = false } } },
+                }))),
             ];
         }
+        // Each case changes one condition of the control sent below with the same mutation ID.
         foreach (var invalid in new[]
         {
-            Library(31, "ok"), Library(1, "constructor"), Library(1, "prototype"), Library(1, "__proto__"),
-            Library(1, "ok", "losik"), Library(1, "ok", "sklady"), Library(1, "ok", "gramy"),
+            Library(31, "ok"), Library(30, "constructor"), Library(30, "prototype"), Library(30, "__proto__"),
+            Library(30, "ok", "losik"), Library(30, "ok", "sklady"), Library(30, "ok", "gramy"),
         })
         {
-            using var response = await client.PostAsJsonAsync(Transfer(route, await DeviceIdAsync(client)), set with { Documents = invalid }, Token);
+            using var response = await client.PostAsJsonAsync(Transfer(route, device), set with { Documents = invalid }, Token);
             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var after = await SyncJsonAsync(client.GetAsync(TeachingQuery(id, device), Token));
+            Assert.Equal(before.GetRawText(), after.GetRawText());
         }
-        var after = await SyncJsonAsync(client.GetAsync(TeachingQuery(id, await DeviceIdAsync(client)), Token));
-        Assert.Equal(before.GetRawText(), after.GetRawText());
         await using var scope = _app.Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
         Assert.False(await db.MutationReceipts.AnyAsync(r => r.MutationId == set.MutationId, Token));
-        var valid = set with { Documents = MixedSave(id).Documents };
-        var saved = await SyncJsonAsync(client.PostAsJsonAsync(Transfer(route, await DeviceIdAsync(client)), valid, Token));
+        var corrected = set with { Documents = Library(30, "ok") };
+        var saved = await SyncJsonAsync(client.PostAsJsonAsync(Transfer(route, device), corrected, Token));
         Assert.Equal(set.BaseCursor + 1, saved.GetProperty("cursor").GetInt64());
         Assert.Equal(route == Restore ? 1 : 0, saved.GetProperty("generation").GetInt64());
     }

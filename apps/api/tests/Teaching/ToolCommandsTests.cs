@@ -18,6 +18,30 @@ public sealed class ToolCommandsTests : IAsyncDisposable
     public ValueTask DisposeAsync() => _app.DisposeAsync();
 
     [Fact]
+    public async Task DivisionSettingsCheckOnlyTheDivisionAndLeaveTeamsAndPinsIntactAsync()
+    {
+        var (id, device, signed) = await _app.StartTeachingAsync();
+        using var client = signed;
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var before = await ReadSnapshotAsync(db);
+        var division = before.Divisions.First();
+        var request = new TeachingRequest(id, device, Guid.NewGuid(), 0, 1, division.Revision,
+            new { division.Key.LessonId, mode = "size", count = 3, size = 5 });
+        const string path = "sklady/settings";
+        await SyncJsonAsync(SendTeachingAsync(client, path, request));
+        await SyncJsonAsync(SendTeachingAsync(client, path, request with { MutationId = Guid.NewGuid() }), HttpStatusCode.Conflict);
+        var after = await ReadSnapshotAsync(db);
+        var changed = Assert.Single(after.Divisions, row => row.Revision == 2);
+        Assert.Equal(division.Key, changed.Key);
+        Assert.Equal("size", changed.Value!.Mode);
+        Assert.Equal(3, changed.Value.Count);
+        Assert.Equal(5, changed.Value.Size);
+        Assert.All(after.Teams, row => Assert.Equal(1, row.Revision));
+        Assert.All(after.Pins, row => Assert.Equal(1, row.Revision));
+    }
+
+    [Fact]
     public async Task TeachingMixedCommandsKeepIndependentMatchesCopiesRoundsAsync()
     {
         var (id, device, signed) = await _app.StartTeachingAsync();

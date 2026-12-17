@@ -33,18 +33,18 @@ public sealed class DeviceLimitTests : IAsyncDisposable
         using var teacher = _app.Client(await _app.IssueAsync(id), factory: factory);
         using var first = _app.Client(factory: factory);
         using var second = _app.Client(factory: factory);
-        var a = await ReviewAsync(teacher, await StartAsync(first));
-        var b = await ReviewAsync(teacher, await StartAsync(second));
-        await PostAsync(teacher, "approve", new { a.ReviewToken });
-        await PostAsync(teacher, "approve", new { b.ReviewToken });
-        var results = await Task.WhenAll(PairAsync(first, "complete", new { a.Id }),
-            PairAsync(second, "complete", new { b.Id }));
+        var a = await RequestAsync(teacher, first);
+        var b = await RequestAsync(teacher, second);
+        await PostAsync(teacher, "approve", a.Body);
+        await PostAsync(teacher, "approve", b.Body);
+        var results = await Task.WhenAll(PairAsync(first, "complete", new { a.RequestId }),
+            PairAsync(second, "complete", new { b.RequestId }));
         using var winner = Assert.Single(results, r => r.StatusCode == HttpStatusCode.NoContent);
         using var loser = Assert.Single(results, r => r.StatusCode == HttpStatusCode.Conflict);
         await AssertDeviceLimitAsync(loser, 2);
         using var third = _app.Client(factory: factory);
-        var c = await ReviewAsync(teacher, await StartAsync(third));
-        using var denied = await PairAsync(teacher, "approve", new { c.ReviewToken });
+        var c = await RequestAsync(teacher, third);
+        using var denied = await PairAsync(teacher, "approve", c.Body);
         await AssertDeviceLimitAsync(denied, 2);
 
         var paired = Assert.Single(await ListAsync(teacher), device => !device.IsCurrent);
@@ -52,7 +52,7 @@ public sealed class DeviceLimitTests : IAsyncDisposable
         using var revoke = await teacher.DeleteAsync($"{Devices}/{paired.Id}", Token);
         Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
         var (browser, review) = loser == results[0] ? (first, a) : (second, b);
-        await PostAsync(browser, "complete", new { review.Id });
+        await PostAsync(browser, "complete", new { review.RequestId });
         Assert.Equal(2, (await ListAsync(teacher)).Length);
     }
 }

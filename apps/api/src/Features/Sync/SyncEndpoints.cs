@@ -32,6 +32,8 @@ internal static class SyncEndpoints
             workspace.Generation,
             workspace.Cursor,
             workspace.MinimumCursor,
+            EmailLinked = workspace.EmailHash is not null,
+            CanInitialUpload = workspace.Cursor == 0 && workspace.Generation == 0 && !sessions.Current.IsPaired,
         });
     }
 }

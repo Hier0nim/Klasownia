@@ -27,6 +27,12 @@ namespace Klasownia.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("IsPaired")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProtectedName")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
@@ -100,8 +106,29 @@ namespace Klasownia.Api.Migrations
                     b.Property<DateTime>("ExpiresUtc")
                         .HasColumnType("TEXT");
 
-                    b.Property<byte[]>("RequesterHash")
+                    b.Property<string>("OriginBrowser")
                         .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("OriginSessionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("OriginWorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedComparison")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProtectedName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequesterBrowser")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("RequesterHash")
                         .HasColumnType("BLOB");
 
                     b.HasKey("Id");
@@ -109,6 +136,11 @@ namespace Klasownia.Api.Migrations
                     b.HasIndex("ApprovedById");
 
                     b.HasIndex("CodeHash")
+                        .IsUnique();
+
+                    b.HasIndex("OriginSessionId");
+
+                    b.HasIndex("RequestId")
                         .IsUnique();
 
                     b.HasIndex("RequesterHash")
@@ -1408,6 +1440,11 @@ namespace Klasownia.Api.Migrations
                     b.HasOne("Klasownia.Api.Auth.DeviceSession", "ApprovedBy")
                         .WithMany()
                         .HasForeignKey("ApprovedById")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.HasOne("Klasownia.Api.Auth.DeviceSession", null)
+                        .WithMany()
+                        .HasForeignKey("OriginSessionId")
                         .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("ApprovedBy");

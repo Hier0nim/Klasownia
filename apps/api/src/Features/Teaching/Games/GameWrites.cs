@@ -1,4 +1,6 @@
 using Klasownia.Api.Sync;
+using Klasownia.Api.Teaching.Lessons;
+using Klasownia.Api.Teaching.Teams;
 using Klasownia.Api.Teaching.Transfer;
 using Microsoft.EntityFrameworkCore;
 using static Klasownia.Api.Teaching.TeachingWrite;
@@ -8,9 +10,27 @@ namespace Klasownia.Api.Teaching.Games;
 
 internal static class GameWrites
 {
+    internal sealed record QuickTeam(Guid TeamId, string Name, long Color);
+    internal sealed record QuickMatch(Guid LessonId, Guid ScheduleId, QuickTeam[] Teams);
     internal sealed record AdjustScore(Guid LessonId, Guid ScheduleId, Guid MatchId, int Side, int Delta);
     internal sealed record StartMatch(Guid LessonId, Guid ScheduleId, Guid MatchId, int Court);
     internal sealed record FinishMatch(Guid LessonId, Guid ScheduleId, Guid MatchId);
+
+    internal static async Task QuickMatchAsync(TeachingWrite write, QuickMatch input, CancellationToken token)
+    {
+        const LessonTool tool = LessonTool.Gramy;
+        Require(input.Teams is [{ Name: not null }, { Name: not null }]);
+        var ids = input.Teams.Select(t => t.TeamId).ToArray();
+        CheckIds(ids, 2);
+        var lesson = await write.LessonAsync(tool, input.LessonId, token);
+        var schedule = Live(await write.Db.Schedules.FindAsync([write.WorkspaceId, tool, input.LessonId, input.ScheduleId], token),
+            write.ExpectedRevision);
+        Match(schedule.Stage == "setup" && !await write.Db.Teams.AnyAsync(t => t.WorkspaceId == write.WorkspaceId &&
+            t.Tool == tool && t.LessonId == input.LessonId && (t.Audit.DeletedUtc == null || ids.Contains(t.RowId)), token));
+        var rows = new ImportRows(write.Db, write.WorkspaceId, write.Keys, write.Stamp);
+        new TeamImport(rows).ImportTeams(lesson, input.Teams.Select(t => new Side(t.Name, [], t.Color)).ToArray(),
+            ids.Select(id => new LessonImport.TeamIds(id, [])).ToArray());
+    }
 
     private static async Task<(Schedule Schedule, GameMatch Game)> FixtureAsync(TeachingWrite write, Guid lessonId, Guid scheduleId,
         Guid matchId, CancellationToken token)

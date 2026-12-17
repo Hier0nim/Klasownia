@@ -2,7 +2,7 @@ using System.Net.Mail;
 
 namespace Klasownia.Api.Auth;
 
-internal sealed class BrevoClient(HttpClient client, IConfiguration configuration)
+internal sealed class BrevoClient(HttpClient client, IConfiguration configuration) : ICodeMail
 {
     /// <summary>Send one transactional email. Never return provider errors or message contents to the caller.</summary>
     public async Task<bool> SendAsync(string recipient, string code, bool linking, CancellationToken cancellationToken)

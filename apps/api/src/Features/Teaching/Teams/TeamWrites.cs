@@ -6,9 +6,22 @@ namespace Klasownia.Api.Teaching.Teams;
 
 internal static class TeamWrites
 {
+    internal sealed record DivisionSettings(Guid LessonId, string Mode, int Count, int Size);
     internal sealed record RenameTeam(LessonTool Tool, Guid LessonId, Guid TeamId, string Name);
     internal sealed record PinMember(Guid LessonId, Guid TeamId, Guid MemberId, Guid PinId);
     internal sealed record UnpinMember(Guid LessonId, Guid PinId);
+
+    internal static async Task ConfigureAsync(TeachingWrite write, DivisionSettings input, CancellationToken token)
+    {
+        const LessonTool tool = LessonTool.Sklady;
+        TeamImport.CheckSettings(input.Mode, input.Count, input.Size);
+        await write.LessonAsync(tool, input.LessonId, token);
+        var division = Live(await write.Db.Divisions.FindAsync([write.WorkspaceId, tool, input.LessonId], token), write.ExpectedRevision);
+        division.BySize = input.Mode == "size";
+        division.Count = input.Count;
+        division.Size = input.Size;
+        write.Change(division);
+    }
 
     internal static async Task RenameTeamAsync(TeachingWrite write, RenameTeam input, CancellationToken token)
     {

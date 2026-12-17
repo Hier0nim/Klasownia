@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -43,9 +42,6 @@ internal sealed class EmailChallenge
         }
         return valid;
     }
-
-    public static string GenerateCode() =>
-        RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
 
     private byte[] Hash(string code) => HMACSHA256.HashData(CodeKey, Encoding.ASCII.GetBytes($"{Id:N}:{code}"));
 }

@@ -136,13 +136,13 @@ public sealed class RecoveryTests : IAsyncDisposable
         using var teacher = _app.Client(await _app.IssueAsync(await _app.CreateWorkspaceAsync()));
         var jar = new CookieContainer();
         using var browser = _app.Client(jar: jar);
-        var pairing = await ReviewAsync(teacher, await StartAsync(browser));
-        await PostAsync(teacher, "approve", new { pairing.ReviewToken });
+        var pairing = await RequestAsync(teacher, browser);
+        await PostAsync(teacher, "approve", pairing.Body);
         var file = await GenerateAsync(teacher);
         var snapshot = new CookieContainer();
         snapshot.Add(ApiOrigin, jar.GetCookies(ApiOrigin));
         using var tab = _app.Client(jar: snapshot);
-        var results = await Task.WhenAll(RecoverAsync(browser, file), SendAsync(tab, "complete", new { pairing.Id }));
+        var results = await Task.WhenAll(RecoverAsync(browser, file), SendAsync(tab, "complete", new { pairing.RequestId }));
         Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], results.Order());
         Assert.Equal(2, (await ListAsync(teacher)).Length);
         using var another = _app.Client();
@@ -263,7 +263,7 @@ public sealed class RecoveryTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Equal(KeyMediaType, response.Content.Headers.ContentType?.MediaType);
-        Assert.Equal("klasownia.klucz", response.Content.Headers.ContentDisposition?.FileNameStar);
+        Assert.Equal("klasownia.key", response.Content.Headers.ContentDisposition?.FileNameStar);
         return await response.Content.ReadAsByteArrayAsync(Token);
     }
 

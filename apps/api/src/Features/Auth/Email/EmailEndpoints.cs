@@ -8,6 +8,7 @@ namespace Klasownia.Api.Auth;
 
 internal static class EmailEndpoints
 {
+    private const int AddressLimit = 3;
     private static readonly ConcurrentDictionary<(string Browser, string Email), byte> Deliveries = new();
 
     public static void MapEmailEndpoints(this WebApplication app)
@@ -18,7 +19,7 @@ internal static class EmailEndpoints
     }
 
     private static async Task<IResult> RequestAsync(EmailInput input, HttpContext context, KlasowniaDbContext db,
-        DeviceSessions sessions, BrevoClient mail, IDataProtectionProvider keys, TimeProvider clock,
+        DeviceSessions sessions, ICodeMail mail, IDataProtectionProvider keys, TimeProvider clock,
         CancellationToken cancellationToken)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -29,6 +30,10 @@ internal static class EmailEndpoints
             email.Any(c => !char.IsAscii(c) || char.IsControl(c) || char.IsWhiteSpace(c)))
         {
             return Results.BadRequest();
+        }
+        if (sessions.WaitingForUpload)
+        {
+            return Results.Conflict();
         }
         var linking = input.Purpose == "link";
         if (linking != (context.User.Identity?.IsAuthenticated == true))
@@ -47,7 +52,7 @@ internal static class EmailEndpoints
         try
         {
             return await DeliverAsync(email, browser, linking ? sessions.Current.Id : null, db, mail, keys, clock,
-                cancellationToken);
+                context.Response, cancellationToken);
         }
         finally
         {
@@ -56,7 +61,8 @@ internal static class EmailEndpoints
     }
 
     private static async Task<IResult> DeliverAsync(string email, string browser, Guid? sessionId, KlasowniaDbContext db,
-        BrevoClient mail, IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
+        ICodeMail mail, IDataProtectionProvider keys, TimeProvider clock, HttpResponse response,
+        CancellationToken cancellationToken)
     {
         byte[] hash;
         EmailChallenge challenge;
@@ -67,11 +73,14 @@ internal static class EmailEndpoints
             hash = hmac.ComputeHash(Encoding.ASCII.GetBytes(email));
             var now = clock.GetUtcNow().UtcDateTime;
             await db.EmailChallenges.Where(c => c.ExpiresUtc <= now).ExecuteDeleteAsync(cancellationToken);
-            if (await db.EmailChallenges.CountAsync(c => c.EmailHash == hash, cancellationToken) >= 3)
+            var expiries = await db.EmailChallenges.Where(c => c.EmailHash == hash)
+                .OrderBy(c => c.ExpiresUtc).Select(c => c.ExpiresUtc).Take(AddressLimit).ToListAsync(cancellationToken);
+            if (expiries.Count == AddressLimit)
             {
-                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+                BrowserAccess.SetRetryAfter(response, expiries[0] - now);
+                return Results.Json(new { code = "emailDeliveryLimited" }, statusCode: StatusCodes.Status429TooManyRequests);
             }
-            // Reserve the delivery budget before contacting Brevo, including failed sends.
+            // Reserve the delivery budget before sending mail, including failed sends.
             challenge = new EmailChallenge
             {
                 EmailHash = hash,
@@ -84,7 +93,7 @@ internal static class EmailEndpoints
             await transaction.CommitAsync(cancellationToken);
         }
 
-        var code = EmailChallenge.GenerateCode();
+        var code = OneTimeCode.Generate();
         if (!await mail.SendAsync(email, code, sessionId.HasValue, cancellationToken))
         {
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
@@ -102,11 +111,15 @@ internal static class EmailEndpoints
     }
 
     private static async Task<IResult> VerifyAsync(Verification input, HttpContext context, KlasowniaDbContext db,
-        DeviceSessions sessions, TimeProvider clock, CancellationToken cancellationToken)
+        DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
     {
         context.Response.Headers.CacheControl = "no-store";
         var browser = BrowserAccess.BrowserKey(context);
         var current = context.User.Identity?.IsAuthenticated == true ? sessions.Current : null;
+        if ((current is not null && input.DeviceName is not null) || !DeviceName.TryNormalize(input.DeviceName, out var name))
+        {
+            return Results.BadRequest();
+        }
         var sessionId = current?.Id;
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var now = clock.GetUtcNow().UtcDateTime;
@@ -145,6 +158,10 @@ internal static class EmailEndpoints
             await db.SaveChangesAsync(cancellationToken);
         }
         var device = new DeviceSession { WorkspaceId = owner.Id };
+        if (name is not null)
+        {
+            device.ProtectedName = DeviceName.ForSession(keys, device.WorkspaceId, device.Id).Protect(name);
+        }
         var refusal = await sessions.TryBrowserSignInAsync(context, device, transaction, cancellationToken);
         if (refusal is null)
         {
@@ -177,5 +194,5 @@ internal static class EmailEndpoints
     }
 
     private sealed record EmailInput(string? Email, string? Purpose);
-    private sealed record Verification(Guid Id, string? Code);
+    private sealed record Verification(Guid Id, string? Code, string? DeviceName);
 }

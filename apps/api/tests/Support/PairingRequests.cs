@@ -16,12 +16,28 @@ internal static class PairingRequests
         return (await response.Content.ReadFromJsonAsync<Started>(Token))!;
     }
 
-    internal static async Task<Reviewed> ReviewAsync(HttpClient client, Started request)
+    internal static async Task<Approval> RequestAsync(HttpClient origin, HttpClient requester) =>
+        await JoinAsync(requester, await StartAsync(origin));
+
+    internal static async Task<Approval> JoinAsync(HttpClient client, Started invitation, string? deviceName = null,
+        bool qr = false)
     {
-        using var response = await PairAsync(client, "review", new { request.Code });
+        using var response = await PairAsync(client, "join", qr
+            ? new { invitation.InvitationId, deviceName } : new { invitation.Code, deviceName });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var result = (await response.Content.ReadFromJsonAsync<Reviewed>(Token))!;
-        Assert.Equal(request.Id, result.Id);
+        var result = (await response.Content.ReadFromJsonAsync<Joined>(Token))!;
+        Assert.Equal(invitation.ExpiresAt, result.ExpiresAt);
+        Assert.Matches("^[0-9]{6}$", result.ComparisonCode);
+        return new Approval(invitation.InvitationId, result.RequestId, result.ComparisonCode);
+    }
+
+    internal static async Task<Pending> PendingAsync(HttpClient origin, Approval approval)
+    {
+        using var response = await PairAsync(origin, "pending", new { approval.InvitationId });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<Pending>(Token))!;
+        Assert.Equal(approval.RequestId, result.RequestId);
+        Assert.Equal(approval.ComparisonCode, result.ComparisonCode);
         return result;
     }
 
@@ -45,6 +61,11 @@ internal static class PairingRequests
         return await client.SendAsync(request, Token);
     }
 
-    internal sealed record Started(string Code, Guid Id, DateTimeOffset ExpiresAt);
-    internal sealed record Reviewed(Guid Id, string ReviewToken, bool CreatesWorkspace);
+    internal sealed record Started(string Code, Guid InvitationId, DateTimeOffset ExpiresAt, bool CreatesWorkspace);
+    internal sealed record Approval(Guid InvitationId, Guid RequestId, string ComparisonCode)
+    {
+        internal object Body => new { InvitationId, RequestId };
+    }
+    internal sealed record Joined(Guid RequestId, string ComparisonCode, DateTimeOffset ExpiresAt);
+    internal sealed record Pending(Guid RequestId, string ComparisonCode, string? DeviceName, DateTimeOffset ExpiresAt);
 }

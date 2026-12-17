@@ -77,6 +77,8 @@ internal sealed class KlasowniaDbContext(DbContextOptions<KlasowniaDbContext> op
     {
         modelBuilder.Entity<Workspace>().HasIndex(w => w.EmailHash).IsUnique();
         modelBuilder.Entity<Workspace>().HasIndex(w => w.RecoveryKeyHash).IsUnique();
+        modelBuilder.Entity<Pairing>().HasOne<DeviceSession>().WithMany().HasForeignKey(p => p.OriginSessionId)
+            .OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<Pairing>().HasOne(p => p.ApprovedBy).WithMany().OnDelete(DeleteBehavior.Cascade);
         TeachingModel.Configure(modelBuilder);
         modelBuilder.Entity<MutationReceipt>().HasOne<Workspace>().WithMany().HasForeignKey(r => r.WorkspaceId);

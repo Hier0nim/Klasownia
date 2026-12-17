@@ -27,7 +27,7 @@ internal static class BrowserRequests
         (await client.GetFromJsonAsync<Device[]>(Devices, Token))!;
 
     internal sealed record Csrf(string Token);
-    internal sealed record Device(Guid Id, bool IsCurrent);
+    internal sealed record Device(Guid Id, bool IsCurrent, DateTimeOffset CreatedAt, string? Name);
 
     internal static async Task AssertDeviceLimitAsync(HttpResponseMessage response, int limit)
     {

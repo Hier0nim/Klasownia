@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -28,7 +29,8 @@ internal static class BrowserAccess
         services.AddCors(options =>
         {
             options.AddDefaultPolicy(policy => policy.WithOrigins(webOrigin).AllowCredentials()
-                .WithMethods("GET", "POST", "DELETE").WithHeaders(CsrfHeader, "Content-Type"));
+                .WithMethods("GET", "POST", "DELETE").WithHeaders(CsrfHeader, "Content-Type")
+                .WithExposedHeaders("Retry-After"));
             options.AddPolicy("live-negotiate", policy => policy.WithOrigins(webOrigin).AllowCredentials()
                 .WithMethods("POST").WithHeaders(CsrfHeader, "Content-Type", "X-Requested-With", "X-SignalR-User-Agent"));
         });
@@ -38,6 +40,14 @@ internal static class BrowserAccess
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (rejection, _) =>
+            {
+                if (rejection.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay))
+                {
+                    SetRetryAfter(rejection.HttpContext.Response, delay);
+                }
+                return ValueTask.CompletedTask;
+            };
             // Bound memory independently so a slow full upload cannot occupy the ordinary save slot.
             options.AddConcurrencyLimiter("sync-read", ConfigureTransfer);
             options.AddConcurrencyLimiter("sync-save", ConfigureTransfer);
@@ -50,26 +60,11 @@ internal static class BrowserAccess
             }
 
             // The pairing code alone identifies a request, so a wrong guess can only be counted by source.
-            options.AddPolicy("auth-write", context => RateLimitPartition.GetFixedWindowLimiter(
-                (context.Connection.RemoteIpAddress, context.GetEndpoint()), _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 5,
-                    Window = TimeSpan.FromMinutes(2),
-                }));
+            options.AddPolicy("auth-write", context => AuthPartition(context, 5, context.GetEndpoint()));
             // Each email challenge also enforces its own five-guess limit.
-            options.AddPolicy("email-verify", context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 30,
-                    Window = TimeSpan.FromMinutes(2),
-                }));
+            options.AddPolicy("email-verify", context => AuthPartition(context, 30));
             // Five browsers behind the same NAT can each poll every five seconds.
-            options.AddPolicy("pairing-completion", context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = 120,
-                    Window = TimeSpan.FromMinutes(2),
-                }));
+            options.AddPolicy("pairing-poll", context => AuthPartition(context, 120, context.GetEndpoint()));
         });
         services.AddScoped<DeviceSessions>();
         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
@@ -92,6 +87,17 @@ internal static class BrowserAccess
             options.SuppressReadingTokenFromFormBody = true;
         });
     }
+
+    private static RateLimitPartition<(IPAddress?, Endpoint?)> AuthPartition(HttpContext context, int limit,
+        Endpoint? endpoint = null)
+    {
+        var clock = context.RequestServices.GetRequiredService<TimeProvider>();
+        return RateLimitPartition.Get((context.Connection.RemoteIpAddress, endpoint),
+            _ => new AuthWindow(clock, limit));
+    }
+
+    internal static void SetRetryAfter(HttpResponse response, TimeSpan delay) =>
+        response.Headers.RetryAfter = Math.Max(1, Math.Ceiling(delay.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Bind anonymous sign-ins to the browser that passed the antiforgery check.</summary>
     internal static string BrowserKey(HttpContext context) =>

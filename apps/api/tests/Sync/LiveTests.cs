@@ -54,10 +54,8 @@ public sealed class LiveTests : IAsyncDisposable
 
     private async Task<(HttpClient Client, CookieContainer Cookies)> DeviceAsync(Guid id)
     {
-        var jar = new CookieContainer();
-        var client = _app.Client(await _app.IssueAsync(id), jar);
-        client.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(client));
-        return (client, jar);
+        var cookies = new CookieContainer();
+        return (await _app.SyncClientAsync(id, jar: cookies), cookies);
     }
 
     private static async Task<string> NegotiateAsync(HttpClient client)

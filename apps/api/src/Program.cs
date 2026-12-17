@@ -42,9 +42,16 @@ builder.Services.AddBrowserAccess(webOrigin);
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<LiveDevices>();
 builder.Services.AddSingleton<SyncHints>();
-builder.Services.AddHttpClient<BrevoClient>(client => client.Timeout = TimeSpan.FromSeconds(10))
-    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
-    .RemoveAllLoggers();
+if (builder.Environment.IsEnvironment("Devenv"))
+{
+    builder.Services.AddSingleton<ICodeMail, DevelopmentMailbox>();
+}
+else
+{
+    builder.Services.AddHttpClient<ICodeMail, BrevoClient>(client => client.Timeout = TimeSpan.FromSeconds(10))
+        .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+        .RemoveAllLoggers();
+}
 
 var app = builder.Build();
 await using (var scope = app.Services.CreateAsyncScope())

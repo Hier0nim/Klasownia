@@ -83,6 +83,10 @@ internal static class TransferEndpoints
             {
                 return Results.Conflict(new { Code = "workspaceChanged" });
             }
+            if (workspace.Cursor == 0 && sessions.Current.IsPaired)
+            {
+                return Results.Conflict(new { Code = "initialUploadForbidden" });
+            }
             // Only a restore can replay its own acknowledgement across a generation change.
             var scope = CheckScope(workspace, input.WorkspaceId, input.Generation);
             if (!restore && scope is not null)

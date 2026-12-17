@@ -17,6 +17,55 @@ public sealed class GameTests : IAsyncDisposable
 
     public ValueTask DisposeAsync() => _app.DisposeAsync();
 
+    [Theory]
+    [InlineData("array")]
+    [InlineData("team")]
+    [InlineData("name")]
+    public async Task QuickMatchRejectsNullsWithoutCreatingEitherTeamAsync(string missing)
+    {
+        var id = await _app.CreateWorkspaceAsync();
+        using var client = await _app.SyncClientAsync(id);
+        var device = await InitializeTeachingAsync(client, id);
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var schedule = (await ReadSnapshotAsync(db)).Schedules.Single();
+        object?[]? teams = missing == "array" ? null :
+        [
+            new { teamId = Guid.NewGuid(), name = "A", color = 0 },
+            missing == "team" ? null : new { teamId = Guid.NewGuid(), name = missing == "name" ? null : "B", color = 1 },
+        ];
+        var request = new TeachingRequest(id, device, Guid.NewGuid(), 0, 1, schedule.Revision,
+            new { schedule.Key.LessonId, schedule.Key.ScheduleId, teams });
+        using var response = await SendTeachingAsync(client, "gramy/quick-match", request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var result = await ReadSnapshotAsync(db);
+        Assert.Equal(1, result.Cursor);
+        Assert.Empty(result.Teams);
+    }
+
+    [Fact]
+    public async Task QuickMatchAddsTwoStableTeamsOnceOnlyToAnEmptyScheduleAsync()
+    {
+        var id = await _app.CreateWorkspaceAsync();
+        using var client = await _app.SyncClientAsync(id);
+        var device = await InitializeTeachingAsync(client, id);
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var schedule = (await ReadSnapshotAsync(db)).Schedules.Single();
+        var teams = new[] { new { teamId = Guid.NewGuid(), name = "A", color = 0 }, new { teamId = Guid.NewGuid(), name = "B", color = 1 } };
+        var request = new TeachingRequest(id, device, Guid.NewGuid(), 0, 1, schedule.Revision,
+            new { schedule.Key.LessonId, schedule.Key.ScheduleId, teams });
+        const string path = "gramy/quick-match";
+        var ack = await SyncJsonAsync(SendTeachingAsync(client, path, request));
+        Assert.True(JsonElement.DeepEquals(ack, await SyncJsonAsync(SendTeachingAsync(client, path, request))));
+        await SyncJsonAsync(SendTeachingAsync(client, path, request with { MutationId = Guid.NewGuid() }), HttpStatusCode.Conflict);
+        var result = await ReadSnapshotAsync(db);
+        Assert.Equal(teams.Select(t => t.teamId), result.Teams.OrderBy(t => t.Position).Select(t => t.Key.RowId!.Value));
+        Assert.Equal(teams.Select(t => t.name), result.Teams.OrderBy(t => t.Position).Select(t => t.Value!.Name));
+        Assert.All(result.Teams, t => Assert.Equal(2, t.Revision));
+        Assert.Equal(schedule.Revision, result.Schedules.Single().Revision);
+    }
+
     [Fact]
     public async Task TeachingFinishKeepsTheImportedLineupAsync()
     {

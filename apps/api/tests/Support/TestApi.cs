@@ -94,9 +94,10 @@ internal sealed class TestApi : IAsyncDisposable
         return client;
     }
 
-    internal async Task<HttpClient> SyncClientAsync(Guid id, WebApplicationFactory<Program>? factory = null)
+    internal async Task<HttpClient> SyncClientAsync(Guid id, WebApplicationFactory<Program>? factory = null,
+        CookieContainer? jar = null)
     {
-        var client = Client(await IssueAsync(id), factory: factory);
+        var client = Client(await IssueAsync(id), jar, factory);
         client.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(client));
         return client;
     }

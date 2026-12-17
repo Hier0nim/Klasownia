@@ -32,9 +32,11 @@ internal static class TeachingEndpoints
         Register<LessonWrites.SelectLesson>("lessons/select", LessonWrites.SelectAsync);
         Register<LessonWrites.AdvanceDraw>("losik/draw", LessonWrites.DrawAsync);
         Register<TeamWrites.RenameTeam>("teams/rename", TeamWrites.RenameTeamAsync);
+        Register<TeamWrites.DivisionSettings>("sklady/settings", TeamWrites.ConfigureAsync);
         Register<TeamWrites.PinMember>("sklady/pin", TeamWrites.PinAsync);
         Register<TeamWrites.UnpinMember>("sklady/unpin", TeamWrites.UnpinAsync);
 
+        Register<GameWrites.QuickMatch>("gramy/quick-match", GameWrites.QuickMatchAsync);
         Register<GameWrites.AdjustScore>("gramy/score", GameWrites.AdjustScoreAsync);
         Register<GameWrites.StartMatch>("gramy/start", GameWrites.StartMatchAsync);
         Register<GameWrites.FinishMatch>("gramy/finish", GameWrites.FinishMatchAsync);

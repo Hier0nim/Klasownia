@@ -92,6 +92,89 @@ public sealed class DeviceSessionTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task SelfAndPeerRenamesPersistWithoutChangingTeachingHistoryAsync()
+    {
+        var workspace = await _app.CreateWorkspaceAsync();
+        var cookie = await _app.IssueAsync(workspace);
+        using var client = _app.Client(cookie);
+        var original = Assert.Single(await ListAsync(client));
+        Assert.Null(original.Name);
+        var path = $"{Devices}/{original.Id}/name";
+        client.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(client));
+        using var rename = await client.PostAsJsonAsync(path, new { name = "  Office tablet  " }, Token);
+        Assert.Equal(HttpStatusCode.NoContent, rename.StatusCode);
+        await _app.RestartAsync();
+        using var peer = await _app.SyncClientAsync(workspace);
+        var visible = Assert.Single(await ListAsync(peer), d => !d.IsCurrent);
+        Assert.Equal(original with { Name = "Office tablet", IsCurrent = false }, visible);
+        using var restored = _app.Client(cookie);
+        using var edit = await peer.PostAsJsonAsync(path, new { name = "Library computer" }, Token);
+        Assert.Equal(HttpStatusCode.NoContent, edit.StatusCode);
+        Assert.Equal("Library computer", Assert.Single(await ListAsync(restored), d => d.IsCurrent).Name);
+        using var clear = await peer.PostAsJsonAsync(path, new { name = "  " }, Token);
+        Assert.Equal(HttpStatusCode.NoContent, clear.StatusCode);
+        Assert.Equal(original, Assert.Single(await ListAsync(restored), d => d.IsCurrent));
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        Assert.Equal(0, (await db.Workspaces.SingleAsync(Token)).Cursor);
+        Assert.False(await db.MutationReceipts.AnyAsync(Token));
+        _app.AssertNotLogged("Office tablet", "Library computer");
+    }
+
+    [Fact]
+    public async Task AnUnreadableNameDoesNotHideDevicesOrChangeTheStoredValueAsync()
+    {
+        var workspace = await _app.CreateWorkspaceAsync();
+        using var owner = await _app.SyncClientAsync(workspace);
+        var id = Assert.Single(await ListAsync(owner)).Id;
+        using var peer = await _app.SyncClientAsync(workspace);
+        using var rename = await peer.PostAsJsonAsync($"{Devices}/{id}/name", new { name = "Tablet" }, Token);
+        Assert.Equal(HttpStatusCode.NoContent, rename.StatusCode);
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+        var sessions = await db.DeviceSessions.ToListAsync(Token);
+        var swapped = Assert.Single(sessions, d => d.Id != id);
+        swapped.ProtectedName = Assert.Single(sessions, d => d.Id == id).ProtectedName;
+        await db.SaveChangesAsync(Token);
+
+        var devices = await ListAsync(peer);
+        Assert.Null(Assert.Single(devices, d => d.IsCurrent).Name);
+        Assert.Equal("Tablet", Assert.Single(devices, d => !d.IsCurrent).Name);
+        Assert.Equal(swapped.ProtectedName, (await db.DeviceSessions.AsNoTracking().SingleAsync(d => d.Id != id, Token)).ProtectedName);
+        using var revoked = await owner.DeleteAsync($"{Devices}/{swapped.Id}", Token);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+    }
+
+    [Fact]
+    public async Task RenameRequiresCsrfAndALiveSessionInTheSameWorkspaceAsync()
+    {
+        var workspace = await _app.CreateWorkspaceAsync();
+        using var owner = _app.Client(await _app.IssueAsync(workspace));
+        var id = Assert.Single(await ListAsync(owner)).Id;
+        var path = $"{Devices}/{id}/name";
+        var body = new { name = "Tablet" };
+        using var denied = await owner.PostAsJsonAsync(path, body, Token);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var other = await _app.SyncClientAsync(await _app.CreateWorkspaceAsync());
+        using var foreign = await other.PostAsJsonAsync(path, body, Token);
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        using var peer = await _app.SyncClientAsync(workspace);
+        foreach (var name in new[] { null, "Desk\u007f", new string('a', 49) })
+        {
+            using var invalid = await peer.PostAsJsonAsync(path, new { name }, Token);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        Assert.Null(Assert.Single(await ListAsync(owner), d => d.IsCurrent).Name);
+        owner.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(owner));
+        using var revoke = await peer.DeleteAsync($"{Devices}/{id}", Token);
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        using var missing = await peer.PostAsJsonAsync(path, body, Token);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using var revoked = await owner.PostAsJsonAsync(path, body, Token);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Fact]
     public async Task OnlyOneOfTwoCompetingPeerRevocationsCanSucceedAsync()
     {
         var workspace = await _app.CreateWorkspaceAsync();

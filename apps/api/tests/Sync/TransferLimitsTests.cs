@@ -57,9 +57,8 @@ public sealed class TransferLimitsTests : IAsyncDisposable
         using var writer = await _app.SyncClientAsync(other);
         var writerId = await InitializeTeachingAsync(writer, other);
         var cookies = new CookieContainer();
-        using var client = _app.Client(await _app.IssueAsync(id), cookies);
-        var csrf = await CsrfAsync(client);
-        client.DefaultRequestHeaders.Add(CsrfHeader, csrf);
+        using var client = await _app.SyncClientAsync(id, jar: cookies);
+        var csrf = client.DefaultRequestHeaders.GetValues(CsrfHeader).Single();
         var upload = TeachingData(id);
         using var stalled = new StalledUpload();
         using var disconnect = CancellationTokenSource.CreateLinkedTokenSource(Token);
@@ -93,9 +92,8 @@ public sealed class TransferLimitsTests : IAsyncDisposable
     {
         var id = await _app.CreateWorkspaceAsync();
         var cookies = new CookieContainer();
-        using var client = _app.Client(await _app.IssueAsync(id), cookies);
-        var csrf = await CsrfAsync(client);
-        client.DefaultRequestHeaders.Add(CsrfHeader, csrf);
+        using var client = await _app.SyncClientAsync(id, jar: cookies);
+        var csrf = client.DefaultRequestHeaders.GetValues(CsrfHeader).Single();
         var options = _app.Factory.Services.GetRequiredService<IOptionsMonitor<RequestTimeoutOptions>>().CurrentValue;
         var original = options.Policies["sync"];
         options.AddPolicy("sync", TimeSpan.FromMilliseconds(250));
