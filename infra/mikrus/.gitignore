@@ -2,3 +2,9 @@
 /.env.*
 /data/
 /keys/
+/backups/
+/key-backups/
+/deploy.lock
+/release
+/pending
+/image.id

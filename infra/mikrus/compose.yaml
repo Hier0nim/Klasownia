@@ -1,12 +1,23 @@
 name: klasownia
 services:
+  restore:
+    profiles: [tools]
+    image: &image klasownia-api:${RELEASE_ID:?Set RELEASE_ID to the checked Git SHA}
+    user: &owner "${KLASOWNIA_UID:-1654}:${KLASOWNIA_GID:-1654}"
+    pull_policy: never
+    network_mode: none
+    command: ["--verify-restore"]
+    environment:
+      ConnectionStrings__Klasownia: Data Source=/restore/klasownia.db;Mode=ReadWrite
+      DataProtection__KeysPath: /restore/keys
+
   api:
-    build:
-      context: ../..
-      dockerfile: apps/api/Dockerfile
+    image: *image
+    user: *owner
+    pull_policy: never
     restart: unless-stopped
     ports:
-      - "${KLASOWNIA_BIND:-127.0.0.1}:${KLASOWNIA_PORT:-5187}:8080"
+      - "127.0.0.1:${KLASOWNIA_PORT:?Set the assigned API port}:8080"
     environment:
       ConnectionStrings__Klasownia: Data Source=/data/klasownia.db
       DataProtection__KeysPath: /keys
@@ -14,5 +25,13 @@ services:
       Brevo__ApiKey:
       Brevo__SenderEmail:
     volumes:
-      - ./data:/data
-      - ./keys:/keys
+      - type: bind
+        source: ./data
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./keys
+        target: /keys
+        bind:
+          create_host_path: false

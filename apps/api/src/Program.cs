@@ -9,7 +9,9 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.EntityFrameworkCore;
 
-var builder = WebApplication.CreateBuilder(args);
+// The deployment probe runs the same startup checks on a disposable restore.
+var verifyRestore = args is ["--verify-restore"];
+var builder = WebApplication.CreateBuilder(verifyRestore ? [] : args);
 var keysPath = builder.Configuration["DataProtection:KeysPath"];
 if (string.IsNullOrWhiteSpace(keysPath) || !Directory.Exists(keysPath))
 {
@@ -62,6 +64,10 @@ await using (var scope = app.Services.CreateAsyncScope())
     {
         throw new InvalidOperationException("The database contains migrations unknown to this API.");
     }
+    if (verifyRestore && !applied.Any())
+    {
+        throw new InvalidOperationException("The restore has no migration history.");
+    }
     await db.Database.MigrateAsync();
 
     await db.Database.OpenConnectionAsync();
@@ -73,6 +79,12 @@ await using (var scope = app.Services.CreateAsyncScope())
     }
 
     await db.VerifyKeysAsync();
+}
+
+if (verifyRestore)
+{
+    await app.DisposeAsync();
+    return;
 }
 
 app.UseBrowserAccess(webOrigin);

@@ -26,6 +26,9 @@ bin/
 obj/
 TestResults/
 
+# Local release package
+/release.tar
+
 # Local API configuration and SQLite files
 /apps/api/**/.env
 /apps/api/**/.env.*
