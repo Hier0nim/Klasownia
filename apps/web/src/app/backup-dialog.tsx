@@ -1,9 +1,13 @@
-import { createSignal, flush } from "solid-js";
-import { Button, DialogFrame } from "../ui/controls.tsx";
-import { requireId } from "../ui/dom.ts";
+import { DataSummary } from "./data-summary.tsx";
+import { saveState } from "./save-state.ts";
+import { createSignal } from "solid-js";
+import { Button } from "../ui/controls.tsx";
+import { Icon } from "../ui/icon.tsx";
+import type { DataFlow } from "./data-dialog.tsx";
 import { parseBackup, type ParsedBackup } from "./backup.ts";
-import { focusNavigation } from "./navigation.ts";
-import { persistence } from "./browser-storage.ts";
+import { otherDraft } from "../features/sync/transport/draft-lock.ts";
+import { restoreShared } from "../features/sync/transport/transfer.ts";
+import { enrolled, persistence } from "./browser-storage.ts";
 
 /** Download JSON or the original bytes of a damaged save. */
 function download(contents: string, prefix: string) {
@@ -15,70 +19,87 @@ function download(contents: string, prefix: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Offer a backup or restore. The Ocenomat editor can block restore while it has unsaved work. */
-export function createBackupDialog(props: {
-  damaged: string | null;
-  ocenomat: () => { isDirty: () => boolean; isSaving: () => boolean };
-}) {
-  const needsRecovery = props.damaged !== null;
-  const [backup, setBackup] = createSignal<ParsedBackup | null>(null);
-  const [message, setMessage] = createSignal("");
-  const [dirty, setDirty] = createSignal(false);
-  const [restoring, setRestoring] = createSignal(false);
-  let dialog!: HTMLDialogElement, fileField!: HTMLInputElement, trigger!: HTMLElement;
+/** Export current work or a specific rejected save only for the active view. */
+export async function downloadCopy(flow: DataFlow, rejectedId?: string) {
+  if (!flow.active() || flow.busy()) return;
+  const page = flow.page();
+  flow.setBusy(true);
+  flow.notify("backup", "");
+  try {
+    const contents = rejectedId
+      ? await persistence.sync.recovery(rejectedId)
+      : JSON.stringify(await persistence.exportBackup());
+    if (!flow.active() || flow.page() !== page) return;
+    download(contents, rejectedId ? "klasownia-odzyskiwanie" : "klasownia");
+    flow.notify("backup", "Rozpoczęto pobieranie kopii.");
+  } catch {
+    flow.notify("backup", "Nie udało się pobrać kopii. Sprawdź dostęp przeglądarki do zapisu.");
+    flow.focus();
+  } finally {
+    flow.setBusy(false);
+  }
+}
+
+/** Draft inputs are not in the file. Keep export available, but don't replace their workspace. */
+export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
+  const { flow } = props;
+  const damaged = persistence.damaged;
+  const [backup, setBackup] = createSignal<ParsedBackup>();
+  const setMessage = (text: string) => flow.notify("backup", text);
+  let fileField!: HTMLInputElement;
   let revision = 0;
-
-  /** Refresh backup scope whenever the teacher opens the dialog. */
-  function open(opener: HTMLElement) {
-    trigger = opener;
-    setBackup(null);
-    setMessage("");
-    setDirty(props.ocenomat().isDirty() || props.ocenomat().isSaving());
-    flush();
-    dialog.showModal();
-  }
-
-  /** Download saved lessons and Ocenomat sets in one file. */
-  async function exportFile() {
-    try {
-      const file = await persistence.exportBackup();
-      download(JSON.stringify(file), "klasownia");
-      setMessage("Rozpoczęto pobieranie kopii.");
-    } catch {
-      setMessage("Nie udało się pobrać kopii. Sprawdź dostęp przeglądarki do zapisu.");
-    }
-  }
+  let cursor = 0;
+  const current = (request: number) =>
+    request === revision && flow.active() && flow.page() === "home";
 
   /** Ignore validation results if the dialog closed or a newer file was chosen. */
   async function chooseFile(event: Event & { currentTarget: HTMLInputElement }) {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
-    if (!file) return;
+    if (!file || flow.busy() || !flow.active()) return;
+    flow.setBusy(true);
     const request = ++revision;
     setMessage("");
     try {
       const result = parseBackup(await file.text());
-      if (request !== revision || !dialog.open) return;
+      if (enrolled) {
+        const state = await persistence.sync.read();
+        if (!current(request)) return;
+        if (state.first || state.replica.blocked || state.replica.restore) {
+          setMessage("Przed zastąpieniem danych rozwiąż oczekujące zmiany w synchronizacji.");
+          flow.focus();
+          return;
+        }
+        cursor = state.cursor;
+      }
+      if (!current(request)) return;
       setBackup(result);
-      flush();
-      requireId("backup-heading").focus();
+      flow.go("restore");
     } catch (error) {
-      if (request === revision && dialog.open)
+      if (current(request)) {
         setMessage(
           error instanceof Error && !(error instanceof SyntaxError)
             ? error.message
             : "Nie można odczytać pliku. Wybierz kopię w formacie JSON.",
         );
+        flow.focus();
+      }
+    } finally {
+      flow.setBusy(false);
     }
   }
 
   /** Replace the confirmed data and restart the app from the restored records. */
   async function restore() {
     const selected = backup();
-    if (restoring() || !selected) return;
-    setRestoring(true);
+    if (flow.busy() || !selected) return;
+    flow.setBusy(true, true);
+    setMessage("");
     try {
-      const saved = await persistence.restore(selected);
+      const saved = enrolled
+        ? await restoreShared(enrolled, persistence, selected, cursor)
+        : await persistence.restore(selected);
+      if (saved === "draft") return setMessage(otherDraft);
       if (saved === "saved") {
         location.reload();
         return;
@@ -95,117 +116,103 @@ export function createBackupDialog(props: {
         "Nie udało się wczytać kopii. Sprawdź dostęp przeglądarki do zapisu i spróbuj ponownie.",
       );
     } catch {
+      if (enrolled) {
+        setMessage(
+          "Nie potwierdzono wczytania. Sprawdź połączenie i stan synchronizacji przed następną próbą.",
+        );
+        return;
+      }
       setMessage(
         "Brak miejsca lub dostępu do zapisu. Sprawdź ustawienia przeglądarki i spróbuj ponownie.",
       );
     } finally {
-      setRestoring(false);
+      flow.setBusy(false);
+      flow.focus();
     }
   }
 
-  /** Describe which records the selected file replaces. @param selected Validated backup. */
-  function backupScope(selected: ParsedBackup | null) {
-    if (!selected)
-      return needsRecovery
-        ? "Pobierz uszkodzone dane lub wczytaj poprawną kopię."
-        : "Zapisz klasy, aktywności i skrytki w jednym pliku. Motyw zostaje w tej przeglądarce.";
-    const sets = selected.ocenomat.machines.length;
-    return `Ta kopia zastąpi klasy, aktywności i zestawy Ocenomatu. Klasy: ${selected.workspace.classes.length}. Zestawy: ${sets}. Motyw się nie zmieni.`;
-  }
-
-  return {
-    open,
-    Dialog: () => (
-      <dialog
-        ref={dialog}
-        class="kl-dialog dialog"
-        aria-labelledby="backup-heading"
-        data-testid="backup-dialog"
-        onCancel={(event) => {
-          if (restoring()) event.preventDefault();
-        }}
-        onClose={() => {
-          revision++;
-          focusNavigation(trigger, "backup");
-        }}
-      >
-        <div class="dialog-layout">
-          <DialogFrame
-            id="backup-heading"
-            title={backup() ? "Wczytać kopię?" : "Kopia zapasowa"}
-            actions={
-              <>
-                <Button
-                  variant="text"
-                  disabled={restoring()}
-                  data-testid="backup-close"
-                  onClick={() => dialog.close()}
-                >
-                  {backup() ? "Anuluj" : "Zamknij"}
-                </Button>
-                {backup() ? (
-                  <Button
-                    variant="primary"
-                    disabled={restoring()}
-                    data-testid="backup-restore"
-                    onClick={restore}
-                  >
-                    Wczytaj kopię
-                  </Button>
-                ) : (
-                  <>
-                    <Button
-                      disabled={dirty()}
-                      data-testid="backup-choose-file"
-                      onClick={() => fileField.click()}
-                    >
-                      Wybierz plik kopii
-                    </Button>
-                    {!needsRecovery && (
-                      <Button variant="primary" onClick={exportFile} data-testid="backup-download">
-                        Pobierz kopię
-                      </Button>
-                    )}
-                  </>
-                )}
-              </>
-            }
-          >
-            <p>{backupScope(backup())}</p>
-            {dirty() && (
-              <p class="muted">
-                Kopia obejmuje zapisane zestawy. Zapisz lub odrzuć zmiany w edytorze, aby wczytać
-                plik.
-              </p>
-            )}
-            {needsRecovery && !backup() && (
-              <>
-                <p class="muted">
-                  Nie można odczytać zapisu. Pobierz oryginał, a potem wczytaj pełną kopię Klasowni.
-                </p>
-                <Button
-                  data-testid="backup-download-damaged"
-                  onClick={() => {
-                    if (props.damaged !== null) download(props.damaged, "klasownia-odzyskiwanie");
-                  }}
-                >
-                  Pobierz uszkodzony zapis
-                </Button>
-              </>
-            )}
-            <p role="status" data-testid="backup-status" hidden={!message()}>
-              {message()}
+  return (
+    <>
+      {flow.page() === "home" && (
+        <section class="data-group">
+          <h3>Kopia zapasowa</h3>
+          {damaged !== null && (
+            <p class="kl-error">
+              Nie można odczytać zapisu. Pobierz oryginał, zanim wczytasz kopię.
             </p>
-            <input
-              ref={fileField}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={chooseFile}
-            />
-          </DialogFrame>
-        </div>
-      </dialog>
-    ),
-  };
+          )}
+          {saveState() === "unavailable" && (
+            <p class="kl-error">Nie zapisano zmian. Pobierz kopię i zostaw tę kartę otwartą.</p>
+          )}
+          {saveState() === "stale" && (
+            <p class="kl-error">
+              Inna karta ma nowsze dane. Pobierz kopię tej karty przed odświeżeniem.
+            </p>
+          )}
+          {props.dirty && (
+            <p class="muted">
+              Kopia zawiera tylko zapisane dane. Zapisz lub odrzuć zmiany w narzędziu, aby
+              skorzystać z pozostałych opcji.
+            </p>
+          )}
+          <div class="data-pair">
+            {damaged !== null ? (
+              <Button
+                data-testid="backup-download-damaged"
+                onClick={() => download(damaged, "klasownia-odzyskiwanie")}
+              >
+                <Icon name="download" />
+                Pobierz uszkodzony zapis
+              </Button>
+            ) : (
+              <Button
+                data-testid="backup-download"
+                disabled={flow.busy()}
+                onClick={() => downloadCopy(flow)}
+              >
+                <Icon name="download" />
+                Pobierz kopię
+              </Button>
+            )}
+            <Button
+              data-testid="backup-choose-file"
+              disabled={props.dirty || flow.busy()}
+              onClick={() => fileField.click()}
+            >
+              <Icon name="upload" />
+              Wczytaj z pliku
+            </Button>
+          </div>
+          <input
+            ref={fileField}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={chooseFile}
+          />
+        </section>
+      )}
+      {flow.page() === "restore" && (
+        <section class="sync-steps">
+          <DataSummary icon="upload" title="Zawartość kopii" warning>
+            Klasy: {backup()?.workspace.classes.length} · Zestawy:{" "}
+            {backup()?.ocenomat.machines.length}
+          </DataSummary>
+          <p>
+            Kopia zastąpi klasy, aktywności i zestawy Ocenomatu
+            {enrolled ? " na wszystkich urządzeniach" : " w tej przeglądarce"}. Motyw się nie
+            zmieni.
+          </p>
+          <Button
+            variant="danger"
+            disabled={flow.busy()}
+            data-testid="backup-restore"
+            onClick={restore}
+          >
+            {enrolled ? "Zastąp dane na wszystkich urządzeniach" : "Wczytaj kopię"}
+          </Button>
+        </section>
+      )}
+    </>
+  );
 }

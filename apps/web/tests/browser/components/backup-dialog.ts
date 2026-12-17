@@ -8,7 +8,46 @@ export class BackupDialog {
 
   constructor(page: Page) {
     this.page = page;
-    this.root = page.getByTestId("backup-dialog");
+    this.root = page.getByTestId("data-dialog");
+  }
+
+  async expectHomeFocused() {
+    await expect(this.root).toHaveJSProperty("open", true);
+    await expect(this.root.getByTestId("data-heading")).toBeFocused();
+    await expect(this.root.getByTestId("data-back")).toHaveCount(0);
+    await expect(this.root.getByTestId("backup-restore")).toHaveCount(0);
+    await expect(this.root.getByTestId("backup-download")).toBeEnabled();
+  }
+
+  async expectNoSyncActions() {
+    await expect(this.root.getByTestId("sync-pair-start")).toHaveCount(0);
+    await expect(this.root.getByTestId("sync-add-device")).toHaveCount(0);
+    await expect(this.root.getByTestId("sync-email")).toHaveCount(0);
+    await expect(this.root.getByTestId("sync-resume")).toHaveCount(0);
+  }
+
+  async expectDraftProtected() {
+    await this.expectHomeFocused();
+    await this.expectNoSyncActions();
+    await expect(this.root.getByTestId("backup-choose-file")).toBeDisabled();
+  }
+
+  async reviewRestore(contents: string) {
+    await this.chooseFile(contents);
+    await expect(this.root.getByTestId("backup-restore")).toBeVisible();
+    await expect(this.root.getByTestId("data-heading")).toBeFocused();
+    await expect(this.root.getByTestId("backup-choose-file")).toHaveCount(0);
+  }
+
+  async expectRestoreBlocked() {
+    await this.root.getByTestId("backup-restore").click();
+    await expect(this.root.getByTestId("backup-status")).toBeVisible();
+    await expect(this.root.getByTestId("backup-restore")).toBeEnabled();
+  }
+
+  async backByKeyboard() {
+    await this.root.getByTestId("data-back").press("Enter");
+    await this.expectHomeFocused();
   }
 
   async chooseFile(contents: string) {
@@ -52,7 +91,7 @@ export class BackupDialog {
     await expect(kind === "backup" ? recovery : normal).toBeHidden();
     const [backup] = await Promise.all([this.page.waitForEvent("download"), action.click()]);
     const contents = await readFile(await backup.path(), "utf8");
-    await this.root.getByTestId("backup-close").click();
+    await this.root.getByTestId("data-close").click();
     return contents;
   }
 }

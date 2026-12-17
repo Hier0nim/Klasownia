@@ -19,7 +19,7 @@ const settings = [
   ["change", "Przerwa (min)", 0, 30],
 ] as const;
 export type GameCommands = ReturnType<typeof createGameCommands> & {
-  rename: (name: string) => void;
+  rename: (name: string) => boolean;
   selectClass: (classId: string) => void;
   editTeams: () => void;
   requestTeams: () => void;
@@ -136,7 +136,7 @@ function Setup(props: GameProps) {
   /** Recalculate for valid edits. @param key Setting to change. @param input Edited number field. */
   function update(key: GameSetting, input: HTMLInputElement) {
     if (!input.checkValidity()) return;
-    props.commands.setSetting(key, input.valueAsNumber);
+    if (!props.commands.setSetting(key, input.valueAsNumber)) input.valueAsNumber = game[key];
   }
   return (
     <div class="columns game-setup">
@@ -154,7 +154,10 @@ function Setup(props: GameProps) {
               class="kl-field"
               maxlength="60"
               placeholder="Np. Siatkówka 7B"
-              onInput={(event) => props.commands.rename(event.currentTarget.value)}
+              onInput={(event) => {
+                if (!props.commands.rename(event.currentTarget.value))
+                  event.currentTarget.value = props.draftName;
+              }}
             />
             <label class="kl-label" for="tournament-class">
               Klasa
@@ -296,7 +299,10 @@ function Setup(props: GameProps) {
                 <input
                   type="checkbox"
                   checked={game.score}
-                  onChange={(event) => props.commands.setScoring(event.currentTarget.checked)}
+                  onChange={(event) => {
+                    if (!props.commands.setScoring(event.currentTarget.checked))
+                      event.currentTarget.checked = game.score;
+                  }}
                 />{" "}
                 Licz punkty
               </label>

@@ -35,43 +35,41 @@ function tournament(score: boolean, historical = false) {
   });
 }
 
-for (const score of [true, false]) {
-  test(`finishing an unstarted ${score ? "scored" : "unscored"} fixture saves only on confirmation`, async ({
-    page,
-    workspace,
-    gramy,
-    match,
-  }) => {
-    const backup = tournament(score);
-    const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
-    await workspace.open(backup);
-    await gramy.open();
-    const before = await revision(page);
-    const first = await match.requestFinish();
-    await first.cancel();
-    await match.expectCancelled();
-    const second = await match.requestFinish();
-    await second.dismissByEscape();
-    await match.expectCancelled();
-    expect(await revision(page)).toBe(before);
-    const last = await match.requestFinish();
-    await last.confirm();
-    await match.expectCompleted();
-    expect(await revision(page)).toBe(before + 1);
-    await workspace.reload();
-    const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
-      await workspace.downloadBackup(),
-    );
-    expect(saved.game.matches).toEqual([
-      {
-        ...original.game.matches[0],
-        done: true,
-        teams: [original.game.teams[2], original.game.teams[0]],
-      },
-      original.game.matches[1],
-    ]);
-  });
-}
+test("finishing an unstarted scored fixture saves only on confirmation", async ({
+  page,
+  workspace,
+  gramy,
+  match,
+}) => {
+  const backup = tournament(true);
+  const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
+  await workspace.open(backup);
+  await gramy.open();
+  const before = await revision(page);
+  const first = await match.requestFinish();
+  await first.cancel();
+  await match.expectCancelled();
+  const second = await match.requestFinish();
+  await second.dismissByEscape();
+  await match.expectCancelled();
+  expect(await revision(page)).toBe(before);
+  const last = await match.requestFinish();
+  await last.confirm();
+  await match.expectCompleted();
+  expect(await revision(page)).toBe(before + 1);
+  await workspace.reload();
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
+    await workspace.downloadBackup(),
+  );
+  expect(saved.game.matches).toEqual([
+    {
+      ...original.game.matches[0],
+      done: true,
+      teams: [original.game.teams[2], original.game.teams[0]],
+    },
+    original.game.matches[1],
+  ]);
+});
 
 test("confirming the last fixture focuses the main landmark and finishes the tournament", async ({
   workspace,

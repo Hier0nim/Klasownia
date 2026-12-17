@@ -15,6 +15,47 @@
 | [`apps/api/src/Persistence/`](../apps/api/src/Persistence/) | SQLite, EF Core migrations and row encryption       |
 | [`apps/api/tests/`](../apps/api/tests/)                     | xUnit tests by feature, with fixtures in `Support/` |
 
+## Run the web app and API
+
+Run `devenv up` from the repo root. Use synthetic data and a separate browser
+profile per checkout. Otherwise checkouts share cookies and local saves. Open
+<https://127.0.0.1:5174> and accept the certificate for this site only.
+
+The dev server redirects pages from `localhost:5174` to `127.0.0.1:5174` so the
+app and API share one origin. Browsers keep local saves and cookies for these
+hosts separate.
+
+Only `devenv up` enables sync by default. Vite reloads web changes but does
+not serve the built service worker. `dotnet watch` restarts the API for edits
+it cannot apply live. Request a new code after a restart. Restart `devenv up`
+after changing dependencies or process settings.
+
+To test pairing, open the same URL in two separate browser profiles on this
+computer. Loopback links do not reach another computer or phone. In Moje dane:
+
+1. In the profile with the test data, choose Dodaj urządzenie.
+2. In the other profile, choose Połącz z innym urządzeniem, enter the six
+   digits and select Poproś o połączenie.
+3. Compare the new numbers. Select Połącz in the first profile only if
+   they match. Choose whether to share a copy of the test data. Untouched
+   examples stay local.
+
+To test email sign-in, open Moje dane, choose Zaloguj się przez e-mail, enter
+`teacher@example.invalid` and select Wyślij kod. The API writes a private file
+and never contacts Brevo. You need no credentials. In a second terminal, run
+`devenv shell` from the repo root and read the newest message:
+
+```sh
+cd "$DEVENV_STATE/klasownia/mail"
+cat "$(ls -t *.txt | head -1)"
+```
+
+The API migrates SQLite at startup. Deleting the database alone leaves the
+keyring and browser data intact. For a full reset, back up any saves you need,
+stop `devenv up` and delete `$DEVENV_STATE/klasownia` (normally
+`.devenv/state/klasownia`). This destroys the database, keys, mail and
+certificate. Clear site data, including cookies, in each test profile.
+
 ## Run the API
 
 From the repo root in `devenv shell`:
@@ -51,9 +92,12 @@ and look up linked email addresses.
 
 ### Sync a workspace
 
-After pairing, read `GET /api/sync` for the workspace ID, generation and
-cursor. Use `POST /api/sync/teaching/initial-upload` to initialize an empty
-workspace. Until then, commands return `409 workspaceNotInitialized`.
+After pairing, read `GET /api/sync/` for the workspace ID, generation and
+cursor. `emailLinked` indicates a verified address without disclosing it.
+When the cursor is zero, only a device with `canInitialUpload: true` may call
+`POST /api/sync/teaching/initial-upload`. The other device waits for the
+first upload and cannot restore a backup into the shared workspace. Until
+then, commands return `409 workspaceNotInitialized`.
 
 A restore replaces all teaching data. Confirm the current workspace and cursor
 before calling `POST /api/sync/teaching/restore`. Both transfers take `deviceId`
@@ -112,6 +156,34 @@ The pre-commit hook checks staged changes for whitespace and formatting errors.
 The pre-push hook and [CI](../.github/workflows/check.yml) run `npm run check`,
 `npm run build` and `scripts/check-api.sh`. Run `scripts/test-hooks.sh` after
 `npm ci` to test the hooks in a disposable worktree.
+
+### Rehearse browser sync on loopback
+
+From the repo root in `devenv shell`, install the browsers above. Leave
+loopback ports 58439 and 58440 free. Run the sync suite separately from
+`npm run test:browser` so the Vite builds do not overlap.
+
+```sh
+scripts/check-sync.sh
+```
+
+The script builds outside `apps/web/dist`. It starts a local HTTPS API and
+checks its health before each browser run. Chromium and Firefox each get a
+fresh SQLite database, encryption keys, mailbox and pairing rate limit. The
+script stops both servers and removes the temporary files on exit. No live
+email credentials are needed. Playwright disables traces and screenshots
+because they can contain sign-in codes.
+
+The API timestamps starts and pauses when it receives them. An offline clock
+is provisional. The shared save cannot atomically create and select a lesson,
+copy and select a division, generate a tournament schedule, edit several pupils
+in one form, extend a running clock, or apply settings and start together.
+Klasownia refuses these edits without blocking later saves. If a browser
+already has an unsent local change it cannot upload, use Moje dane to export
+the local version or retain a copy and reload shared data. Save or discard
+open drafts in other tabs before restoring a backup or signing out. Choosing
+an Ocenomat set changes this tab's view, not the shared default. See the
+[testing policy](testing.md) for other checks.
 
 ## Commits and pull requests
 

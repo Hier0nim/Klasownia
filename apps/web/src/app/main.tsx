@@ -1,25 +1,32 @@
+import { invitationFromUrl } from "../features/sync/pairing/invitation.ts";
+import { saveLabel } from "./save-state.ts";
+import { createDataDialog } from "./data-dialog.tsx";
+import { SyncStatus } from "../features/sync/sync-dialog.tsx";
+import { Icon } from "../ui/icon.tsx";
 import { installHints } from "../ui/hints.ts";
 import { requireId } from "../ui/dom.ts";
 import { render } from "@solidjs/web";
 import { BoardButton } from "../ui/controls.tsx";
 import { Header, toggleTheme } from "./header.tsx";
 import { initialize as initializeOcenomat, Ocenomat } from "../features/ocenomat/ocenomat.tsx";
-import { createBackupDialog } from "./backup-dialog.tsx";
 import { watchNavigationLayout, type ToolNavigation } from "./navigation.ts";
-import { initialize, goToTool, startBoard } from "./workspace.tsx";
-import { persistence } from "./browser-storage.ts";
+import { initialize, goToTool, startBoard, hasInlineDraft } from "./workspace.tsx";
+import { enrolled } from "./browser-storage.ts";
 import { SaveNotice } from "./save-notice.tsx";
 import "../theme/base.css";
 import "./layout.css";
 import "./launcher.css";
 import "../features/ocenomat/ocenomat.css";
 
-const backup = createBackupDialog({ damaged: persistence.damaged, ocenomat: () => ocenomat });
+import { guardEnrollment } from "./enrollment-guard.tsx";
+
+const hasDraft = () => hasInlineDraft() || ocenomat.isDirty() || ocenomat.isSaving();
+const data = createDataDialog(hasDraft);
 const navigation: ToolNavigation = {
   goTo: goToTool,
   startBoard,
   toggleTheme,
-  openBackup: backup.open,
+  openData: data.open,
 };
 
 /** Mount the shared app shell before connecting existing activity logic. */
@@ -49,20 +56,25 @@ function App() {
             </a>
           </span>
           <div class="local-tools">
-            <span id="local-label">Dane zapisują się w tej przeglądarce.</span>
+            {saveLabel() && (
+              <span role="status" data-warning="" data-testid="save-warning">
+                {saveLabel()}
+              </span>
+            )}
+            {enrolled && <SyncStatus />}
             <button
-              class="backup-link kl-focus"
-              data-testid="backup-open"
+              class="data-link kl-button"
+              data-testid="data-open"
               type="button"
-              onClick={(event) => navigation.openBackup(event.currentTarget)}
+              onClick={(event) => navigation.openData(event.currentTarget)}
               aria-haspopup="dialog"
             >
-              Kopia zapasowa
+              <Icon name="data" /> Moje dane
             </button>
           </div>
         </div>
       </footer>
-      <backup.Dialog />
+      <data.Dialog />
       <dialog
         id="dialog"
         data-testid="workspace-dialog"
@@ -83,7 +95,22 @@ function App() {
 
 render(() => <App />, requireId("app"));
 const ocenomat = initializeOcenomat();
+// Consume the public fragment once. A same-document invitation must not leave a draft.
+function invitation(previous = "#/") {
+  const id = invitationFromUrl(location.href, location.href);
+  if (id) history.replaceState(history.state, "", previous || "#/");
+  return id;
+}
+const initialInvitation = invitation();
+window.addEventListener("hashchange", (event) => {
+  const id = invitation(new URL(event.oldURL).hash);
+  if (!id) return;
+  event.stopImmediatePropagation();
+  data.openInvitation(id);
+});
 initialize(ocenomat, navigation);
+guardEnrollment(hasDraft);
+if (initialInvitation) data.openInvitation(initialInvitation);
 installHints(document);
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {

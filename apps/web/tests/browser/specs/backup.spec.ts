@@ -53,3 +53,23 @@ test("downloads damaged lesson data and restores a working backup", async ({
   await classes.open();
   await classes.expectClassVisible("7B · przykład");
 });
+
+test("keyboard Back and Escape clear the selected restore without changing the saved class", async ({
+  workspace,
+  classes,
+}) => {
+  await workspace.open(classBackup("Obecna"));
+  const dialog = await workspace.openDataByKeyboard();
+  await dialog.expectNoSyncActions();
+  const other = classBackup("Inna");
+  await dialog.reviewRestore(other);
+  await dialog.backByKeyboard();
+  await dialog.reviewRestore(other);
+  await dialog.closeByEscape();
+  await workspace.expectBackupFocused();
+  const reopened = await workspace.openDataByKeyboard();
+  await reopened.closeByEscape();
+  await classes.open();
+  await classes.expectClassVisible("Obecna");
+  await classes.expectClassAbsent("Inna");
+});

@@ -51,7 +51,7 @@ export class WorkspacePage {
   }
 
   async expectBackupFocused() {
-    await expect(this.page.getByTestId("backup-open")).toBeFocused();
+    await expect(this.page.getByTestId("data-open")).toBeFocused();
   }
 
   async expectHomeLinkFocused() {
@@ -68,8 +68,15 @@ export class WorkspacePage {
     return new ActionHint(this.page.getByTestId("page-heading-cyk").getByTestId("board-enter"));
   }
 
+  async openDataByKeyboard() {
+    await this.page.getByTestId("data-open").press("Enter");
+    const dialog = new BackupDialog(this.page);
+    await dialog.expectHomeFocused();
+    return dialog;
+  }
+
   private async openBackup() {
-    await this.page.getByTestId("backup-open").click();
+    await this.page.getByTestId("data-open").click();
     return new BackupDialog(this.page);
   }
 

@@ -26,7 +26,10 @@ assertions. Derive expectations independently: compare copied participant IDs
 with the original roster, not the output of the copy helper.
 
 - In `apps/web/tests`, use `node:test` and `node:assert/strict`. Give each
-  row of a table of inputs and expected results its own named test.
+  row of a table of inputs and expected results its own named test. Put
+  `*.test.cts` files in `features/` for tool behavior, `storage/` for local
+  saves and backups, or `sync/` for shared data. Keep reusable setup beside
+  the tests, for example [snapshot.cts](../apps/web/tests/sync/snapshot.cts).
 - In `apps/api/tests`, use `[Fact]` for one scenario and `[Theory]` for
   variants of the same rule. Exercise HTTP through `WebApplicationFactory<Program>`.
   Test migrations on fresh and populated temporary SQLite files.
@@ -93,9 +96,11 @@ await classes.expectClassAbsent("7B · przykład");
 
 [CI](../.github/workflows/check.yml) runs `npm run check` (including Node
 tests), `npm run build` and `scripts/check-api.sh` (including xUnit). Run
-`npm run test:browser` manually for Chromium and Firefox. See the
-[local setup](development.md#checks).
+`npm run test:browser` for the [offline build](development.md#checks) and
+`scripts/check-sync.sh` for [HTTPS sync](development.md#rehearse-browser-sync-on-loopback).
+Both use Chromium and Firefox.
 
 Wait for observable results, not sleeps or custom polling. Keep retries at
-zero. Retain failure traces and screenshots. Give each skip a reason, an owner
-and a condition for restoring the test. Never count a skip as a pass.
+zero. Retain failure traces and screenshots only for the offline build.
+Sync traces can expose authentication codes. Give each skip a reason, an
+owner and a condition for restoring the test. Never count a skip as a pass.

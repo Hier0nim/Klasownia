@@ -6,6 +6,19 @@ export function phaseSeconds(timer: Timer, phase: Timer["phase"]) {
   return timer[phase] * 60 + timer[`${phase}Seconds`];
 }
 
+/** A settings write resets the clock. It cannot represent a sound-only edit mid-phase. */
+export function atTimerStart(timer: Timer) {
+  const { clock } = timer;
+  return (
+    !clock.ends &&
+    clock.left === phaseSeconds(timer, "work") &&
+    clock.seconds === clock.left &&
+    !timer.finished &&
+    timer.phase === "work" &&
+    timer.round === 1
+  );
+}
+
 /** Pick the timer display style. @param left Seconds remaining. */
 export function timerFeedback(timer: Timer, left: number) {
   if (timer.finished) return "finished";

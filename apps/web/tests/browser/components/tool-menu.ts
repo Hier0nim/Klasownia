@@ -25,7 +25,7 @@ export class ToolMenu {
 
   async openBackup() {
     await this.open();
-    await this.root.getByTestId("menu-backup").press("Enter");
+    await this.root.getByTestId("menu-data").press("Enter");
     return new BackupDialog(this.root.page());
   }
 
