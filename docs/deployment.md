@@ -1,42 +1,41 @@
-# Run the API with Docker Compose
+# Mikrus setup and recovery
 
-From the repo root on Linux, use a local Docker Engine and Compose v2.
-The .NET image runs as UID 1654. Give it private directories for SQLite and
-Data Protection keys. Set `KLASOWNIA_PORT` to a free loopback port.
+## Prepare the host
 
-To send email codes, set `Brevo__ApiKey` and `Brevo__SenderEmail` in
-`infra/mikrus/.env` before startup. Use a verified Brevo sender address.
-Keep the file private (mode `600`) and avoid logging `docker compose config`
-output because it includes the key. Without both settings, the API sends no mail.
+Use a dedicated non-root account on x86-64 Linux with Docker Compose v2,
+Python 3 with SQLite, Bash, GNU tar, `mountpoint` and curl. Docker must
+preserve the account's UID and GID on bind mounts.
 
-```sh
-cd infra/mikrus
-sudo install -d -m 700 -o 1654 -g 1654 data keys
-export KLASOWNIA_PORT=5187
-docker compose up --build -d
-```
+Create `~/apps/klasownia/` with empty `data/` and `keys/` directories (all
+`0700`). Manage API settings in GitHub, not in the generated `.env`.
+The rendered Compose config contains the Brevo key.
 
-After startup, check for `Healthy` in the same shell.
+- Proxy `https://api.klasownia.pl` to `127.0.0.1:$KLASOWNIA_PORT`. Preserve
+  `Origin`, cookies, preflight requests and WebSocket upgrades. Set
+  `X-Forwarded-For` and `X-Forwarded-Proto`. Omit query strings, cookies and
+  bodies from logs.
+- Mount Cytrus outside the project. Test directory renames. Serve `klasownia/`
+  at `https://klasownia.pl` without rewriting or caching `/` or `/shell.js`.
+- Restrict GitHub's `production` environment to `main`. Add the variables and
+  secrets listed in the [deploy job](../.github/workflows/ci.yml) to that
+  environment. Set `KNOWN_PROXY` to the trusted proxy IP as seen by the API
+  container. Recheck it if you recreate the Compose network. Set `CYTRUS_ROOT`
+  to the mount point. Use a dedicated SSH key and verify the host fingerprint
+  in the provider console.
 
-```sh
-curl -fsS "http://127.0.0.1:$KLASOWNIA_PORT/api/health"
-```
+## Recover a failed release
 
-Run `docker compose down` in `infra/mikrus`
-to stop the API. Back up `keys/` separately from `data/`. Losing old keys
-makes the documents they protect unreadable.
+- If `~/apps/klasownia/pending` exists, check the running image and database
+  schema before retrying. Never start the old API against a migrated database.
+- If `klasownia/` is missing on Cytrus, rename the intact `.klasownia-pending/`
+  back to `klasownia/`.
+- If only web publishing failed, verify that the API is healthy, its image ID
+  matches `image.id` and its tag matches the commit in `pending`. Check that
+  `compose.yaml` and `.env` match the running API. Only then rename `pending`
+  to `release` and retry the deployment.
+- Restoring a snapshot discards newer edits and can revive revoked sessions.
+  Stop the writer and preserve its files first. Restore `klasownia.db` from a
+  `backups/upgrade.*` marked `verified` and the matching `key-backups/upgrade.*`
+  into empty `data/` and `keys/` directories. Never reuse old WAL files.
 
-## Mikrus routing
-
-The Compose commands above run the API locally. SSH deployment to Mikrus is
-disabled because the script cannot verify a backup.
-
-Keep the static site on Cytr.us. The proxy for `https://api.klasownia.pl`
-must forward WebSocket upgrades to the API.
-
-Keep `KLASOWNIA_BIND=127.0.0.1` unless the operator confirms the proxy needs
-another address. `0.0.0.0` exposes plain HTTP on all IPv4 interfaces.
-
-Leave `KnownProxy` unset unless you know the IP address of the proxy that
-connects directly to the API. Set it to that IP only if you trust the proxy
-to confirm that the browser used HTTPS.
+Keep encrypted backups off the host. Store the complete key ring separately.

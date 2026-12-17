@@ -14,20 +14,18 @@
 | [`apps/api/src/Features/`](../apps/api/src/Features/)       | Access, classes, teaching tools and sync            |
 | [`apps/api/src/Persistence/`](../apps/api/src/Persistence/) | SQLite, EF Core migrations and row encryption       |
 | [`apps/api/tests/`](../apps/api/tests/)                     | xUnit tests by feature, with fixtures in `Support/` |
+| [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)   | Checks and production deployment                    |
+| [`infra/mikrus/`](../infra/mikrus/)                         | [Host setup and recovery](deployment.md)            |
 
 ## Run the web app and API
 
-Run `devenv up` from the repo root. Use synthetic data and a separate browser
-profile per checkout. Otherwise checkouts share cookies and local saves. Open
-<https://127.0.0.1:5174> and accept the certificate for this site only.
+Run `devenv up` from the repo root. Open <https://localhost:5174> and accept
+the certificate for this site only. Use synthetic data and a separate browser
+profile per checkout. Browsers keep saves and cookies for `localhost` and
+`127.0.0.1` separate.
 
-The dev server redirects pages from `localhost:5174` to `127.0.0.1:5174` so the
-app and API share one origin. Browsers keep local saves and cookies for these
-hosts separate.
-
-Only `devenv up` enables sync by default. Vite reloads web changes but does
-not serve the built service worker. `dotnet watch` restarts the API for edits
-it cannot apply live. Request a new code after a restart. Restart `devenv up`
+Vite proxies the API and reloads web changes without the service worker.
+Request a new code if `dotnet watch` restarts the API. Restart `devenv up`
 after changing dependencies or process settings.
 
 To test pairing, open the same URL in two separate browser profiles on this
@@ -135,55 +133,42 @@ whole save will fit in a restore request.
 The API returns `code` and `limitBytes` and rejects the whole request without
 changing the workspace or advancing its cursor.
 
+### Sync limits and recovery
+
+The API uses the time it receives a timer command, so offline times are
+provisional. Selecting an Ocenomat set changes only the current tab.
+
+Sync rejects combined edits such as creating and selecting a lesson, copying
+and selecting a division, or applying timer settings and starting the clock.
+Generating a tournament schedule, editing several pupils at once and extending
+a running timer also fail without blocking later saves.
+
+Before reloading shared data, export unsent changes in Moje dane. Save or
+cancel drafts in other tabs before restoring a backup or signing out.
+
 ## Checks
 
-From the repo root, run `npm test`, `npm run check`, and `npm run build`.
-`npm run check` checks formatting and TypeScript and runs the Node tests.
-Run `npm run format` to apply the formatter.
+From the repo root in `devenv shell`:
 
-Run `scripts/check-api.sh` from the root to restore local tools and packages,
-build with warnings as errors, verify C# formatting and run the API tests.
+- `npm run check` checks formatting and TypeScript and runs the Node tests.
+- `npm run build` builds the offline site in `apps/web/dist`.
+- `scripts/check-api.sh` builds, checks formatting and runs the API tests.
+- `npm run test:browser` builds and tests the site under `/school/`.
+- `scripts/check-sync.sh` tests HTTPS sync on localhost ports 58439 and 58440.
 
-`npm run test:browser` builds the site and tests it under `/school/` in
-Chromium and Firefox. Run `npx playwright install chromium firefox` or set
-`KLASOWNIA_CHROMIUM` and `KLASOWNIA_FIREFOX` to compatible browser executables.
+Install browsers with `npx playwright install chromium firefox` or set
+`KLASOWNIA_CHROMIUM` and `KLASOWNIA_FIREFOX` to compatible executables.
+Run the browser suites separately so their Vite builds do not overlap.
 
 If you have no active Git hooks and `core.hooksPath` is unset, you can opt in
 with `git config --local core.hooksPath .githooks`. Linked worktrees share
 this setting.
 
-The pre-commit hook checks staged changes for whitespace and formatting errors.
-The pre-push hook and [CI](../.github/workflows/check.yml) run `npm run check`,
-`npm run build` and `scripts/check-api.sh`. Run `scripts/test-hooks.sh` after
-`npm ci` to test the hooks in a disposable worktree.
+The pre-commit hook checks staged whitespace and formatting. The pre-push
+hook runs the web and API checks without browsers. Run `scripts/test-hooks.sh`
+after `npm ci` to test the hooks in a disposable worktree.
 
-### Rehearse browser sync on loopback
-
-From the repo root in `devenv shell`, install the browsers above. Leave
-loopback ports 58439 and 58440 free. Run the sync suite separately from
-`npm run test:browser` so the Vite builds do not overlap.
-
-```sh
-scripts/check-sync.sh
-```
-
-The script builds outside `apps/web/dist`. It starts a local HTTPS API and
-checks its health before each browser run. Chromium and Firefox each get a
-fresh SQLite database, encryption keys, mailbox and pairing rate limit. The
-script stops both servers and removes the temporary files on exit. No live
-email credentials are needed. Playwright disables traces and screenshots
-because they can contain sign-in codes.
-
-The API timestamps starts and pauses when it receives them. An offline clock
-is provisional. The shared save cannot atomically create and select a lesson,
-copy and select a division, generate a tournament schedule, edit several pupils
-in one form, extend a running clock, or apply settings and start together.
-Klasownia refuses these edits without blocking later saves. If a browser
-already has an unsent local change it cannot upload, use Moje dane to export
-the local version or retain a copy and reload shared data. Save or discard
-open drafts in other tabs before restoring a backup or signing out. Choosing
-an Ocenomat set changes this tab's view, not the shared default. See the
-[testing policy](testing.md) for other checks.
+See the [testing policy](testing.md) for coverage and fixture rules.
 
 ## Commits and pull requests
 
@@ -214,13 +199,3 @@ Exports omit the theme. Restore ignores it in older backups.
 `npm test` passed. I restored a populated backup in Chromium and the theme
 stayed unchanged. I did not test Firefox.
 ```
-
-## Deploy to Cytrus
-
-1. In GitHub's `production` environment, set `CYTRUS_FTPS_USERNAME` and
-   `CYTRUS_FTPS_PASSWORD` for the `/cytrus/klasownia` FTP account.
-2. Run [Deploy to Cytrus](../.github/workflows/deploy.yml) from `main`.
-3. Open [Klasownia](https://klasownia.pl/#/cyk) to check the deployment.
-
-GitHub keeps the build for 14 days. The upload replaces `index.html` last. If
-Cytrus refuses the rename, the current `index.html` stays in place.

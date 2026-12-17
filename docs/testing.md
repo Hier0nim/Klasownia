@@ -94,11 +94,8 @@ await classes.expectClassAbsent("7B · przykład");
 
 ## Run the checks
 
-[CI](../.github/workflows/check.yml) runs `npm run check` (including Node
-tests), `npm run build` and `scripts/check-api.sh` (including xUnit). Run
-`npm run test:browser` for the [offline build](development.md#checks) and
-`scripts/check-sync.sh` for [HTTPS sync](development.md#rehearse-browser-sync-on-loopback).
-Both use Chromium and Firefox.
+See [local checks](development.md#checks) and the
+[CI workflow](../.github/workflows/ci.yml).
 
 Wait for observable results, not sleeps or custom polling. Keep retries at
 zero. Retain failure traces and screenshots only for the offline build.
