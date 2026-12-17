@@ -14,28 +14,6 @@ logger.error = (message, options) => {
 const server = await createServer({
   root: "apps/web",
   customLogger: logger,
-  plugins: [
-    {
-      name: "devenv-web-origin",
-      configureServer({ middlewares }) {
-        middlewares.use((req, res, next) => {
-          if (
-            req.method !== "GET" ||
-            (req.headers[":authority"] ?? req.headers.host) !== `localhost:${web.port}` ||
-            req.headers["sec-fetch-mode"] !== "navigate" ||
-            req.headers["sec-fetch-dest"] !== "document" ||
-            !req.url?.startsWith("/") ||
-            /^\/api(?:\/|\?|$)/i.test(req.url)
-          ) {
-            return next();
-          }
-          // Omit the fragment so the browser carries invitation links across the redirect.
-          res.writeHead(302, { Location: web.origin + req.url });
-          res.end();
-        });
-      },
-    },
-  ],
   server: {
     host: web.hostname,
     port: Number(web.port),

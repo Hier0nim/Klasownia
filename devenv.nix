@@ -7,7 +7,7 @@
 let
   apiPort = config.processes.api.ports.http.value;
   apiOrigin = "http://127.0.0.1:${toString apiPort}";
-  webOrigin = "https://127.0.0.1:5174";
+  webOrigin = "https://localhost:5174";
 in
 {
   # Node 24 LTS includes npm. Install dependencies with npm; devenv does not
@@ -65,11 +65,12 @@ in
     tls="$DEVENV_STATE/klasownia/tls"
     mkdir -p "$tls"
     openssl=${pkgs.lib.getExe pkgs.openssl}
-    # An interrupted renewal can leave a new key beside the old certificate.
-    if ! "$openssl" x509 -in "$tls/cert.pem" -checkend 86400 -noout >/dev/null 2>&1 ||
+    # Renew certificates for a different host, expiring soon or missing their key.
+    if ! "$openssl" verify -CAfile "$tls/cert.pem" -verify_hostname localhost "$tls/cert.pem" >/dev/null 2>&1 ||
+       ! "$openssl" x509 -in "$tls/cert.pem" -checkend 86400 -noout >/dev/null 2>&1 ||
        [[ $("$openssl" pkey -in "$tls/key.pem" -pubout 2>/dev/null) != "$("$openssl" x509 -in "$tls/cert.pem" -pubkey -noout)" ]]; then
       "$openssl" req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
-        -days 90 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+        -days 90 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
         -keyout "$tls/key.pem" -out "$tls/cert.pem"
     fi
     export VITE_SYNC_API_ORIGIN=${webOrigin}

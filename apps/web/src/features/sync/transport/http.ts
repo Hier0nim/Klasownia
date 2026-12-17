@@ -5,15 +5,13 @@ import { parseSavedJson } from "../../../app/workspace-data.ts";
 import { sameJson, splitDocuments, type TeachingData } from "../../../app/teaching-documents.ts";
 import type { Enrollment } from "../replica/commands.ts";
 import { counter, headSchema, readSnapshot, uuid, type Snapshot } from "../replica/rows.ts";
+import { syncApiOrigin } from "./origin.ts";
 
-/** Local rehearsal only. No configured origin means no sign-in controls or requests. */
-const configured: string | undefined = import.meta.env.VITE_SYNC_API_ORIGIN;
-export const apiOrigin =
-  configured &&
-  /^https:\/\/(localhost|127\.0\.0\.1):\d+$/.test(configured) &&
-  ["localhost", "127.0.0.1"].includes(location.hostname)
-    ? configured
-    : "";
+export const apiOrigin = syncApiOrigin(
+  location.origin,
+  import.meta.env.VITE_SYNC_API_ORIGIN,
+  import.meta.env.PROD,
+);
 export const key = "klasownia-enrollment";
 const adoptionKey = "klasownia-adoption";
 const pendingLogout = "klasownia-logout";

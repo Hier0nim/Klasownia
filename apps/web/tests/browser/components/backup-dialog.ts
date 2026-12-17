@@ -19,6 +19,10 @@ export class BackupDialog {
     await expect(this.root.getByTestId("backup-download")).toBeEnabled();
   }
 
+  async startPairing() {
+    await this.root.getByTestId("sync-pair-start").click();
+  }
+
   async expectNoSyncActions() {
     await expect(this.root.getByTestId("sync-pair-start")).toHaveCount(0);
     await expect(this.root.getByTestId("sync-add-device")).toHaveCount(0);

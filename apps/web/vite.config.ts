@@ -8,14 +8,8 @@ export default defineConfig({
   base: "./",
   plugins: [solid(), offlineShell()],
   server: {
-    host: "127.0.0.1",
-    port: 5173,
     // Exclude the API and private devenv state from workspace file serving.
     fs: { allow: [".", "../../node_modules"] },
-  },
-  preview: {
-    host: "127.0.0.1",
-    port: 4173,
   },
 });
 

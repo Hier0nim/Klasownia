@@ -31,10 +31,10 @@ ready() {
 }
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc \
-  -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 \
+  -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost \
   -keyout "$lab/key.pem" -out "$lab/cert.pem"
-export KLASOWNIA_SYNC_WEB=https://127.0.0.1:58440
-origin=https://127.0.0.1:58439
+export KLASOWNIA_SYNC_WEB=https://localhost:58440
+origin=https://localhost:58439
 dotnet build apps/api/src -o "$lab/api"
 VITE_SYNC_API_ORIGIN="$origin" npm run build -w apps/web -- --outDir "$lab/web" --emptyOutDir
 LAB="$lab" node --input-type=module <<'JS' &
@@ -42,7 +42,7 @@ import { preview } from 'vite';
 import { readFileSync } from 'node:fs';
 const file = name => readFileSync(`${process.env.LAB}/${name}.pem`);
 await preview({ root: 'apps/web', base: '/school/', build: {outDir: `${process.env.LAB}/web`},
-  preview: { host: '127.0.0.1', port: 58440, strictPort: true, https: {cert: file('cert'), key: file('key')} } });
+  preview: { host: 'localhost', port: 58440, strictPort: true, https: {cert: file('cert'), key: file('key')} } });
 JS
 web=$!
 ready "$web" "$KLASOWNIA_SYNC_WEB/school/"

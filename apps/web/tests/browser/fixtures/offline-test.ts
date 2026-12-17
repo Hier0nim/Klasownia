@@ -57,7 +57,7 @@ export const test = base.extend<{ school: School }>({
             },
           },
         ],
-        preview: { host: "127.0.0.1", port: 0, headers: { "Cache-Control": "no-store" } },
+        preview: { port: 0, headers: { "Cache-Control": "no-store" } },
       });
       const baseURL = server.resolvedUrls!.local[0];
       async function launch() {
