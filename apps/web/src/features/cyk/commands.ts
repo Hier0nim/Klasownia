@@ -1,21 +1,24 @@
+import type { TimerAction } from "../sync/replica/commands.ts";
 import type { Timer } from "../../app/workspace-schema.ts";
 import type { ConfirmAction } from "../../ui/controls.tsx";
 import { requireElement } from "../../ui/dom.ts";
 import { enableTimerAudio, playTimerCue } from "./audio.ts";
 import { secondsLeft, toggleClock } from "./clock.ts";
-import { pauseTimer, phaseSeconds, resetTimer, updateTimer } from "./timing.ts";
+import { atTimerStart, pauseTimer, phaseSeconds, resetTimer, updateTimer } from "./timing.ts";
 
 /** Connect the timer's controls to its saved state. @param timer Saved timer. @param ui Save, confirm and update the clock display. */
 export function createTimerCommands(
   timer: Timer,
   ui: {
-    commit: () => void;
-    confirm: ConfirmAction;
+    localOnly: () => boolean;
+    commit: (action?: TimerAction) => void;
+    confirm: (...args: [...Parameters<ConfirmAction>, action?: TimerAction]) => void;
     setNow: (time: number) => void;
     saveSettings: (
       form: HTMLFormElement,
       apply: (timer: Timer) => void,
       restore: () => void,
+      action?: TimerAction,
     ) => void;
     savingSettings: () => boolean;
     settingsBlocked: () => boolean;
@@ -87,6 +90,10 @@ export function createTimerCommands(
       if (action === "start") toggleClock(target.clock);
     };
     const restore = () => restoreFields(form, action === "apply");
+    const intent: TimerAction | undefined =
+      action === "start"
+        ? undefined
+        : { kind: "timer", command: action === "reset" ? "reset" : "settings" };
     if (timer.clock.ends || (timer.clock.left > 0 && timer.clock.left < timer.clock.seconds)) {
       closeSheet(form);
       if (action === "start") {
@@ -96,6 +103,7 @@ export function createTimerCommands(
           "Uruchom od początku",
           (draft) => run(draft.timer),
           restore,
+          intent,
         );
       } else {
         ui.confirm(
@@ -104,10 +112,11 @@ export function createTimerCommands(
           action === "reset" ? "Od początku" : "Zastosuj",
           (draft) => run(draft.timer),
           restore,
+          intent,
         );
       }
     } else {
-      ui.saveSettings(form, run, restore);
+      ui.saveSettings(form, run, restore, intent);
     }
   }
 
@@ -138,7 +147,7 @@ export function createTimerCommands(
       );
     } else if (start) {
       toggleClock(timer.clock);
-      ui.commit();
+      ui.commit({ kind: "timer", command: "start" });
     } else closeSheet(form);
   }
 
@@ -169,11 +178,11 @@ export function createTimerCommands(
       if (advanced && timer.sound !== false) playTimerCue(timer.finished ? "finished" : "phase");
       reportedSecond = undefined;
       ui.setNow(time);
-      ui.commit();
+      ui.commit({ kind: "timer", command: "pause" });
     },
     /** Extend the current phase. @param seconds Seconds to add. */
     extend(seconds: number) {
-      if (ui.savingSettings()) return;
+      if (ui.savingSettings() || !ui.localOnly()) return;
       if (timer.clock.ends) timer.clock.ends += seconds * 1000;
       else timer.clock.left += seconds;
       timer.clock.seconds = Math.max(timer.clock.seconds, secondsLeft(timer.clock));
@@ -218,9 +227,10 @@ export function createTimerCommands(
     /** Toggle timer audio. */
     toggleSound() {
       if (ui.savingSettings()) return;
+      if (!atTimerStart(timer) && !ui.localOnly()) return;
       timer.sound = timer.sound === false;
       if (timer.sound) enableTimerAudio();
-      ui.commit();
+      ui.commit({ kind: "timer", command: "settings" });
     },
   };
 }

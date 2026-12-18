@@ -1,0 +1,9 @@
+**
+!global.json
+!Directory.Build.props
+!apps/api/src/Klasownia.Api.csproj
+!apps/api/src/**/*.cs
+**/bin/
+**/obj/
+**/data/
+**/keys/

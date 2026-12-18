@@ -1,0 +1,164 @@
+.sync-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.sync-code-panel {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 18px 12px;
+  background: color-mix(in srgb, var(--kl-paint-mint) 18%, var(--kl-raised));
+  border-radius: 16px;
+  text-align: center;
+}
+.sync-code-panel > span:first-child,
+.sync-label {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.sync-label small {
+  color: var(--kl-muted);
+  font-weight: 450;
+  font-size: 0.875rem;
+}
+.sync-label .kl-field {
+  font-size: 1rem;
+  font-weight: 450;
+}
+.sync-code-panel .sync-pin,
+.sync-label .sync-code-field {
+  font-variant-numeric: tabular-nums;
+  font-size: min(2.4rem, 11vw);
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  text-align: center;
+}
+.sync-label .sync-code-field {
+  font-size: min(1.65rem, 8vw);
+}
+.sync-invite {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px;
+  align-items: center;
+}
+.sync-invite .sync-pin {
+  font-size: clamp(1.7rem, 8vw, 2rem);
+}
+.sync-qr {
+  width: min(100%, 14rem);
+  max-height: 45dvh;
+  object-fit: contain;
+  max-width: 100%;
+  justify-self: center;
+  border-radius: var(--kl-radius-control);
+}
+.sync-state,
+.sync-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--kl-muted);
+}
+.sync-time {
+  font-variant-numeric: tabular-nums;
+}
+.sync-code-panel .sync-time {
+  color: var(--kl-ink);
+}
+.data-row .sync-time {
+  display: flex;
+}
+.data-row:has(.sync-time):disabled {
+  opacity: 1;
+  color: var(--kl-muted);
+}
+.sync-state[data-state="confirmed"] svg,
+.sync-current {
+  color: light-dark(#307459, #a4d5cc);
+}
+.sync-state[data-warning] {
+  color: var(--kl-error);
+}
+.sync-device {
+  padding: 12px;
+}
+.sync-device + .sync-device {
+  border-top: 1px solid var(--kl-divider);
+}
+.sync-device-info,
+.sync-device-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sync-device-actions {
+  gap: 4px;
+  margin-left: auto;
+}
+.sync-device-info > div:nth-child(2) {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.sync-device-info strong,
+.sync-device-info small {
+  display: block;
+}
+.sync-device-info small {
+  color: var(--kl-muted);
+  font-size: 0.8125rem;
+}
+.sync-current {
+  font-weight: 620;
+}
+.sync-device-actions .kl-button {
+  min-width: 44px;
+  min-height: 44px;
+  border-color: transparent;
+  padding: 6px;
+  color: var(--kl-muted);
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+.sync-device form {
+  margin-top: 12px;
+}
+.sync-device form p {
+  font-size: 0.9375rem;
+}
+.sync-device .data-pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+}
+@media (max-height: 500px) {
+  .sync-steps {
+    gap: 12px;
+  }
+  .sync-code-panel {
+    padding-block: 12px;
+    gap: 4px;
+  }
+}
+.sync-current {
+  display: block;
+}
+.sync-linked {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  font-weight: 600;
+}
+.sync-linked svg {
+  width: 36px;
+  color: light-dark(#307459, #a4d5cc);
+}
+.data-row + .sync-linked,
+.sync-linked + .data-row {
+  border-top: 1px solid var(--kl-divider);
+}

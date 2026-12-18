@@ -5,7 +5,7 @@ import { requireId } from "../ui/dom.ts";
 export interface ToolNavigation {
   goTo: (hash: "#/" | "#/klasy") => void;
   startBoard: (trigger: HTMLElement) => void;
-  openBackup: (trigger: HTMLElement) => void;
+  openData: (trigger: HTMLElement) => void;
   toggleTheme: () => void;
 }
 
@@ -18,7 +18,7 @@ export { navigationLayout };
 const equivalents = {
   home: ".top .home-link, .phone-back",
   board: ".page-actions .board-control",
-  backup: ".backup-link",
+  data: ".data-link",
   theme: ".top .theme-toggle",
   set: "#lesson-menu-trigger",
 };
@@ -71,7 +71,7 @@ export function watchNavigationLayout() {
       if (active.matches(".phone-back, .home-link")) focusNavigation(null);
       else if (active.matches(".board-control")) focusNavigation(null, "board");
       else if (active.closest(".top")) focusNavigation(null, "theme");
-      else if (active.closest(".app-footer")) focusNavigation(null, "backup");
+      else if (active.closest(".app-footer")) focusNavigation(null, "data");
     }
   }
   const app = requireId("app");

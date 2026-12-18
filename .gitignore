@@ -20,3 +20,26 @@
 /apps/web/.env
 /apps/web/.env.*
 !/apps/web/.env.example
+
+# .NET
+bin/
+obj/
+TestResults/
+
+# Local release package
+/release.tar
+
+# Local API configuration and SQLite files
+/apps/api/**/.env
+/apps/api/**/.env.*
+!/apps/api/**/.env.example
+/apps/api/**/appsettings.*Local.json
+/apps/api/**/secrets.json
+/apps/api/**/data/
+/apps/api/**/keys/
+/apps/api/**/*.db
+/apps/api/**/*.db-*
+/apps/api/**/*.sqlite
+/apps/api/**/*.sqlite-*
+/apps/api/**/*.sqlite3
+/apps/api/**/*.sqlite3-*

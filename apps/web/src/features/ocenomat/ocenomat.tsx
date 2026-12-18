@@ -1,3 +1,4 @@
+import type { CabinetAction } from "../sync/replica/cabinet-actions.ts";
 import { createMemo, createSignal, flush, For } from "solid-js";
 import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
 import { focusNavigation, navigationLayout, type ToolNavigation } from "../../app/navigation.ts";
@@ -17,6 +18,7 @@ import {
   COLORS,
   MAX_MACHINES,
 } from "./model.ts";
+import { saveNotices } from "../../app/save-state.ts";
 import { persistence, recheckStorage } from "../../app/browser-storage.ts";
 import { installBackdrop } from "../../ui/backdrop.ts";
 import { requireId } from "../../ui/dom.ts";
@@ -57,6 +59,7 @@ const editorWarnings = {
   conflict: "Ten zestaw zmienił się w innej karcie. Nie zapisano zmian.",
   stale: "W innej karcie wczytano kopię. Nie zapisano zmian.",
   damaged: "Zapis jest uszkodzony. Wczytaj kopię zapasową.",
+  unsupported: saveNotices.unsupported,
   offline: "Zapis jest niedostępny. Odśwież stronę.",
   unavailable: "Nie udało się zapisać. Spróbuj ponownie.",
   limit: "Możesz mieć maksymalnie 30 zestawów.",
@@ -138,7 +141,13 @@ function selectSet(id: string | null) {
   }
 }
 /** Publish a single set only after its edit has committed. */
-async function commit(id: string, before?: CabinetSet, after?: CabinetSet) {
+async function commit(
+  id: string,
+  before: CabinetSet | undefined,
+  after: CabinetSet | undefined,
+  edit: CabinetAction["edit"],
+  boxId?: string,
+) {
   if (saving) return false;
   saving = true;
   const form = el("editor-form");
@@ -152,9 +161,18 @@ async function commit(id: string, before?: CabinetSet, after?: CabinetSet) {
   }
   form.inert = true;
   try {
-    const saved = await storage.saveSet(id, before, after);
+    const saved = await storage.saveSet(id, before, after, {
+      kind: "cabinet",
+      setId: id,
+      edit,
+      boxId,
+    });
     if (saved !== "saved" && fromEditor) {
       setSaveProblem(saved);
+      return false;
+    }
+    if (saved === "unsupported") {
+      showError(saveNotices.unsupported);
       return false;
     }
     if (saved === "stale" || saved === "conflict") {
@@ -165,7 +183,7 @@ async function commit(id: string, before?: CabinetSet, after?: CabinetSet) {
     if (saved !== "saved") {
       showError(
         saved === "damaged"
-          ? "Pobierz uszkodzony zapis przez „Kopia zapasowa”, a potem wczytaj poprawną kopię."
+          ? "Pobierz uszkodzony zapis przez „Moje dane”, a potem wczytaj poprawną kopię."
           : "Nie udało się zapisać zestawów. Sprawdź dostęp przeglądarki do zapisu i spróbuj ponownie.",
       );
       return false;
@@ -1054,7 +1072,7 @@ async function saveEditor(event: SubmitEvent) {
   };
   if (saved.tasks.length && !saved.round) saved.round = makeRound(saved);
   const { creating } = editor();
-  if (!(await commit(saved.id, previous, saved))) return;
+  if (!(await commit(saved.id, previous, saved, creating ? "create" : "editor"))) return;
   await refreshEditorSave();
   selectSet(saved.id);
   flush();
@@ -1174,7 +1192,7 @@ async function deleteMachine() {
     ))
   )
     return;
-  if (!(await commit(id, originalSet))) return;
+  if (!(await commit(id, originalSet, undefined, "delete"))) return;
   await refreshEditorSave();
   clearDraft();
   showView("library", "library-title");
@@ -1190,7 +1208,7 @@ async function openLesson(id: string) {
     return;
   }
   if (!selected.round) {
-    if (!(await commit(id, selected, { ...selected, round: makeRound(selected) }))) {
+    if (!(await commit(id, selected, { ...selected, round: makeRound(selected) }, "shuffle"))) {
       showView("library", "library-title");
       return;
     }
@@ -1225,7 +1243,7 @@ async function openBox(id: string, opener: HTMLButtonElement) {
       ...m.round,
       boxes: m.round.boxes.map((item) => (item.id === id ? { ...item, opened: true } : item)),
     };
-    if (!(await commit(m.id, m, { ...m, round }))) return;
+    if (!(await commit(m.id, m, { ...m, round }, "open", id))) return;
   }
   opening = true;
   if (!box.opened && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -1270,16 +1288,14 @@ async function resetRound() {
   const m = active();
   if (!m) return;
   const round = makeRound(m, (m.round?.number || 0) + 1);
-  if (!(await commit(m.id, m, { ...m, round }))) return;
+  if (!(await commit(m.id, m, { ...m, round }, "shuffle"))) return;
   syncLockerTurns();
   el("lesson-title").focus();
 }
 /** Connect the mounted view to browser-level dialog and navigation events. */
 export function initialize() {
   if (persistence.damaged !== null)
-    showError(
-      "Nie można odczytać zestawów. Pobierz oryginał lub wczytaj kopię przez „Kopia zapasowa”.",
-    );
+    showError("Nie można odczytać zestawów. Pobierz oryginał lub wczytaj kopię przez „Moje dane”.");
   else if (!persistence.readable)
     showError("Przeglądarka nie udostępniła zapisanych zestawów. Sprawdź dostęp do zapisu.");
   installBackdrop(el("sets-dialog"), () => el("sets-dialog").close());

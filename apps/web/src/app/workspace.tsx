@@ -1,3 +1,6 @@
+import { saveState, setSaveState, saveNotices } from "./save-state.ts";
+import { classForm, type ClassAction } from "../features/sync/replica/class-actions.ts";
+import type { Action } from "../features/sync/replica/commands.ts";
 import { createSignal, flush, For, Show } from "solid-js";
 import { render as renderSolid, type JSX } from "@solidjs/web";
 import {
@@ -19,7 +22,7 @@ import {
   updateAttendance,
 } from "../features/losik/turns.ts";
 import { id, initialGame } from "./storage.ts";
-import { persistence, recheckStorage } from "./browser-storage.ts";
+import { enrolled, persistence, recheckStorage } from "./browser-storage.ts";
 import { watchTabSaves } from "./tab-sync.ts";
 import { tools, type Tool } from "./tools.ts";
 import { mountLibrary } from "../features/activities/library.tsx";
@@ -82,16 +85,6 @@ function activeControl() {
 const { workspace } = persistence;
 const state = workspace.state;
 const [classListChanged, notifyClassList] = createSignal(undefined, { equals: false });
-const saveNotices = {
-  saved: "Dane zapisują się w tej przeglądarce.",
-  damaged:
-    "Nie można odczytać zapisu Klasowni. Otwórz „Kopia zapasowa”, aby pobrać uszkodzony zapis lub wczytać kopię.",
-  stale:
-    "Inna karta zapisała nowsze dane. Pobierz kopię tej karty przez „Kopia zapasowa”, zanim odświeżysz stronę.",
-  unavailable:
-    "Przeglądarka nie zapisała zmian. Pobierz kopię przez „Kopia zapasowa” i zostaw tę kartę otwartą.",
-};
-
 let board = false;
 let currentPage: Tool | "home" = "home";
 let previousBoardFocus: HTMLElement | null = null;
@@ -103,6 +96,7 @@ let feedbackFrame = 0;
 let dialogAction: DialogAction | null = null;
 let dialogUsesWorkspaceSave = true;
 let dialogCompletion: {
+  intent?: Action;
   message?: string;
   resetForm?: () => void;
   focusAfterSave?: string;
@@ -129,21 +123,28 @@ let renderedHash = location.hash;
 let renderedEntry = window.navigation?.currentEntry?.key;
 let teamDestination: Workspace["teamDestination"];
 
+/** Direct controls mutate the displayed model. Refuse local-only actions before that happens. */
+function localOnly() {
+  if (enrolled) announce(saveNotices.unsupported);
+  return !enrolled;
+}
+
 /** Save the workspace in this browser and expose a storage failure in the footer. */
-async function save() {
-  const result = await workspace.save();
+async function save(action?: Action) {
+  const result = await workspace.save(action);
+  if (result === "unsupported") {
+    publishWorkspace();
+    if (currentPage === "ocenomat") ocenomat.publish(persistence.cabinet.state, true);
+  }
   recheckStorage();
   reportSave(result);
   return result;
 }
 
 function reportSave(result: keyof typeof saveNotices) {
-  const label = requireId("local-label");
-  const message = saveNotices[result];
-  if (label.textContent === message) return;
-  label.textContent = message;
-  label.toggleAttribute("data-warning", result !== "saved");
-  if (result === "damaged" || result === "unavailable") announce(message);
+  if (saveState() === result) return;
+  setSaveState(result);
+  if (result !== "saved") announce(saveNotices[result]);
 }
 /** Leave a blank frame so a repeated result produces a new live region update. */
 function describeResult(message: string) {
@@ -216,14 +217,16 @@ function switchActivity(tool: ActivityTool, next: Activity, draft = state) {
     pauseGameClocks(draft.game, true);
     draft.game.stage = "paused";
   }
-  activateActivity(draft, tool, next, hasActivity(current));
+  // Shared selection keeps the outgoing server row even if the library hides blank drafts.
+  activateActivity(draft, tool, next, !!enrolled || hasActivity(current));
   return true;
 }
 
 /** Reuse the linked lesson when possible. A blank draft can take a roster without switching lessons. */
 function setSource(tool: ActivityTool, entry: RosterEntry) {
-  applySource(tool, entry, state);
-  commit();
+  const selected = applySource(tool, entry, state);
+  if (enrolled && !selected) return announce(saveNotices.unsupported);
+  commit(selected ? { kind: "select", tool, id: selected.id } : undefined);
 }
 
 function applySource(tool: ActivityTool, entry: RosterEntry, draft: Workspace) {
@@ -235,8 +238,13 @@ function applySource(tool: ActivityTool, entry: RosterEntry, draft: Workspace) {
     activityIndex(draft, tool).saved.find(
       (record) => !record.archived && record.roster?.classId === entry.id,
     );
-  if (blank && entry.students.length && (current.name || !existing)) draft.sources[tool] = roster;
+  const populate = blank && entry.students.length && (current.name || !existing);
+  // Selecting a saved lesson is atomic. Replacing the current roster or creating a lesson is not.
+  if (enrolled && (!existing || populate || (tool === "gramy" && draft.game.stage === "live")))
+    return;
+  if (populate) draft.sources[tool] = roster;
   else switchActivity(tool, existing || freshActivity(tool, id(), "", roster, draft), draft);
+  return existing || undefined;
 }
 
 /** Release the previous view even if its native close event is still queued. */
@@ -302,7 +310,8 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
     close: () => requestDismiss(dialog),
     creationStatus,
     resetCreation: () => setCreationStatus(""),
-    create: (filter) => newActivity(tool, filter, saveLesson),
+    create: (filter) =>
+      enrolled ? setCreationStatus(saveNotices.unsupported) : newActivity(tool, filter, saveLesson),
     copy() {
       if (tool !== "sklady") return;
       const current = activityRecord(state, "sklady");
@@ -316,9 +325,18 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       void saveLesson(copyDivision(current, id(), name));
     },
     open(record) {
+      if (
+        enrolled &&
+        record.id !== index().active.id &&
+        tool === "gramy" &&
+        state.game.stage === "live"
+      ) {
+        setCreationStatus(saveNotices.unsupported);
+        return;
+      }
       const changed = switchActivity(tool, record);
       dialog.close();
-      if (changed) commit();
+      if (changed) commit({ kind: "select", tool, id: record.id });
     },
     rename(form, key, name, saved, reload) {
       const draft = structuredClone(state);
@@ -326,7 +344,11 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       if (!record) return;
       if (key === index().active.id) activityIndex(draft, tool).active.name = name;
       else record.name = name;
-      void runDialogSave(form, () => saveDialogProposal(draft, reload), saved);
+      void runDialogSave(
+        form,
+        () => saveDialogProposal(draft, reload, { kind: "rename", tool, id: key }),
+        saved,
+      );
     },
     renameActions: (cancel) => (
       <DialogSaveActions
@@ -338,19 +360,23 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
     ),
     resetRename: resetDialogSave,
     archive(record) {
+      if (enrolled && record.id === index().active.id) {
+        setCreationStatus(saveNotices.unsupported);
+        return;
+      }
       if (record.id === index().active.id) switchActivity(tool, freshActivity(tool, id()));
       const archived = activityRecord(state, tool, record.id);
       if (archived) archived.archived = true;
-      commit();
+      commit({ kind: "archive", tool, id: record.id });
     },
     remove(record) {
       const library = index();
       library.saved = library.saved.filter((item) => item.id !== record.id || !item.archived);
-      commit();
+      commit({ kind: "deleteLesson", tool, id: record.id });
     },
     restore(record) {
       delete record.archived;
-      commit();
+      commit({ kind: "archive", tool, id: record.id });
     },
   });
   showDialog();
@@ -388,6 +414,12 @@ function refreshSource(tool: ActivityTool) {
     return;
   const entry = findClass(list.classId);
   if (!entry || entry.archived) return;
+  if (
+    tool === "sklady" &&
+    (state.groups.teams.length || state.groups.locked.length) &&
+    !localOnly()
+  )
+    return;
   const students = refreshedStudents(entry.students, list.students);
   if (!students) return showRosterWarning();
   list.students = students;
@@ -399,7 +431,7 @@ function refreshSource(tool: ActivityTool) {
   if (tool === "gramy") requireId("tournament-class").focus();
   if (tool === "sklady") adjustGroupAttendance();
   if (tool === "losik") updateAttendance(state.picker, participants(tool));
-  save();
+  save({ kind: "refresh", tool });
   render();
   describeResult("Odświeżono listę uczestników.");
 }
@@ -613,12 +645,13 @@ function editClass(key?: string, tool?: ActivityTool) {
       if (!name || !students.length) return "Wpisz nazwę i co najmniej jedno imię.";
       const next = { ...entry, id: entry?.id ?? id(), name, students };
       if (!list || entry) {
-        return saveClassChange(next.id, entry, next).then((result) =>
-          result === "stale"
-            ? { message: newerSaveConflict, reload: () => reloadClass(key) }
-            : result === "saved"
-              ? ""
-              : saveNotices[result],
+        return saveClassChange(next.id, entry, next, undefined, classForm(entry, next)).then(
+          (result) =>
+            result === "stale"
+              ? { message: newerSaveConflict, reload: () => reloadClass(key) }
+              : result === "saved"
+                ? ""
+                : saveNotices[result],
         );
       }
       draft.classes.push(next);
@@ -646,8 +679,9 @@ async function saveClassChange(
   before: (typeof state.classes)[number] | undefined,
   after: (typeof state.classes)[number] | undefined,
   notice?: string,
+  action?: ClassAction,
 ) {
-  const result = await workspace.saveClass(key, before, after);
+  const result = await workspace.saveClass(key, before, after, action);
   recheckStorage();
   if (result === "saved") {
     replaceClasses(state.classes);
@@ -693,7 +727,10 @@ function removeClass(key: string) {
     () => <p>Usuniesz listę klasy. Zapisane lekcje zachowają swoje składy i wyniki.</p>,
     "Usuń klasę",
     async () => {
-      const result = await saveClassChange(key, entry, undefined, "Usunięto klasę.");
+      const result = await saveClassChange(key, entry, undefined, "Usunięto klasę.", {
+        kind: "deleteClass",
+        classId: key,
+      });
       return result === "saved" ? "" : result === "stale" ? newerSaveConflict : saveNotices[result];
     },
     "item",
@@ -711,6 +748,7 @@ function launchClass(key: string, tool: ActivityTool) {
     showActivities(tool, key);
     return;
   }
+  if (!localOnly()) return;
   const roster = classRoster(entry);
   if (launch === "populate") {
     // An ID-only draft can still contain stale draws or locks from an imported save.
@@ -766,12 +804,16 @@ function openRoster(tool: "losik" | "sklady", editing: boolean) {
       let label = "Lista jednorazowa";
       let number = 2;
       while (labels.has(label)) label = "Lista jednorazowa " + number++;
+      if (enrolled) return saveNotices.unsupported;
       applySource(tool, { name: label, students }, draft);
       return "";
     },
     "workspace",
     // Creating a list replaces the opener with a button inside a collapsed chooser.
-    { focusAfterSave: editing ? undefined : `#participants-${tool} > summary` },
+    {
+      intent: editing ? { kind: "participants", tool } : undefined,
+      focusAfterSave: editing ? undefined : `#participants-${tool} > summary`,
+    },
   );
 }
 /** Edit this lesson only. An empty selection keeps the roster but excludes everyone. */
@@ -808,7 +850,11 @@ function editParticipants(tool: ActivityTool) {
       return "";
     },
     "workspace",
-    { changed: attendance.changed, message: "Zapisano uczestników." },
+    {
+      intent: { kind: "attendance", tool },
+      changed: attendance.changed,
+      message: "Zapisano uczestników.",
+    },
   );
 }
 /** Generate balanced teams from active students, retaining valid locked placements. */
@@ -906,10 +952,14 @@ function editTeams(forGame = false) {
       void runDialogSave(
         form,
         () =>
-          saveDialogProposal(draft, () => {
-            if (activityIndex(state, tool).active.id === lesson) editTeams(forGame);
-            else dialog.close();
-          }),
+          saveDialogProposal(
+            draft,
+            () => {
+              if (activityIndex(state, tool).active.id === lesson) editTeams(forGame);
+              else dialog.close();
+            },
+            { kind: "teams", tool },
+          ),
         () => {
           dialog.close();
           describeResult(forGame ? "Zapisano drużyny." : "Zapisano składy.");
@@ -924,7 +974,7 @@ function editTeams(forGame = false) {
 function drawPerson() {
   const students = participants("losik");
   pickStudent(state.picker, students);
-  commit();
+  commit({ kind: "draw" });
   const winner = students.find((student) => student.id === state.picker.current)?.name;
   animateDraw(
     main.querySelector(".draw-result"),
@@ -982,7 +1032,7 @@ function configureLockerTurns() {
     "Zapisz zmiany",
     (_, draft) => settings.apply(draft.lockerSessions?.[setId]),
     "workspace",
-    { changed: settings.changed },
+    { changed: settings.changed, intent: { kind: "turn", setId } },
   );
 }
 
@@ -1040,7 +1090,8 @@ function changeLockerTurn(action: "draw" | "next" | "defer") {
   } else {
     pickStudent(session, session.students);
   }
-  save();
+  const setId = Object.keys(lockerSessions).find((id) => lockerSessions[id] === session);
+  save(setId ? { kind: "turn", setId } : undefined);
   renderLockerTurns();
   if (action === "draw" && session.mode === "single") {
     flush();
@@ -1070,6 +1121,7 @@ export const lockerTurnPicker = {
 
 /** Return the teams to the draft that requested them, or start a new tournament. */
 function handOffTeams(teams: Team[]) {
+  if (!localOnly()) return;
   const origin = gameDraft(state, teamDestination);
   clearTeamDestination();
   if (origin) {
@@ -1093,6 +1145,7 @@ function handOffTeams(teams: Team[]) {
 }
 /** Open Składy for the active Gramy draft and remember where to return the teams. */
 function requestGameTeams() {
+  if (!localOnly()) return;
   const roster = source("gramy");
   if (roster.classId && source("sklady").classId !== roster.classId) {
     setSource("sklady", { id: roster.classId, name: roster.label, students: roster.students });
@@ -1104,13 +1157,14 @@ function requestGameTeams() {
 }
 
 function clearTeamDestination() {
-  const savedHere = teamDestination && teamDestination === state.teamDestination;
+  const savedHere = !enrolled && teamDestination && teamDestination === state.teamDestination;
   if (savedHere) delete state.teamDestination;
   teamDestination = undefined;
   return savedHere;
 }
 
 const timerCommands = createTimerCommands(state.timer, {
+  localOnly,
   commit,
   confirm: confirmAction,
   setNow,
@@ -1122,13 +1176,13 @@ const timerCommands = createTimerCommands(state.timer, {
     if (result === "unavailable") return formSaveFailed;
     return result === "saved" ? "" : saveNotices[result];
   },
-  async saveSettings(form, apply, restore) {
+  async saveSettings(form, apply, restore, intent) {
     const proposal = structuredClone(state);
     apply(proposal.timer);
     const submitted = new FormData(form);
     setSavingTimerSettings(true);
     try {
-      const result = await workspace.saveProposal(proposal);
+      const result = await workspace.saveProposal(proposal, intent);
       setTimerSaveResult(result);
       if (result !== "saved") return;
       const edits = [...new FormData(form)].filter(([key, value]) => value !== submitted.get(key));
@@ -1171,23 +1225,32 @@ const routeCallbacks = {
       state.groups[mode] = value;
     }
     state.groups.mode = mode;
-    commit();
+    commit({ kind: "groupSettings" });
   },
   /** Save the standalone draw mode. @param mode Selected radio option. */
   setPickerMode(mode: "single" | "queue") {
     state.picker.mode = mode;
-    commit();
+    commit({ kind: "draw" });
   },
   game: {
-    ...createGameCommands(() => state.game, { commit, openDialog, confirm: confirmAction }),
+    ...createGameCommands(() => state.game, {
+      localOnly,
+      commit,
+      openDialog,
+      confirm: confirmAction,
+    }),
     /** Save a name without rewriting the setup input. @param name Draft name. */
     rename(name: string) {
-      activityIndex(state, "gramy").active.name = name.trim();
-      commit();
+      if (!workspace.hasGameLibrary() && !localOnly()) return false;
+      const active = activityIndex(state, "gramy").active;
+      active.name = name.trim();
+      commit({ kind: "rename", tool: "gramy", id: active.id });
+      return true;
     },
     /** Copy the selected class to the active tournament. @param classId Class ID, or empty to clear. */
     selectClass(classId: string) {
-      if (state.game.stage !== "setup" || source("gramy").classId === classId) return;
+      if (state.game.stage !== "setup" || source("gramy").classId === classId || !localOnly())
+        return;
       const entry = findClass(classId);
       if (classId && (!entry || entry.archived || blockedRoster(entry.students, entry.name)))
         return;
@@ -1210,18 +1273,19 @@ const routeCallbacks = {
     quickMatch() {
       if (state.game.stage !== "setup" || state.game.teams.length) return;
       state.game.teams = quickTeams();
-      commit();
+      commit({ kind: "quickMatch" });
       flush();
       requireId("game-edit-teams").focus();
     },
     newGame() {
+      if (!localOnly()) return;
       if (board) endBoard(false);
       newActivity("gramy");
       flush();
       requireId("game-quick").focus();
     },
     replay() {
-      if (state.game.stage !== "finished") return;
+      if (state.game.stage !== "finished" || !localOnly()) return;
       if (board) endBoard(false);
       const draft = replayDraft(activityRecord(state, "gramy"));
       switchActivity("gramy", {
@@ -1253,7 +1317,7 @@ function syncBusy() {
 }
 
 /** Check inline settings that have not yet been applied or saved. */
-function hasInlineDraft() {
+export function hasInlineDraft() {
   if (currentPage === "cyk") {
     const form = document.querySelector<HTMLFormElement>("#timer-form");
     if (!form) return false;
@@ -1322,10 +1386,12 @@ export function adoptWorkspaceSave(canApply: () => boolean, discardWorkspace = f
 
 /** Advance expired timer phases and update countdown faces across the active page. */
 function tick() {
-  const time = Date.now();
-  const cykChanged = timerCommands.tick(time);
+  // Server deadlines must not jump forward when the device wall clock changes mid-lesson.
+  const time = enrolled ? Math.floor(performance.timeOrigin + performance.now()) : Date.now();
+  const cykChanged = workspace.canAdvanceTimer(time) && timerCommands.tick(time);
   const matchChanged = expireMatchClocks(state.game, time);
-  if (cykChanged || matchChanged) void workspace.settleClocks(time).then(recheckStorage);
+  if (cykChanged || (matchChanged && !enrolled))
+    void workspace.settleClocks(time).then(recheckStorage);
   setNow(time);
   if (
     (currentPage === "gramy" && matchChanged) ||
@@ -1465,8 +1531,8 @@ function render() {
   }
 }
 /** Persist a local state change and render the updated route. */
-function commit() {
-  const pending = save();
+function commit(action?: Action) {
+  const pending = save(action);
   render();
   return pending;
 }
@@ -1636,6 +1702,7 @@ function confirmAction(
   label: string,
   apply: (draft: Workspace) => void,
   resetForm?: () => void,
+  intent?: Action,
 ) {
   openDialog(
     title,
@@ -1646,7 +1713,7 @@ function confirmAction(
       return "";
     },
     "workspace",
-    { resetForm },
+    { resetForm, intent },
   );
 }
 function handleAction(control: HTMLElement) {
@@ -1689,23 +1756,25 @@ function handleAction(control: HTMLElement) {
     case "skip-person": {
       const list = state.sources.losik;
       if (!list) return;
+      const present = participants("losik").filter((student) => student.id !== picker.current);
+      const redraw = present.some((student) => !picker.drawn.includes(student.id));
+      if (redraw && !localOnly()) return;
       if (!list.excluded.includes(picker.current)) list.excluded.push(picker.current);
-      const present = participants("losik");
       updateAttendance(picker, present);
-      if (present.some((student) => !picker.drawn.includes(student.id))) drawPerson();
-      else commit();
+      if (redraw) drawPerson();
+      else commit({ kind: "attendance", tool: "losik" });
       return;
     }
     case "draw-queue":
       picker.queue = makePickerQueue(participants("losik"));
       picker.served = [];
-      return commit();
+      return commit({ kind: "draw" });
     case "next-person":
       advancePickerTurn(picker);
-      return commit();
+      return commit({ kind: "draw" });
     case "defer-person":
       deferPickerTurn(picker.queue);
-      return commit();
+      return commit({ kind: "draw" });
     default:
       return;
   }
@@ -1720,6 +1789,7 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
     case "roster": {
       if (!isActivityTool(tool)) return;
       const entry = findClass(value);
+      if (enrolled) control.value = source(tool).classId;
       if (entry && source(tool).classId !== value) setSource(tool, entry);
       else if (!entry && source(tool).classId) setSource(tool, { name: "", students: [] });
       return;
@@ -1728,7 +1798,7 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
     case "group-size": {
       if (change === "group-count") groups.count = Number(value);
       else groups.size = Number(value);
-      return commit();
+      return commit({ kind: "groupSettings" });
     }
     default:
       return;
@@ -1752,8 +1822,9 @@ async function whileSubmitting<T>(form: HTMLElement, action: () => Promise<T>) {
 async function saveDialogProposal(
   proposal: Workspace,
   replace = () => dialog.close(),
+  intent?: Action,
 ): Promise<string | DialogProblem> {
-  const result = await workspace.saveProposal(proposal);
+  const result = await workspace.saveProposal(proposal, intent);
   if (result === "saved") {
     publishSavedWorkspace(persistence.cabinet.state);
     return "";
@@ -1811,7 +1882,7 @@ async function submitForm(event: SubmitEvent) {
         const proposal = structuredClone(state);
         const result = await apply(data, proposal);
         return result === "" && dialogUsesWorkspaceSave
-          ? saveDialogProposal(proposal, close)
+          ? saveDialogProposal(proposal, close, dialogCompletion.intent)
           : result;
       },
       () => {
@@ -1825,6 +1896,7 @@ async function submitForm(event: SubmitEvent) {
       },
     );
   } else if (form.id === "group-form") {
+    if (!localOnly()) return;
     const groups = state.groups;
     if (data.has("group-count")) groups.count = Number(data.get("group-count"));
     if (data.has("group-size")) groups.size = Number(data.get("group-size"));

@@ -42,7 +42,7 @@ export function ToolMenu(props: ToolMenuProps) {
     }
     items.push(
       { testId: "menu-theme", label: "Zmień motyw", onClick: navigation.toggleTheme },
-      { testId: "menu-backup", label: "Kopia zapasowa", onClick: navigation.openBackup },
+      { testId: "menu-data", label: "Moje dane", onClick: navigation.openData },
       { testId: "menu-home", label: "Wszystkie narzędzia", onClick: () => navigation.goTo("#/") },
     );
     return items;

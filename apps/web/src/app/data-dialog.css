@@ -1,0 +1,163 @@
+.data-layout {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: calc(100dvh - 26px);
+}
+.data-dialog #data-heading:focus {
+  outline: none;
+}
+.data-dialog .dialog-heading {
+  padding-bottom: 10px;
+}
+.data-dialog .dialog-dismiss svg {
+  width: 22px;
+  height: 22px;
+}
+.data-dialog .data-back {
+  margin-inline: -10px -4px;
+}
+.data-body,
+.data-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  overflow-wrap: anywhere;
+}
+.data-body {
+  padding-bottom: max(var(--dialog-pad), env(safe-area-inset-bottom));
+}
+.data-group {
+  gap: 8px;
+}
+.data-group h3 {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--kl-muted);
+}
+.data-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  gap: 8px;
+}
+.data-pair .kl-button {
+  border-color: var(--kl-divider);
+  font-size: 0.9375rem;
+  padding-inline: 8px;
+}
+.data-dialog svg {
+  flex: none;
+}
+.data-rows {
+  border: 1px solid var(--kl-divider);
+  border-radius: 16px;
+  background: var(--kl-panel);
+}
+.data-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  padding: 11px 12px;
+  background: none;
+  color: var(--kl-ink);
+  text-align: left;
+  font-weight: 630;
+  cursor: pointer;
+}
+.data-row:first-child {
+  border-radius: 15px 15px 0 0;
+}
+.data-row:last-child {
+  border-bottom-left-radius: 15px;
+  border-bottom-right-radius: 15px;
+}
+.data-row + .data-row {
+  border-top: 1px solid var(--kl-divider);
+}
+.data-row small {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--kl-muted);
+  font-weight: 450;
+}
+.data-row > svg {
+  margin-left: auto;
+  color: var(--kl-muted);
+}
+.data-row:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.data-mark {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  background: var(--kl-paint-mint);
+  color: var(--kl-ink-on-paint);
+  border-radius: 11px;
+}
+.data-row:nth-child(even) .data-mark {
+  background: var(--kl-paint-lilac);
+}
+.data-mark svg {
+  width: 21px;
+  height: 21px;
+}
+.data-rows.access .data-mark {
+  background: var(--kl-canvas);
+  color: var(--kl-ink);
+}
+@media (hover: hover) {
+  .data-row:hover:enabled {
+    background: var(--kl-canvas);
+  }
+}
+@media (max-height: 500px) {
+  .data-dialog .dialog-heading {
+    padding-block: 4px;
+  }
+  .data-body {
+    gap: 12px;
+  }
+}
+.data-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  border-radius: 16px;
+  background: var(--kl-canvas);
+  padding: 14px;
+}
+.data-summary strong {
+  display: block;
+  font-size: 1.03rem;
+  letter-spacing: -0.015em;
+}
+.data-summary p,
+.data-body .muted {
+  font-size: 0.9rem;
+  color: var(--kl-muted);
+}
+.data-summary strong + p {
+  margin-top: 3px;
+}
+.data-summary[data-caution] .data-mark {
+  background: var(--kl-paint-peach);
+}
+.data-body .data-message {
+  border-radius: var(--kl-radius-control);
+  padding: 12px;
+  background: var(--kl-canvas);
+}
+.data-body .kl-field {
+  margin-top: 6px;
+}
+@media (max-width: 360px) {
+  .data-summary {
+    gap: 10px;
+    padding: 12px;
+  }
+}
