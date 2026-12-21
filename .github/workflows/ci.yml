@@ -50,14 +50,13 @@ jobs:
           npm run check
           scripts/check-api.sh
 
-      - name: Test offline and HTTPS sync in Chromium and Firefox
+      - name: Test the frontend and browser storage in Chromium and Firefox
         shell: devenv shell -- bash -e {0}
         run: |
           # Keep the locked tools first, but let Playwright check Ubuntu libraries with Ubuntu's ldd.
           export PATH="$DEVENV_PROFILE/bin:/usr/bin:$PATH"
           node_modules/.bin/playwright install --with-deps firefox chromium
-          VITE_SYNC_API_ORIGIN=https://api.klasownia.pl npm run test:browser -w apps/web -- --workers=2
-          scripts/check-sync.sh
+          npm run test:browser -w apps/web -- --workers=2
 
       - run: bash infra/mikrus/test-upload.sh
       - run: bash infra/mikrus/test-deploy.sh

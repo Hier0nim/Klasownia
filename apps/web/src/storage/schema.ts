@@ -1,0 +1,122 @@
+import { Dexie, type Table, type Transaction } from "dexie";
+import { TOOL_OWNERS } from "./types.ts";
+import type { ToolOwner } from "./types.ts";
+import { initialQuickValue, initialTimerValue } from "../classroom/records.ts";
+import type { RecordKind, RefOf, StoredPending, StoredRecovery, StoredRecordFor } from "./types.ts";
+
+export interface RevisionRow {
+  readonly id: "workspace";
+  readonly revision: number;
+}
+
+export interface GenerationRow {
+  readonly id: "generation";
+  readonly generation: string;
+}
+
+export type MetaRow = RevisionRow | GenerationRow;
+
+export type RowFor<K extends RecordKind> = Omit<RefOf<K>, "kind"> & {
+  readonly value: StoredRecordFor<K>["value"];
+  readonly version: string;
+};
+
+export interface BatchReservationRow {
+  readonly batchId: string;
+}
+
+export interface TombstoneRow {
+  readonly key: string;
+  readonly version: string;
+  readonly revision: number;
+}
+
+/** Thin static Dexie schema map: primary key first, then explicit indexes used by scoped reads. */
+export const storageSchema = {
+  meta: "id",
+  scopes: "groupId",
+  lifecycles: "groupId",
+  memberships: "groupId",
+  sessions: "groupId",
+  profiles: "[groupId+participantId], groupId",
+  draws: "groupId",
+  plays: "tournamentId",
+  schedules: "tournamentId",
+  occupancies: "tournamentId",
+  scores: "[tournamentId+matchId], tournamentId",
+  recoveries: "key, owner",
+  pending: "batchId, revision",
+  batches: "batchId",
+  tombstones: "key",
+  timers: "id",
+  names: "groupId",
+  orders: "groupId",
+  quicks: "tool",
+  divisions: "groupId",
+  arrangements: "arrangementId",
+} as const;
+export const TIMER_ROW_ID = "workspace";
+export type TargetTableName = Exclude<
+  keyof typeof storageSchema,
+  "meta" | "batches" | "pending" | "recoveries" | "tombstones"
+>;
+
+/** Seed metadata and every singleton in the same creation transaction. */
+export async function initializeWorkspace(tx: Transaction, generation: string): Promise<void> {
+  await tx.table<MetaRow, string>("meta").bulkPut([
+    { id: "generation", generation },
+    { id: "workspace", revision: 0 },
+  ]);
+  await tx.table("timers").put({
+    id: TIMER_ROW_ID,
+    value: initialTimerValue(),
+    version: generation,
+  });
+  await tx.table("quicks").bulkPut(
+    TOOL_OWNERS.map((tool) => ({
+      tool,
+      value: initialQuickValue(),
+      version: generation,
+    })),
+  );
+}
+
+export interface StorageDatabaseOptions {
+  readonly indexedDB?: IDBFactory;
+  readonly IDBKeyRange?: typeof IDBKeyRange;
+}
+
+export class StorageDatabase extends Dexie {
+  declare meta: Table<MetaRow, string>;
+  declare scopes: Table<RowFor<"scope">, string>;
+  declare lifecycles: Table<RowFor<"lifecycle">, string>;
+  declare names: Table<RowFor<"name">, string>;
+  declare memberships: Table<RowFor<"membership">, string>;
+  declare orders: Table<RowFor<"order">, string>;
+  declare sessions: Table<RowFor<"session">, string>;
+  declare profiles: Table<RowFor<"profile">, [string, string]>;
+  declare quicks: Table<RowFor<"quick">, ToolOwner>;
+  declare draws: Table<RowFor<"draw">, string>;
+  declare divisions: Table<RowFor<"division">, string>;
+  declare arrangements: Table<RowFor<"arrangement">, string>;
+  declare plays: Table<RowFor<"play">, string>;
+  declare schedules: Table<RowFor<"schedule">, string>;
+  declare occupancies: Table<RowFor<"occupancy">, string>;
+  declare scores: Table<RowFor<"score">, [string, string]>;
+  declare timers: Table<RowFor<"timer"> & { readonly id: string }, string>;
+  declare recoveries: Table<StoredRecovery, string>;
+  declare pending: Table<StoredPending, string>;
+  declare batches: Table<BatchReservationRow, string>;
+  declare tombstones: Table<TombstoneRow, string>;
+
+  constructor(name: string, options: StorageDatabaseOptions = {}) {
+    super(name, {
+      // Query cache is disabled so every read and guard check observes durable IndexedDB state.
+      cache: "disabled",
+      chromeTransactionDurability: "strict",
+      ...(options.indexedDB ? { indexedDB: options.indexedDB } : {}),
+      ...(options.IDBKeyRange ? { IDBKeyRange: options.IDBKeyRange } : {}),
+    });
+    this.version(1).stores(storageSchema);
+  }
+}

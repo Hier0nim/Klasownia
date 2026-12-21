@@ -4,7 +4,9 @@
 
 | Path                                                        | Contents                                            |
 | ----------------------------------------------------------- | --------------------------------------------------- |
-| [`apps/web/src/app/`](../apps/web/src/app/)                 | Routes, lesson controller, and storage              |
+| [`apps/web/src/app/`](../apps/web/src/app/)                 | Routes, lesson controller and manual JSON transfer  |
+| [`apps/web/src/classroom/`](../apps/web/src/classroom/)     | Classroom records, rules and native backups         |
+| [`apps/web/src/storage/`](../apps/web/src/storage/)         | IndexedDB transactions and subscriptions            |
 | [`apps/web/src/features/`](../apps/web/src/features/)       | Tool commands, models, views, and styles            |
 | [`apps/web/src/ui/`](../apps/web/src/ui/)                   | Shared controls, dialogs, icons, and hints          |
 | [`apps/web/src/theme/`](../apps/web/src/theme/)             | CSS tokens and base styles                          |
@@ -25,28 +27,11 @@ profile per checkout. Browsers keep saves and cookies for `localhost` and
 `127.0.0.1` separate.
 
 Vite proxies the API and reloads web changes without the service worker.
-Request a new code if `dotnet watch` restarts the API. Restart `devenv up`
-after changing dependencies or process settings.
+Restart `devenv up` after changing dependencies or process settings.
 
-To test pairing, open the same URL in two separate browser profiles on this
-computer. Loopback links do not reach another computer or phone. In Moje dane:
-
-1. In the profile with the test data, choose Dodaj urządzenie.
-2. In the other profile, choose Połącz z innym urządzeniem, enter the six
-   digits and select Poproś o połączenie.
-3. Compare the new numbers. Select Połącz in the first profile only if
-   they match. Choose whether to share a copy of the test data. Untouched
-   examples stay local.
-
-To test email sign-in, open Moje dane, choose Zaloguj się przez e-mail, enter
-`teacher@example.invalid` and select Wyślij kod. The API writes a private file
-and never contacts Brevo. You need no credentials. In a second terminal, run
-`devenv shell` from the repo root and read the newest message:
-
-```sh
-cd "$DEVENV_STATE/klasownia/mail"
-cat "$(ls -t *.txt | head -1)"
-```
+Export a JSON backup before reloading or closing the page. The web app keeps
+classroom edits in memory. The [browser storage test](../apps/web/tests/storage/browser/classroom-storage.spec.ts)
+opens the classroom database separately in a disposable profile.
 
 The API migrates SQLite at startup. Deleting the database alone leaves the
 keyring and browser data intact. For a full reset, back up any saves you need,
@@ -154,11 +139,9 @@ From the repo root in `devenv shell`:
 - `npm run build` builds the offline site in `apps/web/dist`.
 - `scripts/check-api.sh` builds, checks formatting and runs the API tests.
 - `npm run test:browser` builds and tests the site under `/school/`.
-- `scripts/check-sync.sh` tests HTTPS sync on localhost ports 58439 and 58440.
 
 Install browsers with `npx playwright install chromium firefox` or set
 `KLASOWNIA_CHROMIUM` and `KLASOWNIA_FIREFOX` to compatible executables.
-Run the browser suites separately so their Vite builds do not overlap.
 
 If you have no active Git hooks and `core.hooksPath` is unset, you can opt in
 with `git config --local core.hooksPath .githooks`. Linked worktrees share
