@@ -1,10 +1,6 @@
-import { enrollmentSchema } from "../../../app/pending-edits.ts";
 import { retryDeadline } from "../shared/deadlines.ts";
 import * as v from "valibot";
 import { parseSavedJson } from "../../../app/workspace-data.ts";
-import { sameJson, splitDocuments, type TeachingData } from "../../../app/teaching-documents.ts";
-import type { Enrollment } from "../replica/commands.ts";
-import { counter, headSchema, readSnapshot, uuid, type Snapshot } from "../replica/rows.ts";
 import { syncApiOrigin } from "./origin.ts";
 
 export const apiOrigin = syncApiOrigin(
@@ -15,10 +11,33 @@ export const apiOrigin = syncApiOrigin(
 export const key = "klasownia-enrollment";
 const adoptionKey = "klasownia-adoption";
 const pendingLogout = "klasownia-logout";
+export const counter = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+export const uuid = v.pipe(
+  v.string(),
+  v.uuid(),
+  v.notValue("00000000-0000-0000-0000-000000000000"),
+);
+export const headSchema = v.object({ workspaceId: uuid, generation: counter, cursor: counter });
 const scopeSchema = v.strictObject({
-  ...enrollmentSchema.entries,
+  workspaceId: uuid,
+  generation: counter,
+  deviceId: uuid,
+  enrollmentId: uuid,
   origin: v.literal(apiOrigin),
 });
+export type Enrollment = v.InferOutput<typeof scopeSchema>;
+
+/** Bindings contain only primitive fields. JSON field order can vary between tabs. */
+function sameBinding(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+) {
+  if (!a || !b) return a === b;
+  return (
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((key) => a[key] === b[key])
+  );
+}
 export function enrollment(): Enrollment | undefined {
   if (!apiOrigin) return;
   try {
@@ -30,7 +49,7 @@ export function enrollment(): Enrollment | undefined {
   }
 }
 export function current(scope: Enrollment | undefined) {
-  return !logoutPending() && sameJson(enrollment(), scope);
+  return !logoutPending() && sameBinding(enrollment(), scope);
 }
 /** Publish the binding. The caller owns navigation, including draft checks after replay. */
 export function activate(scope: Enrollment, previous?: Enrollment) {
@@ -45,7 +64,7 @@ function checkActive() {
   if (active && !current(active.scope)) throw new Error("Enrollment changed");
 }
 
-/** Serialize cookie changes and one outstanding immutable attempt across tabs. */
+/** Serialize authentication requests that can change session cookies. */
 export async function exclusive<T>(scope: Enrollment | undefined, work: () => Promise<T>) {
   // Firefox reports exceptions escaping a lock callback as uncaught page errors.
   const result = await navigator.locks.request("klasownia-sync", async () => {
@@ -158,57 +177,6 @@ export async function destination() {
   return { workspaceId, generation, cursor, canInitialUpload, deviceId: current[0].id };
 }
 export type Destination = Awaited<ReturnType<typeof destination>>;
-export async function pull(scope: Enrollment, previous?: Snapshot) {
-  const { workspaceId, deviceId, generation } = scope;
-  const query = new URLSearchParams({ workspaceId, deviceId, generation: String(generation) });
-  if (previous) query.set("after", String(previous.cursor));
-  const response = await request(`sync/teaching?${query}`);
-  const input = parseSavedJson(await response.text());
-  try {
-    return readSnapshot(input, scope, previous);
-  } catch (error) {
-    // An accepted no-op (for example unchanged attendance) advances only the head.
-    if (previous && v.parse(headSchema, input).cursor > previous.cursor) {
-      const full = await pullFull(scope);
-      if (full.rows.cursor >= v.parse(headSchema, input).cursor) return full;
-    }
-    throw error;
-  }
-  async function pullFull(scope: Enrollment) {
-    query.delete("after");
-    const full = await request(`sync/teaching?${query}`);
-    return readSnapshot(parseSavedJson(await full.text()), scope);
-  }
-}
-export async function send(path: string, body: string, mutationId: string, generation: number) {
-  const response = await post("sync/" + path, body);
-  return v.parse(
-    v.strictObject({
-      mutationId: v.literal(mutationId),
-      generation: v.literal(generation),
-      cursor: counter,
-    }),
-    await response.json(),
-  ).cursor;
-}
-/** The full-transfer endpoint alone accepts the split offline save. */
-export function transferBody(
-  target: Destination,
-  data: TeachingData,
-  mutationId = crypto.randomUUID(),
-) {
-  const { workspaceId, generation, cursor } = target;
-  const documents = Array.from(splitDocuments(data), ([key, contents]) => ({
-    key,
-    version: 1,
-    contents,
-  }));
-  return {
-    mutationId,
-    body: JSON.stringify({ workspaceId, generation, baseCursor: cursor, mutationId, documents }),
-  };
-}
-
 const adoptionSchema = v.strictObject({
   origin: v.literal(apiOrigin),
   adoptionId: uuid,
@@ -227,10 +195,10 @@ export function rememberAdoption(owner: boolean, deviceId?: string) {
 }
 /** A 401 ends an incomplete login, not a newer login in another tab. */
 export function expireAdoption(expected: NonNullable<ReturnType<typeof adoption>>) {
-  if (current(undefined) && sameJson(adoption(), expected)) localStorage.removeItem(adoptionKey);
+  if (current(undefined) && sameBinding(adoption(), expected)) localStorage.removeItem(adoptionKey);
 }
 export function cancelAdoption(expected: NonNullable<ReturnType<typeof adoption>>) {
-  if (!expected.deviceId || !current(undefined) || !sameJson(adoption(), expected))
+  if (!expected.deviceId || !current(undefined) || !sameBinding(adoption(), expected))
     throw new Error("Different session");
   localStorage.setItem(pendingLogout, JSON.stringify(expected));
   location.reload();
@@ -238,7 +206,7 @@ export function cancelAdoption(expected: NonNullable<ReturnType<typeof adoption>
 
 /** The cookie is HttpOnly. A durable device fence takes effect before network logout. */
 export function clearEnrollment(scope: Enrollment, logout: boolean) {
-  if (!sameJson(enrollment(), scope)) return false;
+  if (!sameBinding(enrollment(), scope)) return false;
   if (logout) localStorage.setItem(pendingLogout, JSON.stringify(scope));
   localStorage.removeItem(key);
   return true;
@@ -257,7 +225,7 @@ async function finishLogout() {
   const value = localStorage.getItem(pendingLogout);
   if (!value) return;
   const old = v.parse(v.union([scopeSchema, adoptionSchema]), parseSavedJson(value));
-  if ("adoptionId" in old && !sameJson(old, adoption())) throw new Error("Different session");
+  if ("adoptionId" in old && !sameBinding(old, adoption())) throw new Error("Different session");
   try {
     const current = (await devices()).find((device) => device.isCurrent);
     if (current && current.id === old.deviceId) await post("auth/logout");

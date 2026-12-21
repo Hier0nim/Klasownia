@@ -1,4 +1,3 @@
-import type { MatchAction } from "../sync/replica/commands.ts";
 import { For } from "solid-js";
 import { maxMatchScore, type Tournament } from "../../app/workspace-schema.ts";
 import type { ConfirmAction, OpenDialog } from "../../ui/controls.tsx";
@@ -28,8 +27,7 @@ type GameDialog = (
 export function createGameCommands(
   active: () => Tournament,
   ui: {
-    localOnly: () => boolean;
-    commit: (action?: MatchAction) => void;
+    commit: () => void;
     openDialog: GameDialog;
     confirm: ConfirmAction;
   },
@@ -41,41 +39,32 @@ export function createGameCommands(
     index: number,
     court: number,
     apply: (match: Tournament["matches"][number]) => void,
-    action?: MatchAction,
   ) {
     const game = active();
     if (game.stage !== "live" || !canPlayOn(game.matches, index, court)) return;
     const match = game.matches[index];
-    if (
-      ((action?.kind === "startMatch" && match.started) ||
-        (action?.kind === "score" && !match.started)) &&
-      !ui.localOnly()
-    )
-      return;
     match.court = court;
     match.started = true;
     apply(match);
-    ui.commit(action);
+    ui.commit();
   }
 
   return {
     /** Save one validated setting. @param setting Field name. @param value New value. */
     setSetting(setting: GameSetting, value: number) {
-      if (!ui.localOnly()) return false;
       active()[setting] = value;
       ui.commit();
       return true;
     },
     /** Set whether points are recorded. @param enabled Scoring preference. */
     setScoring(enabled: boolean) {
-      if (!ui.localOnly()) return false;
       active().score = enabled;
       ui.commit();
       return true;
     },
     /** Start with a valid schedule. @param form Game settings form. */
     start(form: HTMLFormElement) {
-      if (!form.reportValidity() || !ui.localOnly()) return;
+      if (!form.reportValidity()) return;
       const game = active();
       game.matches = makeSchedule(game);
       if (!game.matches.length) return;
@@ -85,20 +74,15 @@ export function createGameCommands(
     },
     /** Start or pause one match clock. @param index Fixture index. @param court Court number. */
     toggleClock(index: number, court: number) {
-      play(index, court, (match) => toggleClock(match.clock), { kind: "startMatch", index, court });
+      play(index, court, (match) => toggleClock(match.clock));
     },
     /** Adjust a score within the saved integer range.
      * @param index Fixture index. @param court Court number. @param side Team side. @param delta Point change.
      */
     score(index: number, court: number, side: 0 | 1, delta: -1 | 1) {
-      play(
-        index,
-        court,
-        (match) => {
-          match.score[side] = Math.min(maxMatchScore, Math.max(0, match.score[side] + delta));
-        },
-        { kind: "score", index, side, delta },
-      );
+      play(index, court, (match) => {
+        match.score[side] = Math.min(maxMatchScore, Math.max(0, match.score[side] + delta));
+      });
     },
     /** Return true only for immediate completion, not a pending confirmation.
      * @param index Fixture index. @param court Court number. */
@@ -123,7 +107,7 @@ export function createGameCommands(
         return false;
       }
       if (!finishMatch(game, index, court)) return false;
-      ui.commit({ kind: "finishMatch", index, court });
+      ui.commit();
       return true;
     },
     /** Offer playable matches for a court. @param court Court number. @param action Label of the button that opened the dialog. */
@@ -237,7 +221,6 @@ export function createGameCommands(
     },
     /** Pause or resume the tournament and its running clocks. */
     toggleGame() {
-      if (!ui.localOnly()) return;
       const game = active();
       if (game.stage === "paused") {
         resumeGameClocks(game);
@@ -250,7 +233,6 @@ export function createGameCommands(
     },
     /** Confirm ending the tournament while retaining its schedule and results. */
     finishGame() {
-      const game = active();
       ui.confirm(
         "Zakończ grę",
         "Zapiszemy rozegrane mecze i wyniki. Pozostałe mecze zostaną w planie.",

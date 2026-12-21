@@ -1,5 +1,5 @@
 import { For, createMemo, createSignal, onCleanup } from "solid-js";
-import { Button, FormMessage } from "../../ui/controls.tsx";
+import { Button } from "../../ui/controls.tsx";
 import { Panel, Field } from "../../ui/patterns.tsx";
 import { phaseSeconds, timerFeedback } from "./timing.ts";
 import { secondsLeft, formatTime } from "./clock.ts";
@@ -161,7 +161,6 @@ export function Timer(props: {
             <div class="timer-modes" role="group" aria-label="Tryb minutnika">
               <Button
                 data-testid="timer-mode-single"
-                aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                 aria-pressed={!interval() ? "true" : "false"}
                 onClick={() => props.commands.mode(form, "single")}
               >
@@ -169,7 +168,6 @@ export function Timer(props: {
               </Button>
               <Button
                 data-testid="timer-mode-interval"
-                aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                 aria-pressed={interval() ? "true" : "false"}
                 onClick={() => props.commands.mode(form, "interval")}
               >
@@ -205,7 +203,6 @@ export function Timer(props: {
                   {(seconds) => (
                     <Button
                       data-testid={`timer-preset-${seconds}`}
-                      aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                       onClick={() => props.commands.preset(form, seconds)}
                       aria-pressed={phaseSeconds(timer, "work") === seconds ? "true" : "false"}
                     >
@@ -222,14 +219,7 @@ export function Timer(props: {
               role="alert"
               hidden
             />
-            <FormMessage id="timer-save-message" message={props.commands.settingsMessage()} />
-            <Button
-              type="submit"
-              variant="primary"
-              data-testid="timer-apply"
-              aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
-              aria-describedby={props.commands.settingsMessage() ? "timer-save-message" : undefined}
-            >
+            <Button type="submit" variant="primary" data-testid="timer-apply">
               Zastosuj
             </Button>
           </form>
@@ -239,11 +229,6 @@ export function Timer(props: {
         {invalid() && (
           <p role="alert" class="kl-error timer-board-error" data-testid="timer-board-error">
             Wyjdź z tablicy i popraw ustawienia czasu.
-          </p>
-        )}
-        {props.commands.settingsMessage() && (
-          <p role="status" class="kl-error timer-stage-error" data-testid="timer-stage-error">
-            {props.commands.settingsMessage()}
           </p>
         )}
         <section
@@ -285,9 +270,6 @@ export function Timer(props: {
               <>
                 <Button
                   variant="primary"
-                  aria-disabled={
-                    !timer.clock.ends && props.commands.settingsBlocked() ? "true" : undefined
-                  }
                   data-testid={
                     timer.clock.ends
                       ? "timer-pause"
@@ -322,7 +304,6 @@ export function Timer(props: {
             <Button
               variant="text"
               data-testid="timer-reset"
-              aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
               onClick={() => props.commands.reset(form)}
             >
               Od początku

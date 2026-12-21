@@ -137,7 +137,7 @@ test("inspecting a saved final uses the recorded teams without changing the open
   await gramy.expectLibraryTriggerFocused();
   await gramy.expectSetupVisible();
   const dialog = await workspace.toolMenu("gramy").openBackup();
-  const saved: ReturnType<typeof createBackup> = JSON.parse(await dialog.download("backup"));
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await dialog.download());
   expect(saved.workspace).toEqual(original.workspace);
 });
 
@@ -247,7 +247,7 @@ test("reloading with queued points warns until the scores commit", async ({
     await blocker.evaluate((release) => release());
   }
   const backup = await workspace.toolMenu("gramy").openBackup();
-  const saved: ReturnType<typeof createBackup> = JSON.parse(await backup.download("backup"));
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await backup.download());
   expect(saved.workspace.game.matches[0].score).toEqual([2, 0]);
   expect(await warnsBeforeUnload(page)).toBe(false);
   await workspace.reload();
@@ -323,7 +323,7 @@ test("the selected pairing stays in view on a short screen and arrow selection s
   await workspace.reload();
   await court.expectTeams("Kruki", "Sowy");
   const dialog = await workspace.toolMenu("gramy").openBackup();
-  const saved: ReturnType<typeof createBackup> = JSON.parse(await dialog.download("backup"));
+  const saved: ReturnType<typeof createBackup> = JSON.parse(await dialog.download());
   expect(saved.workspace.game).toEqual({ ...original.workspace.game, courtChoices: { 1: 11 } });
 });
 

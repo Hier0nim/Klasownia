@@ -88,12 +88,6 @@ export class WorkspacePage {
   /** Return the original file contents so a restore uses the exact export. */
   async downloadBackup() {
     const dialog = await this.openBackup();
-    return dialog.download("backup");
-  }
-
-  async downloadDamagedDocuments(): Promise<unknown[]> {
-    const dialog = await this.openBackup();
-    const contents = await dialog.download("damaged");
-    return JSON.parse(contents).documents;
+    return dialog.download();
   }
 }

@@ -1,8 +1,28 @@
 import { expect } from "@playwright/test";
-import { classBackup, lessonBackup } from "../data/backup-data.ts";
+import { classBackup, lessonBackup, twoSetBackup } from "../data/backup-data.ts";
 import { test } from "../fixtures/backup-test.ts";
 
 test.use({ colorScheme: "light" });
+
+test("manual JSON transfer works without browser database access", async ({
+  page,
+  workspace,
+  classes,
+}) => {
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException("Storage unavailable", "InvalidStateError");
+    };
+  });
+  await classes.open();
+  await workspace.restoreBackup(classBackup("Klasa bez bazy"));
+  await classes.expectClassVisible("Klasa bez bazy");
+  const contents = await workspace.downloadBackup();
+  await workspace.reload();
+  await classes.expectClassAbsent("Klasa bez bazy");
+  await workspace.restoreBackup(contents);
+  await classes.expectClassVisible("Klasa bez bazy");
+});
 
 test("a full backup restores classes and lockers without changing the browser theme", async ({
   workspace,
@@ -24,34 +44,47 @@ test("a full backup restores classes and lockers without changing the browser th
   await ocenomat.expectDoors({ opened: 1, closed: 1 });
 });
 
-test("downloads damaged lesson data and restores a working backup", async ({
-  workspace,
-  classes,
-  ocenomat,
-  corruptTimer,
-}) => {
+test("rejecting invalid JSON leaves the current lesson intact", async ({ workspace, ocenomat }) => {
   await workspace.open(lessonBackup());
   await ocenomat.open();
   await ocenomat.expectDoors({ opened: 1, closed: 1 });
   const goodCopy = await workspace.downloadBackup();
 
-  const damaged = "{damaged timer";
-  await corruptTimer(damaged);
-  await workspace.reload();
-  const documents = await workspace.downloadDamagedDocuments();
-  expect(documents).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ key: "timer", contents: damaged }),
-      expect.objectContaining({ key: "cabinet:fractions" }),
-    ]),
-  );
-
-  await workspace.restoreBackup(goodCopy);
-  const repaired = JSON.parse(await workspace.downloadBackup());
-  expect(repaired.workspace.timer).toEqual(JSON.parse(goodCopy).workspace.timer);
+  const dialog = await workspace.openDataByKeyboard();
+  await dialog.chooseFile("{damaged timer");
+  await dialog.expectFileRejected();
+  await dialog.closeByEscape();
+  const current = JSON.parse(await workspace.downloadBackup());
+  expect(current.workspace).toEqual(JSON.parse(goodCopy).workspace);
+  expect(current.ocenomat).toEqual(JSON.parse(goodCopy).ocenomat);
   await ocenomat.expectDoors({ opened: 1, closed: 1 });
-  await classes.open();
-  await classes.expectClassVisible("7B · przykład");
+});
+
+test("restoring from a clean editor closes the replaced set", async ({ workspace, ocenomat }) => {
+  await workspace.open(twoSetBackup());
+  await ocenomat.open();
+  await ocenomat.selectSet("Geometria");
+  await ocenomat.editCurrentSet();
+  await workspace.restoreBackup(lessonBackup());
+  await ocenomat.expectSelectedSet("Ułamki");
+  await ocenomat.expectDoors({ opened: 1, closed: 1 });
+});
+
+test("deleting a set keeps the other set's queue", async ({ workspace, ocenomat }) => {
+  await workspace.open(twoSetBackup());
+  await ocenomat.open();
+  const turns = await ocenomat.configureQueue("demo");
+  await turns.drawQueue();
+  await turns.inspectQueue(22);
+  const before = JSON.parse(await workspace.downloadBackup());
+  await ocenomat.selectSet("Geometria");
+  const editor = await ocenomat.editCurrentSet();
+  const deletion = await editor.requestDeletion();
+  await deletion.confirm();
+  await ocenomat.expectDeletionNotice();
+  const { workspace: saved } = JSON.parse(await workspace.downloadBackup());
+  expect(Object.keys(saved.lockerSessions)).toEqual(["fractions"]);
+  expect(saved.lockerSessions.fractions).toEqual(before.workspace.lockerSessions.fractions);
 });
 
 test("keyboard Back and Escape clear the selected restore without changing the saved class", async ({

@@ -310,7 +310,7 @@ test("the phone menu protects unsaved locker edits from workspace changes", asyn
   await editor.draftName("Wersja robocza");
   const dialog = await editor.menu.openBackup();
   await dialog.expectDraftProtected();
-  const copy = JSON.parse(await dialog.download("backup"));
+  const copy = JSON.parse(await dialog.download());
   expect(copy.ocenomat.machines[0].name).toBe("Ułamki");
   await editor.menu.expectClosedWithTriggerFocused();
   await editor.expectName("Wersja robocza");

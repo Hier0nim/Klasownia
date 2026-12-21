@@ -101,23 +101,10 @@ export function normalizeURL(value: string) {
 function validID(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 128;
 }
-// Retain only the last successful library, bounded by MAX_MACHINES * MAX_TASKS.
-let encodedLinks = new Set<string>();
-
-/** Fully encode every link on import and legacy snapshot conversion. */
+/** Check that every imported link fits in a QR code. */
 export function validateState(data: unknown): CabinetState {
-  return validateLibrary(data);
-}
-
-/** Recheck teaching documents, reusing only exact links that passed the encoder. */
-export function validateCabinetDocuments(data: unknown): CabinetState {
-  return validateLibrary(data, encodedLinks);
-}
-
-function validateLibrary(data: unknown, previous?: ReadonlySet<string>): CabinetState {
   if (!isRecord(data) || !Array.isArray(data.machines) || data.machines.length > MAX_MACHINES)
     throw new Error("Ten plik nie jest poprawną kopią Ocenomatu.");
-  const links = new Set<string>();
   const ids = new Set<string>();
   const machines = data.machines.map((m: unknown) => {
     if (
@@ -145,11 +132,10 @@ function validateLibrary(data: unknown, previous?: ReadonlySet<string>): Cabinet
         typeof title !== "string" ||
         title.length > 100 ||
         typeof url !== "string" ||
-        (!previous?.has(url) && !validURL(url))
+        !validURL(url)
       )
         throw new Error("Kopia zawiera nieprawidłowe zadanie lub link.");
       taskIds.add(id);
-      links.add(url);
       return { id, title, url };
     });
     let round: CabinetRound | null = null;
@@ -199,7 +185,6 @@ function validateLibrary(data: unknown, previous?: ReadonlySet<string>): Cabinet
       round,
     };
   });
-  encodedLinks = links;
   return {
     activeId: machines.find((m) => m.id === data.activeId)?.id ?? machines[0]?.id ?? null,
     machines,

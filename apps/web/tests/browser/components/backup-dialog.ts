@@ -80,19 +80,17 @@ export class BackupDialog {
     await expect(this.root).toHaveJSProperty("open", false);
   }
 
-  /** Confirm the validated file and wait for the app to reload the current route. */
+  /** Confirm the validated file and wait until the workspace is interactive again. */
   async restore(contents: string) {
     await this.chooseFile(contents);
     const confirm = this.root.getByTestId("backup-restore");
     await expect(confirm).toBeVisible();
-    await Promise.all([this.page.waitForEvent("domcontentloaded"), confirm.click()]);
+    await confirm.click();
+    await expect(this.root).toBeHidden();
   }
 
-  async download(kind: "backup" | "damaged") {
-    const normal = this.root.getByTestId("backup-download");
-    const recovery = this.root.getByTestId("backup-download-damaged");
-    const action = kind === "backup" ? normal : recovery;
-    await expect(kind === "backup" ? recovery : normal).toBeHidden();
+  async download() {
+    const action = this.root.getByTestId("backup-download");
     const [backup] = await Promise.all([this.page.waitForEvent("download"), action.click()]);
     const contents = await readFile(await backup.path(), "utf8");
     await this.root.getByTestId("data-close").click();

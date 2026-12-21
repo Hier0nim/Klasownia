@@ -120,7 +120,7 @@ test.describe(() => {
     ]);
     const backup = await workspace.toolMenu("gramy").openBackup();
     const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
-      await backup.download("backup"),
+      await backup.download(),
     );
     expect(saved.game.teams[0].members[0]).toMatchObject({ absent: true, temporary: true });
   });

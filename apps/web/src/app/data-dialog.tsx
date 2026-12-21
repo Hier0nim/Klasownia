@@ -1,11 +1,7 @@
 import { createSignal, flush, Show } from "solid-js";
 import { installBackdrop } from "../ui/backdrop.ts";
 import { Icon } from "../ui/icon.tsx";
-import { apiOrigin, logoutPending } from "../features/sync/transport/http.ts";
-import { SyncPanel, SyncStatus } from "../features/sync/sync-dialog.tsx";
 import { BackupPanel } from "./backup-dialog.tsx";
-import { enrolled, persistence } from "./browser-storage.ts";
-import { saveState } from "./save-state.ts";
 import { focusNavigation } from "./navigation.ts";
 import "./data-dialog.css";
 
@@ -20,7 +16,7 @@ const headings = {
   switch: "Wspólne dane",
   upload: "Co udostępnić?",
   key: "Plik odzyskiwania",
-  email: enrolled ? "Dodaj e-mail" : "Zaloguj się",
+  email: "Zaloguj się",
   collision: "Adres jest już zajęty",
   devices: "Połączone urządzenia",
   logout: "Wylogować się?",
@@ -30,6 +26,7 @@ const headings = {
 /** Shared navigation and transaction guard for the current dialog visit. */
 export interface DataFlow {
   invitationId?: string;
+  close: () => void;
   page: () => keyof typeof headings;
   go: (page: keyof typeof headings) => void;
   busy: () => boolean;
@@ -41,10 +38,8 @@ export interface DataFlow {
   active: () => boolean;
 }
 
-/** Match reading order to the available actions when a save needs immediate attention. */
 function DataBody(props: { flow: DataFlow; dirty: boolean }) {
   const { flow, dirty } = props;
-  const backupFirst = saveState() !== "saved";
   return (
     <div class="dialog-body data-body">
       {flow.locked() && (
@@ -60,10 +55,7 @@ function DataBody(props: { flow: DataFlow; dirty: boolean }) {
       >
         {flow.status().text}
       </p>
-      {enrolled && flow.page() === "home" && <SyncStatus detail />}
-      {backupFirst && <BackupPanel flow={flow} dirty={dirty} />}
-      {apiOrigin && persistence.damaged === null && !dirty && <SyncPanel flow={flow} />}
-      {!backupFirst && <BackupPanel flow={flow} dirty={dirty} />}
+      <BackupPanel flow={flow} dirty={dirty} />
     </div>
   );
 }
@@ -72,20 +64,17 @@ function DataBody(props: { flow: DataFlow; dirty: boolean }) {
 export function createDataDialog(hasDraft: () => boolean) {
   const [visit, setVisit] = createSignal<DataFlow>();
   let dialog!: HTMLDialogElement, opener!: HTMLElement;
-  function reset(invitationId?: string) {
+  function reset() {
     const [page, go] = createSignal<keyof typeof headings>("home");
     const [busy, setBusy] = createSignal(false);
     const [locked, setLocked] = createSignal(false);
     const [status, setStatus] = createSignal<ReturnType<DataFlow["status"]>>({
       kind: "sync",
-      text:
-        apiOrigin && logoutPending()
-          ? "Wylogowano lokalnie. Po połączeniu z internetem zakończymy sesję na serwerze."
-          : "",
+      text: "",
     });
     let focusPending = false;
     const flow: DataFlow = {
-      invitationId,
+      close,
       page,
       busy,
       locked,
@@ -136,24 +125,6 @@ export function createDataDialog(hasDraft: () => boolean) {
   }
   return {
     open,
-    openInvitation(id: string) {
-      if (
-        !apiOrigin ||
-        document.querySelector("dialog[open]") ||
-        document.body.classList.contains("board")
-      )
-        return;
-      opener = document.querySelector<HTMLElement>(".data-link")!;
-      const flow = reset(id);
-      dialog.showModal();
-      if (enrolled || hasDraft() || persistence.damaged !== null || logoutPending()) {
-        flow.notify(
-          "sync",
-          enrolled ? "To urządzenie jest już połączone." : "Nie można teraz połączyć urządzeń.",
-        );
-        flow.focus();
-      } else flow.go("code");
-    },
     Dialog: () => (
       <dialog
         ref={(node) => {

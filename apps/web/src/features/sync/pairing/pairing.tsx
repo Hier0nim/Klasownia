@@ -4,7 +4,6 @@ import qrcode from "qrcode-generator";
 import { Button } from "../../../ui/controls.tsx";
 import type { DataFlow } from "../../../app/data-dialog.tsx";
 import { DataSummary } from "../../../app/data-summary.tsx";
-import { enrolled } from "../../../app/browser-storage.ts";
 import { Countdown, type createClock, rememberLimit } from "../shared/countdown.tsx";
 import { retryDeadline } from "../shared/deadlines.ts";
 import { DataRow } from "../shared/data-row.tsx";
@@ -12,7 +11,7 @@ import { DeviceName } from "../account/devices.tsx";
 import { ApiError, devices, exclusive, head, post } from "../transport/http.ts";
 import { invitationUrl } from "./invitation.ts";
 import { PairingCode } from "./pairing-code.tsx";
-import { uuid } from "../replica/rows.ts";
+import { uuid, type Enrollment } from "../transport/http.ts";
 import { Scanner } from "./scanner.tsx";
 
 const digits = v.pipe(v.string(), v.regex(/^\d{6}$/));
@@ -50,12 +49,13 @@ const route = (action: string) => `auth/pairing/${action}`;
 
 /** Only an open invitation or a submitted request has a polling lifetime. */
 export function Pairing(props: {
+  scope?: Enrollment;
   flow: DataFlow;
   clock: ReturnType<typeof createClock>;
   run: (work: () => Promise<void>) => Promise<void>;
   join: (owner: boolean) => Promise<void>;
 }) {
-  const { flow, clock, run } = props;
+  const { flow, clock, run, scope: enrolled } = props;
   const { page, busy, active } = flow;
   const cooldown = (action: string) => clock.cooldown(route(action));
   const [selected, setSelected] = createSignal(flow.invitationId);

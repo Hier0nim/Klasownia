@@ -3,20 +3,15 @@ import type { JSX } from "@solidjs/web";
 import type { Workspace } from "../app/workspace-schema.ts";
 import { discardDraft, keepEditing, requestDismiss } from "./dismiss.ts";
 
-/** Return the action that replaces the draft once the dialog is interactive again. */
-export type DialogProblem = { message: string; reload: () => Promise<false | (() => void)> };
 /** Apply form data to a disposable workspace proposal, or return a validation message. */
-export type DialogAction = (
-  data: FormData,
-  draft: Workspace,
-) => string | null | Promise<string | DialogProblem>;
+export type DialogAction = (data: FormData, draft: Workspace) => string | null | Promise<string>;
 export type OpenDialog = (
   title: string,
   content: () => JSX.Element,
   submit?: string,
   action?: DialogAction,
 ) => void;
-/** Confirm a workspace change. Reset its source form after saving or loading a newer save. */
+/** Confirm a workspace change. Reset its source form after confirmation. */
 export type ConfirmAction = (
   title: string,
   message: string,

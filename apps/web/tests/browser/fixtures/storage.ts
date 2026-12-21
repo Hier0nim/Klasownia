@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
-import { databaseName } from "../../../src/app/indexed-storage.ts";
+
+/** Database targeted by the legacy browser regression fixtures. */
+const databaseName = "klasownia-app";
 
 /** Read the committed revision independently of the visible game. */
 export async function revision(page: Page) {

@@ -1,7 +1,7 @@
 import { For, Show, createSignal, flush } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
 import { trackDraft } from "../../ui/dismiss.ts";
-import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
+import { Button, DialogFrame, Options } from "../../ui/controls.tsx";
 import {
   activityLabels,
   activityName,
@@ -14,7 +14,7 @@ import type { SavedClass } from "../../app/workspace-schema.ts";
 import { ActivityDetails } from "./details.tsx";
 import "./library.css";
 
-/** Browse one tool's saved lessons. Props supply the tool, records and persistence callbacks. */
+/** Browse the current tool's lessons. */
 interface LibraryProps {
   tool: ActivityTool;
   classFilter?: string;
@@ -24,19 +24,10 @@ interface LibraryProps {
   live: () => boolean;
   canCopy: () => boolean;
   close: () => void;
-  /** Null while saving, an error on failure, otherwise empty. */
-  creationStatus: () => string | null;
-  resetCreation: () => void;
   create: (classId?: string) => void;
   copy: () => void;
   open: (record: Activity) => void;
-  rename: (
-    form: HTMLFormElement,
-    key: string,
-    name: string,
-    saved: () => void,
-    reload: () => void,
-  ) => void;
+  rename: (key: string, name: string) => void;
   renameActions: (cancel: () => void) => JSX.Element;
   resetRename: () => void;
   archive: (record: Activity) => void;
@@ -92,12 +83,10 @@ function ActivityLibrary(props: LibraryProps) {
 
   /** Refresh row summaries after a local edit. */
   function refresh() {
-    props.resetCreation();
     setRecords(props.records());
   }
 
   function rename(record: Activity) {
-    props.resetCreation();
     setEditing(record.id);
     flush();
     trackDraft(nameInput.form!);
@@ -122,22 +111,9 @@ function ActivityLibrary(props: LibraryProps) {
     if (!name) return nameInput.focus();
     const key = editing();
     if (key === null) return;
-    if (!(event.currentTarget instanceof HTMLFormElement)) return;
-    props.rename(
-      event.currentTarget,
-      key,
-      name,
-      () => {
-        refresh();
-        finishRename(key);
-      },
-      () => {
-        refresh();
-        const latest = visible().find((record) => record.id === key && !record.archived);
-        if (latest) rename(latest);
-        else finishRename(key);
-      },
-    );
+    props.rename(key, name);
+    refresh();
+    finishRename(key);
   }
 
   /** Move a record to the archive and focus a surviving row. @param record Activity to archive. */
@@ -243,14 +219,6 @@ function ActivityLibrary(props: LibraryProps) {
             title={labels.title}
             actions={
               <>
-                {props.creationStatus() === null && (
-                  <span role="status" data-testid="lesson-saving">
-                    Zapisywanie…
-                  </span>
-                )}
-                {props.creationStatus() && (
-                  <FormMessage id="lesson-save-message" message={props.creationStatus() ?? ""} />
-                )}
                 <Button data-testid="lesson-close" onClick={props.close}>
                   Zamknij
                 </Button>

@@ -110,9 +110,7 @@ test("phone class edits leave existing teams and game settings intact", async ({
   await gramy.openClassSettings();
   await gramy.expectNoRosterRefresh();
   const dialog = await workspace.toolMenu("gramy").openBackup();
-  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
-    await dialog.download("backup"),
-  );
+  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(await dialog.download());
   expect(saved.classes[0].students[2]).toEqual({ id: "c", name: "Cecylia" });
   expect(saved.sources).toEqual(before.sources);
   expect(saved.game).toEqual(before.game);

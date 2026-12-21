@@ -1,5 +1,4 @@
 import "./roulette.css";
-import { recheckStorage } from "../../app/browser-storage.ts";
 /** Play a short card reel after the winner has already been selected.
  * @param host Result container.
  * @param names Eligible names to display.
@@ -39,6 +38,5 @@ export function animateDraw(host: HTMLElement | null, names: string[], winner?: 
     .then(() => {
       reel.remove();
       host.removeAttribute("aria-busy");
-      recheckStorage();
     });
 }

@@ -5,15 +5,11 @@ import { Countdown, type createClock } from "../shared/countdown.tsx";
 import type { DataFlow } from "../../../app/data-dialog.tsx";
 import { DataRow } from "../shared/data-row.tsx";
 import { Icon } from "../../../ui/icon.tsx";
-import { clearUpload } from "../transport/transfer.ts";
 import { createSignal } from "solid-js";
 import { Button } from "../../../ui/controls.tsx";
-import { downloadCopy } from "../../../app/backup-dialog.tsx";
-import { persistence } from "../../../app/browser-storage.ts";
-import { anotherTabHasDraft, otherDraft } from "../transport/draft-lock.ts";
-import { ApiError, devices, forget, exclusive, head } from "../transport/http.ts";
+import { ApiError, devices, exclusive, head } from "../transport/http.ts";
 import { downloadKey, useKey } from "./access.ts";
-import type { Enrollment } from "../replica/commands.ts";
+import type { Enrollment } from "../transport/http.ts";
 
 type Run = (work: () => Promise<void>) => Promise<void>;
 
@@ -25,15 +21,12 @@ export function Account(props: {
   run: Run;
   join: (owner: boolean) => Promise<void>;
   message: (text: string) => void;
+  signOut: () => Promise<void>;
 }) {
   const { page, go: setPage } = props.flow;
   const { cooldown } = props.clock;
   const [linked, setLinked] = createSignal<boolean | undefined>(props.scope ? undefined : false);
   const [list, setList] = createSignal<Awaited<ReturnType<typeof devices>>>([]);
-  const [rejected, setRejected] = createSignal(false);
-  const [pending, setPending] = createSignal(false);
-  let revision: number | undefined;
-  let copies: string[] = [];
   let file!: HTMLInputElement;
   const scope = props.scope;
   async function checkSession() {
@@ -41,31 +34,6 @@ export function Account(props: {
     if (!scope || !all.some((d) => d.id === scope.deviceId && d.isCurrent))
       throw new Error("Different session");
     return all;
-  }
-  async function signOut() {
-    const current = await persistence.sync.read();
-    revision = current.revision;
-    copies = current.replica.rejected?.map((item) => item.id) ?? [];
-    setRejected(!!copies.length);
-    setPending(
-      Boolean(current.first || current.replica.restore || persistence.hasUnsavedWorkspace()),
-    );
-    setPage("logout");
-  }
-  async function confirmLogout() {
-    if (!scope || !revision) return;
-    props.flow.setBusy(true, true);
-    try {
-      await clearUpload(scope.deviceId);
-      if (await anotherTabHasDraft(scope)) return props.message(otherDraft);
-      if (await persistence.sync.clear(revision, copies)) forget(scope, true);
-      else {
-        await signOut();
-        props.message("W innej karcie zapisano zmiany. Sprawdź je przed wylogowaniem.");
-      }
-    } catch {
-      props.message("Nie udało się wylogować. Sprawdź dostęp do pamięci przeglądarki.");
-    }
   }
   if (scope)
     void exclusive(scope, async () => {
@@ -168,7 +136,7 @@ export function Account(props: {
                 variant="text"
                 data-testid="sync-logout"
                 disabled={props.flow.busy()}
-                onClick={() => props.run(signOut)}
+                onClick={() => props.run(props.signOut)}
               >
                 <Icon name="logout" />
                 Wyloguj
@@ -225,7 +193,7 @@ export function Account(props: {
           <Button
             data-testid="sync-separate-login"
             disabled={props.flow.busy()}
-            onClick={() => props.run(signOut)}
+            onClick={() => props.run(props.signOut)}
           >
             Przejdź do wylogowania
           </Button>
@@ -238,40 +206,6 @@ export function Account(props: {
           checkSession={checkSession}
           run={props.run}
         />
-      )}
-      {page() === "logout" && (
-        <>
-          <DataSummary icon="logout" title="Tylko w tej przeglądarce">
-            Usuniemy stąd wspólne dane. Dane lokalne i motyw zostaną.
-          </DataSummary>
-          <p class="muted">
-            Bez internetu sesja na serwerze zakończy się po odzyskaniu połączenia.
-          </p>
-          {pending() && (
-            <>
-              <p class="kl-error">Masz niewysłane zmiany. Pobierz kopię lub poczekaj na zapis.</p>
-              <Button
-                data-testid="sync-export"
-                disabled={props.flow.busy()}
-                onClick={() => downloadCopy(props.flow)}
-              >
-                Pobierz kopię zmian
-              </Button>
-            </>
-          )}
-          <Button
-            data-testid="sync-logout-confirm"
-            variant="danger"
-            disabled={props.flow.busy()}
-            onClick={() => props.run(confirmLogout)}
-          >
-            {rejected()
-              ? "Usuń niewysłane kopie i wyloguj"
-              : pending()
-                ? "Odrzuć zmiany i wyloguj"
-                : "Wyloguj"}
-          </Button>
-        </>
       )}
     </>
   );
