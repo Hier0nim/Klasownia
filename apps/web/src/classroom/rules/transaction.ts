@@ -260,6 +260,7 @@ class DomainValidator {
       case "arrangement":
         return validateArrangement(this, change as PutFor<"arrangement">);
       case "game":
+        return this.validateGame(change as PutFor<"game">);
       case "cabinet":
         return;
       case "play":
@@ -272,6 +273,39 @@ class DomainValidator {
           invalid("The workspace timer slot is initialized only by storage opening.");
         return;
     }
+  }
+
+  private validateGame(change: PutFor<"game">) {
+    const previous = this.current<"game">(change.target, "game edit")?.data;
+    if (!previous || previous.stage === "setup") return;
+    const next = change.value.data;
+    if (previous.stage === "finished") {
+      if (JSON.stringify(previous) !== JSON.stringify(next)) invalid("Finished game changed.");
+      return;
+    }
+    if (
+      next.stage === "setup" ||
+      previous.teams.length !== next.teams.length ||
+      previous.teams.some((team, i) => team.teamId !== next.teams[i].teamId) ||
+      previous.matches.length !== next.matches.length
+    )
+      invalid("Game schedule changed.");
+    previous.matches.forEach((before, index) => {
+      const after = next.matches[index];
+      if (
+        before.a !== after.a ||
+        before.b !== after.b ||
+        before.slot !== after.slot ||
+        ((before.started || before.done) && before.court !== after.court) ||
+        (before.started && !after.started) ||
+        (before.done &&
+          (!after.done ||
+            before.started !== after.started ||
+            JSON.stringify(before.clock) !== JSON.stringify(after.clock) ||
+            (before.teams && JSON.stringify(before.teams) !== JSON.stringify(after.teams))))
+      )
+        invalid("Game fixture changed.");
+    });
   }
 
   private validateGroup(groupId: string, requiresActiveLifecycle: boolean): void {

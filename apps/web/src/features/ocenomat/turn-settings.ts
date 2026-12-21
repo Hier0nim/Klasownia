@@ -7,6 +7,13 @@ import { updateAttendance } from "../losik/turns.ts";
 
 type Source = { label?: string; students: Student[]; option?: string; refreshOf?: string };
 
+export function hasTurnProgress(session?: LockerSession) {
+  return Boolean(
+    session &&
+    (session.current || session.drawn.length || session.queue.length || session.served.length),
+  );
+}
+
 /** The first locker identifies the round. Keep the roster and mode across rounds. */
 export function turnsForRound(previous: LockerSession | undefined, roundId: string): LockerSession {
   if (previous?.roundId === roundId) return previous;
@@ -197,6 +204,7 @@ export function createTurnSettings(
     promote: () => promotions().get(key()) ?? false,
     setPromote: (value: boolean) => setPromotions(new Map(promotions()).set(key(), value)),
     changed,
+    resetsProgress: () => hasTurnProgress(session) && (identity() !== rosterKey || modeChanged()),
     apply,
   };
 }

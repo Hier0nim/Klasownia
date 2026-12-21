@@ -129,6 +129,16 @@ export function Picker(
                         ? "Losuj następną osobę"
                         : "Losuj"}
                   </Button>
+                  {winner() && remaining() > 0 && (
+                    <Button
+                      variant="text"
+                      class="board-hide"
+                      data-action="redraw-person"
+                      title="Wróć z wylosowaną osobą do puli i wybierz inną"
+                    >
+                      Losuj ponownie
+                    </Button>
+                  )}
                   {winner() && (
                     <Button
                       variant="text"

@@ -27,11 +27,22 @@ export function bytesToText(bytes: Uint8Array): string {
 }
 
 export function assertPendingEncodeInputShape(input: PendingEncodeInput): void {
-  assert.deepEqual(Object.keys(input).sort(), ["batchId", "generation", "plan"]);
+  assert.deepEqual(
+    Object.keys(input).sort(),
+    input.gameBases === undefined
+      ? ["batchId", "generation", "plan"]
+      : ["batchId", "gameBases", "generation", "plan"],
+  );
   const { plan } = input;
   assert.deepEqual(Object.keys(plan).sort(), ["changes", "guards"]);
   assert.ok(Array.isArray(plan.changes));
   assert.ok(Array.isArray(plan.guards));
+  if (input.gameBases !== undefined) {
+    assert.ok(Array.isArray(input.gameBases));
+    for (const base of input.gameBases) {
+      assert.deepEqual(Object.keys(base).sort(), ["gameId", "value"]);
+    }
+  }
 }
 
 export function fixturePendingEncoder(input: PendingEncodeInput): Uint8Array {

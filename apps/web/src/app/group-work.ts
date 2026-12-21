@@ -100,12 +100,35 @@ function restoreDivision(row: DivisionRecord, people: Student[]): Division {
   };
 }
 
-export function decodeDivision(group: GroupSnapshot) {
-  const division = restoreDivision(group.division.value, sessionRoster(group).students);
+/** An existing draw follows attendance, but new permanent members wait for roster refresh. */
+export function divisionRoster(group: GroupSnapshot) {
+  const roster = sessionRoster(group);
+  const row = group.division.value;
+  if (row.status === "empty") return roster;
+  const known = new Set([...roster.excluded, ...row.teams.flatMap((team) => team.participantIds)]);
+  roster.students = roster.students.filter((person) => person.temporary || known.has(person.id));
+  for (const person of row.captured ?? []) {
+    if (person.guest || group.profiles.has(person.participantId)) continue;
+    roster.students.push({
+      id: person.participantId,
+      name: person.displayName,
+      label: person.label,
+    });
+    roster.excluded.push(person.participantId);
+  }
+  return roster;
+}
+
+export function decodeDivision(group: GroupSnapshot, roster = divisionRoster(group)) {
+  const division = restoreDivision(group.division.value, roster.students);
   const retained = division.teams.flatMap((team) =>
     team.members.filter((person) => !group.profiles.has(person.id) && !person.temporary),
   );
-  updateDivisionAttendance(division, [...present(group), ...retained]);
+  const excluded = new Set(roster.excluded);
+  updateDivisionAttendance(division, [
+    ...roster.students.filter((s) => !excluded.has(s.id)),
+    ...retained,
+  ]);
   return division;
 }
 

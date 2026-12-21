@@ -23,6 +23,7 @@ import { requireId } from "../../ui/dom.ts";
 import { lockerTurnPicker } from "../../app/workspace.tsx";
 import { Lockers, MachineList, RevealDialog, type RevealedTask } from "./components.tsx";
 import { LockerTurns } from "./locker-turns.tsx";
+import { hasTurnProgress } from "./turn-settings.ts";
 import type { CabinetSet, CabinetState } from "./types.ts";
 
 type View = "library" | "editor" | "lesson";
@@ -814,7 +815,7 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
       </Button>
       <p id={errorId()} data-testid="set-task-error" class="field-error" hidden />
       <details class="task-title-details" open={titleOpen}>
-        <summary data-testid="set-task-title-toggle">Nazwa zadania (opcjonalnie)</summary>
+        <summary data-testid="set-task-title-toggle">Nazwa i kolejność zadania</summary>
         <label class="sr-only" for={titleId()}>
           Nazwa zadania {number()}
         </label>
@@ -830,9 +831,34 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
             updateDraftStatus();
           }}
         />
+        <div class="kl-actions">
+          <Button
+            variant="text"
+            disabled={props.index() === 0}
+            onClick={() => moveTask(props.index(), -1)}
+          >
+            W górę
+          </Button>
+          <Button
+            variant="text"
+            disabled={number() === tasks().length}
+            onClick={() => moveTask(props.index(), 1)}
+          >
+            W dół
+          </Button>
+        </div>
       </details>
     </div>
   );
+}
+function moveTask(index: number, direction: -1 | 1) {
+  const rows = editorDraft().tasks;
+  const next = index + direction;
+  if (!rows[next]) return;
+  [rows[index], rows[next]] = [rows[next], rows[index]];
+  renderTasks();
+  updateDraftStatus();
+  el("url-" + next).focus();
 }
 /** Remove a task row and offer undo until the notification closes. */
 function removeTask(index: number) {
@@ -982,10 +1008,12 @@ async function saveEditor(event: SubmitEvent) {
     changed = !previous || contentSignature(tasks) !== contentSignature(previous.tasks);
   if (
     changed &&
-    previous?.round?.boxes.some((b) => b.opened) &&
+    previous &&
+    (previous.round?.boxes.some((b) => b.opened) ||
+      hasTurnProgress(lockerTurnPicker.forSet(previous.id))) &&
     !(await askConfirm(
       "Zapisać zmiany?",
-      "Zapis zamknie otwarte skrytki i wyzeruje postęp rundy.",
+      "Zapis zamknie skrytki i wyczyści wyniki losowania uczestników oraz kolejkę.",
       "Zapisz zmiany",
     ))
   )
@@ -1152,12 +1180,23 @@ async function openBox(id: string, opener: HTMLButtonElement) {
       );
       opener.classList.remove("opening");
     }
-    if (view() !== "lesson" || active()?.id !== m.id) {
+    // Another tab can replace the round while the door is opening.
+    const current = active();
+    const opened = current?.round?.boxes[number - 1];
+    const latest = current?.tasks.find((item) => item.id === task.id);
+    if (
+      view() !== "lesson" ||
+      current?.id !== m.id ||
+      opened?.id !== id ||
+      !opened.opened ||
+      opened.taskId !== task.id ||
+      latest?.url !== task.url ||
+      document.querySelector("dialog[open]")
+    )
       return;
-    }
     setRevealed({
       number,
-      title: task.title,
+      title: latest.title,
       url: task.url,
       qr: qr.createSvgTag({ cellSize: 7, margin: 28, scalable: true }),
     });

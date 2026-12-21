@@ -1,6 +1,22 @@
 import { expect } from "@playwright/test";
 import { test } from "./backup-test.ts";
 import { CykPage } from "../../cyk/browser/cyk-page.ts";
+import { lessonBackup } from "../../support/browser/backup-data.ts";
+
+test("v3 explains omitted lesson details before a cancellable replacement", async ({
+  workspace,
+  page,
+}) => {
+  await workspace.open();
+  const { classroom } = JSON.parse(await workspace.downloadBackup());
+  const older = { ...JSON.parse(lessonBackup()), version: 3, classroom };
+  const dialog = await workspace.openDataByKeyboard();
+  await dialog.reviewRestore(JSON.stringify(older));
+  await expect(page.getByTestId("data-dialog")).toContainText("nazwy lekcji");
+  await dialog.backByKeyboard();
+  await dialog.closeByEscape();
+  expect(JSON.parse(await workspace.downloadBackup()).classroom).toEqual(classroom);
+});
 
 test("one native file restores all five tools after replacing their records", async ({
   workspace,

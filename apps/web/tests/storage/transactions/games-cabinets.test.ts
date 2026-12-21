@@ -57,6 +57,70 @@ function gameValue(id = gameId, name = "Lekcja"): GameRecord {
   };
 }
 
+test("two tabs cannot start separate drafts for the same group", async (t) => {
+  const context = createTestContext(t);
+  const { store } = await context.open();
+  const { store: peer } = await context.open();
+  const group = { ...roster(), classId: crypto.randomUUID() };
+  function save(db: typeof store, id: string, expected = "absent", archived = false) {
+    return db.transact({
+      fence: db.fence,
+      guards: [],
+      changes: [
+        {
+          op: "put",
+          target: gameRef(id),
+          expected,
+          value: { ...gameValue(id), roster: group, archived },
+        },
+      ],
+    });
+  }
+  const version = commitToken(await save(store, gameId));
+  await assert.rejects(save(peer, otherGameId), { name: "GuardConflictError" });
+  await save(store, gameId, version, true);
+  await save(peer, otherGameId);
+});
+
+test("the active game cannot move a started fixture or rewrite its pairing", async (t) => {
+  const { store } = await createTestContext(t).open();
+  const value = gameValue();
+  value.data.stage = "live";
+  value.data.courts = 2;
+  value.data.teams = [
+    { name: "A", members: [] },
+    { name: "B", members: [] },
+  ];
+  value.data.matches = [
+    {
+      a: 0,
+      b: 1,
+      slot: 1,
+      court: 1,
+      started: true,
+      done: false,
+      score: [1, 0],
+      clock: { seconds: 60, left: 60, ends: 0 },
+    },
+  ];
+  const save = (expected: string) =>
+    store.transact({
+      fence: store.fence,
+      guards: [],
+      changes: [{ op: "put", target: gameRef(gameId), expected, value }],
+    });
+  const version = commitToken(await save("absent"));
+  const match = value.data.matches[0];
+  match.court = 2;
+  await assert.rejects(save(version), ValidationError);
+  match.court = 1;
+  match.slot = 2;
+  await assert.rejects(save(version), ValidationError);
+  match.slot = 1;
+  match.score = [2, 0];
+  await save(version);
+});
+
 function cabinetValue(id = cabinetId): CabinetRecord {
   return {
     machine: {

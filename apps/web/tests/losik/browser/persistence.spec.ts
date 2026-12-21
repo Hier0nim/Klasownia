@@ -13,13 +13,41 @@ test("a failed draw returns to the saved winner on screen, in backup and on relo
   const first = await losik.draw();
   await losik.expectWinner(first!);
   const saved = nativeRecords(await workspace.downloadBackup())("draw");
+  await page.evaluate(() => {
+    Math.random = () => 0;
+  });
   await failNextWrite(page);
   await page.getByTestId("draw-person").click();
   await expect(page.getByTestId("workspace-status")).toContainText("Nie udało się");
   await losik.expectWinner(first!);
   expect(nativeRecords(await workspace.downloadBackup())("draw")).toEqual(saved);
+  await page.evaluate(() => {
+    Math.random = () => 0.99;
+  });
+  const retried = await losik.draw();
+  expect(retried).toBe(first === "Ala" ? "Bartek" : "Ala");
   await workspace.reload();
-  await losik.expectWinner(first!);
+  await losik.expectWinner(retried!);
+});
+
+test("redrawing returns the winner to the pool without changing attendance", async ({
+  page,
+  workspace,
+  losik,
+}) => {
+  await losik.open();
+  const first = await losik.draw();
+  await expect(page.getByTestId("draw-result")).not.toHaveAttribute("aria-busy", "true");
+  await page.getByRole("button", { name: "Losuj ponownie" }).click();
+  await expect(page.getByTestId("draw-winner")).not.toHaveText(first!);
+  const records = nativeRecords(await workspace.downloadBackup());
+  const draw = records("draw")[0].value;
+  if (draw.status !== "realized") throw new Error("Missing draw");
+  expect(draw.drawnIds).toEqual([draw.winnerId]);
+  expect(
+    records("profile").find((p) => p.target.participantId === draw.winnerId)?.value.displayName,
+  ).not.toBe(first);
+  expect(records("session")[0].value.absentIds).toEqual([]);
 });
 
 test("a second tab resumes the group's draw and both tabs see the next winner", async ({

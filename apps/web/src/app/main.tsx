@@ -9,6 +9,7 @@ import { Header, toggleTheme } from "./header.tsx";
 import { initialize as initializeOcenomat, Ocenomat } from "../features/ocenomat/ocenomat.tsx";
 import { watchNavigationLayout, type ToolNavigation } from "./navigation.ts";
 import { initialize, goToTool, startBoard, hasInlineDraft } from "./workspace.tsx";
+import { guardEnrollment } from "./enrollment-guard.tsx";
 import "../theme/base.css";
 import "./layout.css";
 import "./launcher.css";
@@ -97,10 +98,12 @@ window.addEventListener("hashchange", (event) => {
 });
 const root = requireId("app");
 root.inert = true;
-void initialize(ocenomat, navigation).finally(() => {
-  root.inert = false;
-  if (initialInvitation) data.openInvitation(initialInvitation);
-});
+void initialize(ocenomat, navigation)
+  .then(() => guardEnrollment(hasDraft))
+  .finally(() => {
+    root.inert = false;
+    if (initialInvitation) data.openInvitation(initialInvitation);
+  });
 installHints(document);
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {

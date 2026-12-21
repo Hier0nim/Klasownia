@@ -17,10 +17,12 @@ export const uuid = v.pipe(
   v.uuid(),
   v.notValue("00000000-0000-0000-0000-000000000000"),
 );
-export const headSchema = v.object({ workspaceId: uuid, generation: counter, cursor: counter });
+/** The server uses a zero UUID before the first authoritative upload. */
+export const generation = v.pipe(v.string(), v.uuid());
+export const headSchema = v.object({ workspaceId: uuid, generation, cursor: counter });
 const scopeSchema = v.strictObject({
   workspaceId: uuid,
-  generation: counter,
+  generation,
   deviceId: uuid,
   enrollmentId: uuid,
   origin: v.literal(apiOrigin),
@@ -58,7 +60,7 @@ export function activate(scope: Enrollment, previous?: Enrollment) {
   localStorage.removeItem(adoptionKey);
 }
 
-// Only the lock holder issues HTTP requests. Local logout can invalidate its work mid-fetch.
+// Local logout can invalidate an authentication flow while its request is in flight.
 let active: { scope?: Enrollment } | undefined;
 function checkActive() {
   if (active && !current(active.scope)) throw new Error("Enrollment changed");
@@ -97,6 +99,7 @@ export class ApiError extends Error {
 }
 export async function request(path: string, options: RequestInit = {}) {
   if (!apiOrigin) throw new Error("Sync disabled");
+  if (navigator.onLine === false) throw new TypeError("Offline");
   checkActive();
   // A grant can set a cookie even if its response is lost. Resume via the server head,
   // never infer upload permission from this local marker.
@@ -197,11 +200,10 @@ export function rememberAdoption(owner: boolean, deviceId?: string) {
 export function expireAdoption(expected: NonNullable<ReturnType<typeof adoption>>) {
   if (current(undefined) && sameBinding(adoption(), expected)) localStorage.removeItem(adoptionKey);
 }
-export function cancelAdoption(expected: NonNullable<ReturnType<typeof adoption>>) {
+export function fenceAdoptionLogout(expected: NonNullable<ReturnType<typeof adoption>>) {
   if (!expected.deviceId || !current(undefined) || !sameBinding(adoption(), expected))
     throw new Error("Different session");
   localStorage.setItem(pendingLogout, JSON.stringify(expected));
-  location.reload();
 }
 
 /** The cookie is HttpOnly. A durable device fence takes effect before network logout. */
@@ -210,9 +212,6 @@ export function clearEnrollment(scope: Enrollment, logout: boolean) {
   if (logout) localStorage.setItem(pendingLogout, JSON.stringify(scope));
   localStorage.removeItem(key);
   return true;
-}
-export function forget(scope: Enrollment, logout: boolean) {
-  if (clearEnrollment(scope, logout)) location.reload();
 }
 export function logoutPending() {
   try {

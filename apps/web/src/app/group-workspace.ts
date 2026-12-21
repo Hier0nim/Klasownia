@@ -1,6 +1,12 @@
 import { transactGroupChanges } from "../features/participants/model.ts";
 import type { GroupSnapshot, RecordChange } from "../storage/types.ts";
-import { decodeDivision, decodeDraw, encodeDivision, encodeDraw } from "./group-work.ts";
+import {
+  decodeDivision,
+  decodeDraw,
+  divisionRoster,
+  encodeDivision,
+  encodeDraw,
+} from "./group-work.ts";
 import { writeQueue } from "./tool-store.ts";
 import type { ParticipantStore } from "./participant-store.ts";
 import type { Workspace } from "./workspace-schema.ts";
@@ -33,7 +39,10 @@ export function groupWork(
     if (!force && displayed.get(tool) === version) return;
     displayed.set(tool, version);
     if (tool === "losik") state.picker = decodeDraw(group);
-    else state.groups = decodeDivision(group);
+    else {
+      state.sources.sklady = divisionRoster(group);
+      state.groups = decodeDivision(group, state.sources.sklady);
+    }
   }
 
   function save(tool: Tool) {

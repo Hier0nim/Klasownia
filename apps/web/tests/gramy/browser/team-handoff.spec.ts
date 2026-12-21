@@ -5,6 +5,36 @@ import { lessonBackup, gameBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
 import { nativeRecords } from "../../support/browser/native-backup.ts";
 
+test("switching groups during a request returns teams to the matching draft", async ({
+  classes,
+  page,
+  gramy,
+  sklady,
+  workspace,
+}) => {
+  await classes.open();
+  await classes.add("8A", ["Ada", "Jan", "Ewa", "Maja"]);
+  const id = nativeRecords(await workspace.downloadBackup())("name").find(
+    (r) => r.value.name === "8A",
+  )!.target.groupId;
+  await sklady.open();
+  await sklady.draw();
+  await sklady.sendToGramy();
+  await gramy.expectSetupVisible();
+  await gramy.newGameByKeyboard();
+  await gramy.requestTeams("Turniej 8A", id);
+  await sklady.expectLinkedClass(id);
+  await page.getByTestId("roster-summary").click();
+  await page.getByTestId("roster-class-select").selectOption("demo");
+  await sklady.expectDrawnTeams(4);
+  await sklady.sendToGramy();
+  await page.getByRole("button", { name: "Zastąp drużyny" }).click();
+  await gramy.expectSetupVisible();
+  const games = nativeRecords(await workspace.downloadBackup())("game");
+  expect(games.filter((r) => r.value.roster?.classId === "demo")).toHaveLength(1);
+  expect(games.find((r) => r.value.roster?.classId === id)?.value.header.name).toBe("Turniej 8A");
+});
+
 test("repeated handoffs preserve team IDs and replace one draft after confirmation", async ({
   sklady,
   gramy,

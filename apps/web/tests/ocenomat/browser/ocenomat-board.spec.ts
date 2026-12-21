@@ -34,8 +34,9 @@ test("a different Losik lesson cannot silently replace a saved locker queue", as
   const settings = await ocenomat.openTurnSettings();
   await settings.expectSelectedLosik("old");
   await settings.attendance.expectPresence("Zenon", true);
-  await settings.selectLosik("initial");
   await settings.expectNoResetWarning();
+  await settings.selectLosik("initial");
+  await settings.expectResetWarning();
   await settings.attendance.expectVisiblePupils(22);
   await settings.expectPresentCount(22);
   await settings.attendance.save();

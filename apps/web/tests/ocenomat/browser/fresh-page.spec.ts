@@ -3,6 +3,30 @@ import { failNextWrite } from "../../support/browser/write-failure.ts";
 import { test } from "../../support/browser/journey-test.ts";
 import { OcenomatPage } from "./ocenomat-page.ts";
 
+test("queue progress is protected before the first locker opens", async ({
+  ocenomat,
+  page,
+  workspace,
+}) => {
+  await ocenomat.open();
+  const turns = await ocenomat.configureQueue("demo");
+  await turns.drawQueue();
+  const before = await turns.inspectQueue(22);
+  const settings = await ocenomat.openTurnSettings();
+  await settings.selectMode("single");
+  await settings.expectResetWarning();
+  await settings.selectMode("queue");
+  await settings.expectNoResetWarning();
+  await settings.attendance.cancel();
+  const editor = await ocenomat.editCurrentSet();
+  await editor.draftUrl(1, "https://example.org/nowe");
+  await editor.submitDraft();
+  await expect(page.getByRole("dialog")).toContainText("kolejkę");
+  await page.keyboard.press("Escape");
+  await workspace.reload();
+  expect(await ocenomat.turns.inspectQueue(22)).toEqual(before);
+});
+
 test("creating another set in a second tab keeps the open turn settings usable", async ({
   ocenomat,
   context,

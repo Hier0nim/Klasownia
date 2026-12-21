@@ -25,11 +25,13 @@ import {
   type GroupProfileLabels,
 } from "../classroom/rules/transaction.ts";
 import {
+  draftGroup,
   parseLifecycleValue,
   parseNameValue,
   parseProfileValue,
   parseScopeValue,
   parseToolOwner,
+  putValueFor,
   refKey,
   validateRecordRef,
   validateScopedRef,
@@ -60,6 +62,7 @@ import {
   type ToolOwner,
   type ObservedRecord,
   type PendingEncoder,
+  type PendingGameBase,
   type RecordChange,
   type RecordGuard,
   type RecordKind,
@@ -143,26 +146,47 @@ function fingerprint(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
+/** Internal bridge used by remote replica storage without exposing the database on the admin facade. */
+export interface StoreBackend {
+  readonly db: StorageDatabase;
+  readonly generation: string;
+  readonly workspaceId: string | undefined;
+  assertOpen(): void;
+}
+
+export interface StoreImplementationOptions {
+  readonly encoder?: PendingEncoder;
+  readonly newId?: () => string;
+  readonly workspaceId?: string;
+}
+
 class StoreImplementation {
   readonly fence: StoreFence;
   private readonly db: StorageDatabase;
   private readonly generation: string;
+  private readonly workspaceId: string | undefined;
   private readonly encoder: PendingEncoder | undefined;
   private readonly newId: (() => string) | undefined;
   private readonly cleanups = new Set<Unsubscribe>();
   private readonly activeTransactions = new Set<{ abort(): void }>();
   private closed = false;
 
-  constructor(
-    db: StorageDatabase,
-    generation: string,
-    options: { readonly encoder?: PendingEncoder; readonly newId?: () => string },
-  ) {
+  constructor(db: StorageDatabase, generation: string, options: StoreImplementationOptions) {
     this.db = db;
     this.generation = generation;
+    this.workspaceId = options.workspaceId;
     this.encoder = options.encoder;
     this.newId = options.newId;
     this.fence = Object.freeze({ generation }) as unknown as StoreFence;
+  }
+
+  backend(): StoreBackend {
+    return {
+      db: this.db,
+      generation: this.generation,
+      workspaceId: this.workspaceId,
+      assertOpen: () => this.assertOpen(),
+    };
   }
 
   close(): void {
@@ -482,11 +506,12 @@ class StoreImplementation {
         await this.checkRecoveries(recoveries);
         await this.checkBatchUnused(batchId, pendingEncoder !== undefined);
         validateClassroomDomain(plan.changes, observed, await this.loadAddedProfileLabels(plan));
+        await this.checkGameDrafts(plan);
 
         this.assertLive(signal);
         const nextRevision = revisionRow.revision + 1;
         const pendingBytes =
-          pendingEncoder && this.encodePendingBytes(pendingEncoder, batchId, plan);
+          pendingEncoder && this.encodePendingBytes(pendingEncoder, batchId, plan, observed);
 
         this.assertLive(signal);
         await this.db.batches.put({ batchId });
@@ -572,6 +597,35 @@ class StoreImplementation {
     return observed;
   }
 
+  private async checkGameDrafts(plan: TransactionRequest) {
+    const changed = new Set<string>();
+    const groups = new Set<string>();
+    for (const change of plan.changes) {
+      if (change.target.kind !== "game") continue;
+      changed.add(change.target.gameId);
+      if (change.op !== "put") continue;
+      const group = draftGroup(putValueFor<"game">(change));
+      if (!group) continue;
+      if (groups.has(group)) throw new ValidationError("Duplicate group draft.");
+      groups.add(group);
+    }
+    for (const group of groups) {
+      const drafts = await this.db.games
+        .where("[value.data.stage+value.roster.classId]")
+        .equals(["setup", group])
+        .toArray();
+      const other = drafts.find((row) => !row.value.archived && !changed.has(row.gameId));
+      if (other)
+        throw new GuardConflictError([
+          {
+            target: { kind: "game", gameId: other.gameId },
+            expected: "absent",
+            current: other.version,
+          },
+        ]);
+    }
+  }
+
   private async loadAddedProfileLabels(plan: TransactionRequest): Promise<GroupProfileLabels> {
     const groupIds = new Set<string>();
     for (const change of plan.changes) {
@@ -628,16 +682,39 @@ class StoreImplementation {
     }
   }
 
+  private existingGameBases(
+    plan: TransactionRequest,
+    observed: ReadonlyMap<string, unknown>,
+  ): PendingGameBase[] {
+    const bases: PendingGameBase[] = [];
+    for (const change of plan.changes) {
+      if (change.op !== "put" || change.target.kind !== "game" || change.expected === "absent") {
+        continue;
+      }
+      const current = observed.get(refKey(change.target));
+      if (current === undefined) continue;
+      bases.push({
+        gameId: change.target.gameId,
+        value: structuredClone(current as PendingGameBase["value"]),
+      });
+    }
+    return bases;
+  }
+
   private encodePendingBytes(
     encoder: PendingEncoder,
     batchId: string,
     plan: TransactionRequest,
+    observed: ReadonlyMap<string, unknown>,
   ): Uint8Array {
-    const bytes = encoder({
+    const gameBases = this.existingGameBases(plan, observed);
+    const input = {
       batchId,
       generation: this.generation,
       plan: structuredClone({ guards: plan.guards, changes: plan.changes }),
-    });
+      ...(gameBases.length > 0 ? { gameBases } : {}),
+    };
+    const bytes = encoder(input);
     if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
       throw new ValidationError("encodePending must return a non-empty Uint8Array.");
     }
@@ -832,6 +909,15 @@ class StoreImplementation {
   }
 }
 
+const storeImplementations = new WeakMap<StoreAdmin, StoreImplementation>();
+
+/** Internal sync storage access bound to one opened admin handle. */
+export function getStoreBackend(admin: StoreAdmin): StoreBackend {
+  const impl = storeImplementations.get(admin);
+  if (!impl) throw new ValidationError("Unknown store handle.");
+  return impl.backend();
+}
+
 function createFeatureStore(impl: StoreImplementation): ClassroomStore & GroupDirectoryStore {
   return Object.freeze({
     fence: impl.fence,
@@ -910,9 +996,10 @@ export async function openClassroomStore(
     const impl = new StoreImplementation(db, generation, {
       ...(typeof encodePending === "function" ? { encoder: encodePending } : {}),
       ...(options.newId ? { newId: options.newId } : {}),
+      ...(profile.kind === "enrolled" ? { workspaceId: profile.workspaceId } : {}),
     });
     const store = createFeatureStore(impl);
-    return Object.freeze({
+    const admin: StoreAdmin = Object.freeze({
       store,
       exportBackup: () => impl.exportBackup(),
       previewBackup: (text: string) => impl.previewBackup(text),
@@ -920,6 +1007,8 @@ export async function openClassroomStore(
       getPending: (batchId: string) => impl.getPending(batchId),
       listPending: () => impl.listPending(),
     });
+    storeImplementations.set(admin, impl);
+    return admin;
   } catch (error) {
     db.close();
     throw error;

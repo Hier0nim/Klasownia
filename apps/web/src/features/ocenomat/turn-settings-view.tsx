@@ -1,4 +1,5 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
+import { RosterSelect } from "../classes/roster-select.tsx";
 import { Segmented } from "../../ui/controls.tsx";
 import { Field } from "../../ui/patterns.tsx";
 import { Attendance } from "../classes/attendance.tsx";
@@ -12,36 +13,23 @@ export function TurnSettings(props: {
   listScope?: "quick" | "named";
 }) {
   const settings = props.settings;
+  const options = settings.sources.map(([id, source]) => ({
+    id,
+    name: source.option ?? source.label ?? "",
+  }));
+  if (props.quickList !== undefined) options.push({ id: "new:ocenomat", name: "Nowa lista" });
   return (
     <>
       <div class="locker-source">
         <Field id="locker-roster" label="Lista uczestników">
-          <select
-            class="kl-field"
+          <RosterSelect
             id="locker-roster"
-            data-testid="locker-roster"
-            onChange={(event) => {
-              // Resolve by option slot so native string conversion cannot change an opaque key.
-              const slot = event.currentTarget.selectedIndex - 1;
-              settings.setKey(
-                slot === settings.sources.length
-                  ? "new:ocenomat"
-                  : (settings.sources[slot]?.[0] ?? ""),
-              );
-            }}
-          >
-            <option value="" selected={!settings.key()}>
-              Bez losowania
-            </option>
-            <For each={settings.sources}>
-              {([key, source]) => (
-                <option value={key} selected={settings.key() === key}>
-                  {source.option ?? source.label}
-                </option>
-              )}
-            </For>
-            {props.quickList !== undefined && <option value="new:ocenomat">Nowa lista</option>}
-          </select>
+            testId="locker-roster"
+            empty="Bez losowania"
+            selected={settings.key()}
+            options={options}
+            onPick={(id) => settings.setKey(id)}
+          />
         </Field>
         {settings.key() && (
           <Segmented
@@ -56,6 +44,11 @@ export function TurnSettings(props: {
           />
         )}
       </div>
+      {settings.resetsProgress() && (
+        <p role="alert" data-testid="locker-reset-warning">
+          Zapisanie zmian wyczyści kolejkę i wyniki losowania uczestników.
+        </p>
+      )}
       {props.quickList !== undefined && (
         <fieldset
           disabled={settings.key() !== "new:ocenomat"}

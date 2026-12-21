@@ -11,13 +11,13 @@ export function shuffle<T>(items: readonly T[]) {
 }
 
 /** Draw without repeats until everyone present has had a turn. */
-export function pickStudent(picker: Picker, students: Student[]) {
+export function pickStudent(picker: Picker, students: Student[], random = Math.random()) {
   let choices = students.filter((student) => !picker.drawn.includes(student.id));
   if (!choices.length) {
     picker.drawn = [];
     choices = students;
   }
-  const drawn = choices[Math.floor(Math.random() * choices.length)];
+  const drawn = choices[Math.floor(random * choices.length)];
   picker.current = drawn?.id || "";
   if (drawn) picker.drawn.push(drawn.id);
 }

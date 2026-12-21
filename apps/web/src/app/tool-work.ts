@@ -1,4 +1,4 @@
-import { decodeGames, encodeGames } from "./game-work.ts";
+import { activeGame, decodeGames, encodeGames } from "./game-work.ts";
 import { groupWork } from "./group-workspace.ts";
 import { decodeTimer, encodeTimer } from "./timer-record.ts";
 import { initialSelection } from "./tab-session.ts";
@@ -111,6 +111,7 @@ export async function openWork(
   }
   return {
     save,
+    saveActiveGame: () => games.save([activeGame(state)]),
     saveCabinet,
     groupsChanged() {
       // Game and group subscriptions can arrive in either order.
@@ -127,7 +128,7 @@ export async function openWork(
         slot,
         students.map((person) => person.name),
       );
-      const [game] = encodeGames(state);
+      const game = activeGame(state);
       const roster = {
         classId: plan.newList.groupId,
         label: "Szybka lista",

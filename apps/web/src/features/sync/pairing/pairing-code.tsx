@@ -4,11 +4,7 @@ import { Countdown } from "../shared/countdown.tsx";
 export function PairingCode(props: { code: string; seconds: number; reviewing?: boolean }) {
   return (
     <div class="sync-code-panel">
-      <span>
-        {props.reviewing
-          ? "Porównaj kod na obu urządzeniach"
-          : "Kod do wpisania na drugim urządzeniu"}
-      </span>
+      <span>{props.reviewing ? "Porównaj kody na obu ekranach" : "Kod dla nowego urządzenia"}</span>
       <strong class="sync-pin" data-testid={props.reviewing ? "sync-comparison" : "sync-pin"}>
         {props.code}
       </strong>

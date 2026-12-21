@@ -387,10 +387,18 @@ export interface StoredPending {
 export type StoreProfile =
   { readonly kind: "unpaired" } | { readonly kind: "enrolled"; readonly workspaceId: string };
 
+/** Existing game row captured before a transaction replaces it. */
+export interface PendingGameBase {
+  readonly gameId: string;
+  readonly value: GameRecord;
+}
+
 export interface PendingEncodeInput {
   readonly batchId: string;
   readonly generation: string;
   readonly plan: PendingEncodePlan;
+  /** Present only when the transaction updates a game row that already existed. */
+  readonly gameBases?: PendingGameBase[];
 }
 
 /** Synchronous encoder provided by enrolled bootstrap. It must not use the network. */

@@ -1,4 +1,9 @@
-import { openClassroomStore, GuardConflictError, ValidationError } from "../storage/index.ts";
+import {
+  openClassroomStore,
+  GuardConflictError,
+  ValidationError,
+  type StoreAdmin,
+} from "../storage/index.ts";
 import {
   createClassGroup,
   createRosterDraft,
@@ -134,8 +139,9 @@ export async function openParticipants(
   example: CabinetSet,
   changed: (removed?: string) => void,
   failed: () => void,
+  options: { readonly admin?: StoreAdmin; readonly seed?: boolean } = {},
 ) {
-  const admin = await openClassroomStore({ kind: "unpaired" });
+  const admin = options.admin ?? (await openClassroomStore({ kind: "unpaired" }));
   const { store } = admin;
   const groups = new Map<string, GroupSnapshot>();
   const watchers = new Map<string, () => void>();
@@ -171,7 +177,7 @@ export async function openParticipants(
     }
   }
   try {
-    if ((await store.getRevision()) === 0) {
+    if ((options.seed ?? true) && (await store.getRevision()) === 0) {
       let first = true;
       try {
         const group = planNewGroup(

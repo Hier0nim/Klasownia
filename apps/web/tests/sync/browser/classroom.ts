@@ -1,0 +1,162 @@
+import { expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { ClassesPage } from "../../classes/browser/classes-page.ts";
+import { CykPage } from "../../cyk/browser/cyk-page.ts";
+import { GramyPage } from "../../gramy/browser/gramy-page.ts";
+import { LosikPage } from "../../losik/browser/losik-page.ts";
+import { OcenomatPage } from "../../ocenomat/browser/ocenomat-page.ts";
+import { SkladyPage } from "../../sklady/browser/sklady-page.ts";
+import { WorkspacePage } from "../../support/browser/workspace-page.ts";
+import { nativeRecords } from "../../support/browser/native-backup.ts";
+
+/** Both devices have approved pairing. Neither has selected classroom data yet. */
+export async function shareClassroom(page: Page, other: Page) {
+  page.setDefaultTimeout(12000);
+  other.setDefaultTimeout(12000);
+  const classes = new ClassesPage(page);
+  const remote = new ClassesPage(other);
+  await page.bringToFront();
+  await page.getByTestId("sync-upload").click();
+  await expect(page.getByTestId("data-close")).toHaveCount(0);
+  await other.bringToFront();
+  await other.getByTestId("sync-switch").click({ timeout: 15000 });
+  await expect(other.getByTestId("data-close")).toHaveCount(0);
+  await remote.open();
+  await remote.expectClassVisible("7B · przykład");
+  await page.bringToFront();
+  await classes.open();
+  // Keep the browser's real upload and cookie handling. Lose only the first committed reply.
+  const attempts = await page.evaluateHandle(() => {
+    const send = window.fetch;
+    const writes: { bytes: string; status: number }[] = [];
+    window.fetch = async (input, init) => {
+      if (!String(input).endsWith("/api/sync/write")) return send(input, init);
+      const request = new Request(input, init);
+      const bytes = await request.clone().text();
+      const result = await send(request);
+      writes.push({ bytes, status: result.status });
+      if (writes.length === 1) throw new TypeError("Lost reply");
+      window.fetch = send;
+      return result;
+    };
+    return writes;
+  });
+  await classes.add("5A", ["Ola", "Piotr"]);
+  await classes.expectClassVisible("5A");
+  await expect.poll(() => attempts.evaluate((rows) => rows.length), { timeout: 25000 }).toBe(2);
+  const writes = await attempts.jsonValue();
+  expect(writes[0].status).toBe(200);
+  expect(writes[1]).toEqual(writes[0]);
+  await attempts.dispose();
+  await other.bringToFront();
+  await expect(other.getByTestId("class-name").filter({ hasText: "5A" })).toHaveCount(1, {
+    timeout: 25000,
+  });
+
+  await page.bringToFront();
+  await page.context().setOffline(true);
+  const local = new WorkspacePage(page);
+  const losik = new LosikPage(page);
+  await losik.open();
+  await losik.draw();
+  const sklady = new SkladyPage(page);
+  await sklady.open();
+  await sklady.draw();
+  await sklady.expectDrawnTeams(4);
+  const gramy = new GramyPage(page);
+  await gramy.open();
+  await gramy.quickMatch("keyboard");
+  await gramy.startGame();
+  await page.getByTestId("court-add-point").first().click();
+  await gramy.expectScores(1, 0);
+  const ocenomat = new OcenomatPage(page);
+  await ocenomat.open();
+  await (await ocenomat.revealDoor(1)).close();
+  const cyk = new CykPage(page);
+  const settings = await cyk.open();
+  await settings.selectPreset(30);
+  await cyk.start();
+  await cyk.expectReading("00:29");
+  await cyk.pause();
+  await cyk.expectPaused();
+  const saved = await local.downloadBackup();
+  const expected = nativeRecords(saved);
+  expect(expected("timer")[0].value.status).toBe("paused");
+  await local.reload();
+  await cyk.expectPaused();
+  await page.context().setOffline(false);
+  await page.getByTestId("data-open").click();
+  await expect(page.getByTestId("sync-status")).toHaveAttribute("data-state", "confirmed", {
+    timeout: 30000,
+  });
+  await page.getByTestId("data-close").click();
+  const pulled = other.waitForResponse(
+    (response) => response.url().includes("/api/sync/pull?") && response.ok(),
+    { timeout: 15000 },
+  );
+  await other.bringToFront();
+  await pulled;
+  const receiving = new WorkspacePage(other);
+  await receiving.open();
+  await receiving.enableDarkTheme();
+  await receiving.expectTheme("dark");
+  await other.getByTestId("data-open").click({ timeout: 5000 });
+  await expect(other.getByTestId("sync-status")).toHaveAttribute("data-state", "confirmed");
+  await other.getByTestId("data-close").click();
+  const actual = nativeRecords(await receiving.downloadBackup());
+  for (const kind of ["timer", "draw", "division", "game", "cabinet"] as const) {
+    expect(actual(kind)).toEqual(expected(kind));
+  }
+  await remote.open();
+  await remote.expectClassVisible("5A");
+  await other.context().setOffline(true);
+  await remote.rename("5A", "5B");
+  await remote.expectClassVisible("5B");
+  await page.bringToFront();
+  await classes.open();
+  await classes.rename("5A", "5C");
+  await classes.expectClassVisible("5C");
+  await page.getByTestId("data-open").click();
+  await expect(page.getByTestId("sync-status")).toHaveAttribute("data-state", "confirmed");
+  await page.getByTestId("data-close").click();
+  await other.bringToFront();
+  await receiving.open();
+  await other.context().setOffline(false);
+  await recover(other, "attention", "5B");
+  await remote.open();
+  await remote.expectClassVisible("5C");
+  await remote.deleteByKeyboard("5C");
+  await remote.expectDeleted("5C");
+  await receiving.open();
+  await page.bringToFront();
+  await classes.expectClassVisible("7B · przykład");
+  await expect(page.getByTestId("class-name").filter({ hasText: "5C" })).toHaveCount(0, {
+    timeout: 25000,
+  });
+  await local.restoreBackup(saved);
+  await classes.open();
+  await classes.expectClassVisible("5A");
+  await other.bringToFront();
+  await recover(other, "generation");
+  await receiving.expectTheme("dark");
+  await remote.open();
+  await remote.expectClassVisible("5A");
+  await receiving.open();
+}
+
+async function recover(page: Page, state: "attention" | "generation", name?: string) {
+  await page.getByTestId("data-open").click();
+  await expect(page.getByTestId("sync-status")).toHaveAttribute("data-state", state, {
+    timeout: 20000,
+  });
+  const refresh = page.getByTestId("sync-refresh");
+  await expect(refresh).toBeDisabled();
+  const [backup] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByTestId("sync-export-local").click(),
+  ]);
+  const rows = nativeRecords(await readFile(await backup.path(), "utf8"));
+  if (name) expect(rows("name").map((row) => row.value.name)).toContain(name);
+  await refresh.click();
+  await expect(page.getByTestId("data-close")).toHaveCount(0);
+}

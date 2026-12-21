@@ -28,6 +28,37 @@ test("Losik and Składy share pupil IDs and attendance across reload", async ({
     expect(records(kind)[0].target.groupId).toBe(pupil.target.groupId);
     expect(records(kind)[0].value.status).toBe("realized");
   }
+  const returning = await sklady.chooser.openAttendance();
+  await returning.search("Ala");
+  await returning.toggleMatches();
+  await returning.save();
+  await workspace.reload();
+  await sklady.expectRefreshedStudents(["Ala"]);
+});
+
+test("a permanent addition leaves drawn teams unchanged across reload until refresh", async ({
+  sklady,
+  classes,
+  workspace,
+}) => {
+  await sklady.open();
+  await sklady.draw();
+  const before = await sklady.expectDrawnTeams(4);
+  await classes.open();
+  const editor = await classes.editByKeyboard("7B · przykład");
+  await editor.draftRoster(["Renata"]);
+  await editor.submitDraft();
+  await editor.expectClosed();
+  await sklady.open();
+  await sklady.expectTeamsUnchanged(before);
+  await workspace.reload();
+  await sklady.expectSavedDraw(before);
+  await sklady.expectRefreshAvailable();
+  await sklady.refreshRoster();
+  await sklady.expectRefreshedStudents(["Renata"]);
+  await workspace.downloadBackup();
+  await workspace.reload();
+  await sklady.expectRefreshedStudents(["Renata"]);
 });
 
 test("saving a reusable class keeps the drawn lesson intact until roster refresh", async ({

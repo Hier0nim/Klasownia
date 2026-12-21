@@ -7,7 +7,7 @@ import { DataRow } from "../shared/data-row.tsx";
 import { Icon } from "../../../ui/icon.tsx";
 import { createSignal } from "solid-js";
 import { Button } from "../../../ui/controls.tsx";
-import { ApiError, devices, exclusive, head } from "../transport/http.ts";
+import { ApiError, current, devices, head } from "../transport/http.ts";
 import { downloadKey, useKey } from "./access.ts";
 import type { Enrollment } from "../transport/http.ts";
 
@@ -23,7 +23,7 @@ export function Account(props: {
   run: Run;
   join: (owner: boolean) => Promise<void>;
   message: (text: string) => void;
-  signOut: () => Promise<void>;
+  devices?: () => Awaited<ReturnType<typeof devices>>;
 }) {
   const { page, go: setPage } = props.flow;
   const { cooldown } = props.clock;
@@ -37,14 +37,16 @@ export function Account(props: {
       throw new Error("Different session");
     return all;
   }
-  if (scope)
-    void exclusive(scope, async () => {
-      const status = await head();
-      if (status.workspaceId === scope.workspaceId && props.flow.active()) {
-        props.setCanManage(status.cursor > 0 || status.canInitialUpload);
-        setLinked(status.emailLinked);
-      }
-    }).catch(() => {}); // Offline access to the local copy and logout must still work.
+  // A slow status read must not hold the authentication lock needed for logout.
+  if (scope && current(scope))
+    void head()
+      .then((status) => {
+        if (status.workspaceId === scope.workspaceId && props.flow.active() && current(scope)) {
+          props.setCanManage(status.cursor > 0 || status.canInitialUpload);
+          setLinked(status.emailLinked);
+        }
+      })
+      .catch(() => {}); // The local copy stays available offline.
   return (
     <>
       {page() === "home" && (
@@ -142,7 +144,7 @@ export function Account(props: {
                 variant="text"
                 data-testid="sync-logout"
                 disabled={props.flow.busy()}
-                onClick={() => props.run(props.signOut)}
+                onClick={() => setPage("logout")}
               >
                 <Icon name="logout" />
                 Wyloguj
@@ -199,7 +201,7 @@ export function Account(props: {
           <Button
             data-testid="sync-separate-login"
             disabled={props.flow.busy()}
-            onClick={() => props.run(props.signOut)}
+            onClick={() => setPage("logout")}
           >
             Przejdź do wylogowania
           </Button>
@@ -208,7 +210,7 @@ export function Account(props: {
       {page() === "devices" && (
         <DeviceList
           canManage={props.canManage}
-          initial={list()}
+          initial={props.devices ? props.devices() : list()}
           flow={props.flow}
           checkSession={checkSession}
           run={props.run}

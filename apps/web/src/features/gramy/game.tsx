@@ -4,6 +4,7 @@ import { Button, Stepper } from "../../ui/controls.tsx";
 import { Illustration } from "../../ui/art.tsx";
 import { Panel } from "../../ui/patterns.tsx";
 import { TeamRosters } from "../teams/rosters.tsx";
+import { RosterSelect } from "../classes/roster-select.tsx";
 import { Courts, FinalScore } from "./courts.tsx";
 import { courtLineup } from "./session.ts";
 import { makeSchedule, scheduleSummary, standings } from "./schedule.ts";
@@ -16,6 +17,15 @@ import type {
   Student,
   Tournament,
 } from "../../app/workspace-schema.ts";
+
+function gameRosterChoices(classes: SavedClass[], roster: Roster) {
+  const choices: { id: string; name: string }[] = classes.filter(
+    (entry) => !entry.archived || entry.id === roster.classId,
+  );
+  if (roster.classId && !choices.some((entry) => entry.id === roster.classId))
+    choices.push({ id: roster.classId, name: roster.label });
+  return choices;
+}
 
 /** Limits are in courts for courts and minutes for the other three fields. */
 const settings = [
@@ -176,39 +186,18 @@ function Setup(props: GameProps) {
             <label class="kl-label" for="tournament-class">
               Klasa
             </label>
-            <select
+            <RosterSelect
               id="tournament-class"
-              data-testid="game-class"
-              class="kl-field"
-              onChange={(event) => {
-                const field = event.currentTarget;
-                const requested = field.value;
+              testId="game-class"
+              empty="Bez przypisanej klasy"
+              selected={props.roster.classId}
+              options={gameRosterChoices(props.classes, props.roster)}
+              onPick={(requested, field) => {
                 // The old class still owns the lineup until a confirmed save succeeds.
                 field.value = props.roster.classId;
                 props.commands.selectClass(requested);
               }}
-            >
-              <option value="" selected={!props.roster.classId}>
-                Bez przypisanej klasy
-              </option>
-              <For
-                each={props.classes.filter(
-                  (entry) => !entry.archived || entry.id === props.roster.classId,
-                )}
-              >
-                {(entry) => (
-                  <option value={entry.id} selected={entry.id === props.roster.classId}>
-                    {entry.name}
-                  </option>
-                )}
-              </For>
-              {props.roster.classId &&
-                !props.classes.some((entry) => entry.id === props.roster.classId) && (
-                  <option selected value={props.roster.classId}>
-                    {props.roster.label}
-                  </option>
-                )}
-            </select>
+            />
             {props.sharedLists && !game.teams.length && (
               <div class="kl-actions">
                 <Button

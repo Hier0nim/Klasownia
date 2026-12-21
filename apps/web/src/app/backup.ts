@@ -3,7 +3,6 @@ import { validateState as validateCabinets } from "../features/ocenomat/model.ts
 import type { CabinetState } from "../features/ocenomat/types.ts";
 import type { Workspace } from "./workspace-schema.ts";
 import type { ParticipantStore } from "./participant-store.ts";
-import type { BackupPreview } from "../storage/types.ts";
 import { sampleId } from "./storage.ts";
 import { reviewBackup } from "../classroom/backup.ts";
 import type { GameRecord, TimerRecord } from "../storage/types.ts";
@@ -51,37 +50,50 @@ export async function exportTools(
   return { format: "klasownia", version: 4, savedAt, classroom };
 }
 
-function checkDirectory(workspace: Workspace, preview: BackupPreview) {
+function checkDirectory(workspace: Workspace, preview: { readonly classIds: readonly string[] }) {
   const ids = new Set(workspace.classes.map(({ id }) => (id === "demo" ? sampleId : id)));
   if (ids.size !== preview.classIds.length || preview.classIds.some((id) => !ids.has(id)))
     throw new Error("Class directory does not match the backup.");
 }
 
-export async function previewTools(text: string, db: ParticipantStore | undefined) {
+export async function previewTools(
+  text: string,
+  db: ParticipantStore | undefined,
+  options: { readonly shared?: boolean } = {},
+) {
   const data = parseSavedJson(text);
   const file =
     record(data) && data.format === "klasownia" && data.version === 4
       ? { savedAt: backupTime(data.savedAt), classroom: JSON.stringify(data.classroom) }
       : parseLegacy(data);
-  if ("workspace" in file && !file.classroom)
+  if ("workspace" in file && !file.classroom) {
+    if (options.shared)
+      throw new Error(
+        "Ta kopia nie zawiera zapisanych klas dla wspólnej przestrzeni. Wybierz kopię zapisaną w tej wersji.",
+      );
     return {
       ...file,
+      migrated: false,
       replacement: undefined,
       sets: file.ocenomat.machines.length,
       classes: file.workspace.classes.length,
     };
+  }
   if (!db) throw new Error("Otwórz ponownie stronę z dostępem do zapisu i wybierz kopię.");
   try {
     if (!file.classroom) throw new Error();
-    const preview = db.admin.previewBackup(file.classroom);
+    const preview = options.shared
+      ? reviewBackup(JSON.parse(file.classroom))
+      : db.admin.previewBackup(file.classroom);
     if ("workspace" in file) checkDirectory(file.workspace, preview);
-    const revision = await db.store.getRevision();
+    const revision = options.shared ? 0 : await db.store.getRevision();
     return {
       savedAt: file.savedAt,
+      migrated: "workspace" in file,
       classroom: file.classroom,
       sets: preview.cabinets,
       classes: preview.classIds.length,
-      replacement: { db, preview, revision },
+      replacement: options.shared ? undefined : { db, preview, revision },
     };
   } catch {
     throw new Error("Nie można odczytać danych klas z tej kopii.");

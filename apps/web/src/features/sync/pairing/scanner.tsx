@@ -1,5 +1,6 @@
 import { createSignal, onCleanup } from "solid-js";
 import { Button } from "../../../ui/controls.tsx";
+import { Icon } from "../../../ui/icon.tsx";
 import { invitationFromUrl } from "./invitation.ts";
 
 interface NativeDetector {
@@ -111,11 +112,14 @@ export function Scanner(props: { select: (id: string) => boolean }) {
   return (
     <>
       <video ref={video} hidden={!active()} muted playsinline class="sync-qr" />
-      {typeof navigator.mediaDevices?.getUserMedia === "function" && (
-        <Button data-testid="sync-scan" onClick={() => (active() ? stop() : void scan())}>
-          {active() ? "Zatrzymaj aparat" : "Zeskanuj kod QR"}
-        </Button>
-      )}
+      <Button
+        variant={active() ? "text" : "primary"}
+        data-testid="sync-scan"
+        onClick={() => (active() ? stop() : void scan())}
+      >
+        <Icon name="code" />
+        {active() ? "Zatrzymaj aparat" : "Zeskanuj kod QR"}
+      </Button>
       {error() && (
         <p role="status" class="kl-error">
           {error()}

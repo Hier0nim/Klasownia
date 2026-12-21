@@ -2,7 +2,14 @@ import { Dexie, type Table, type Transaction } from "dexie";
 import { TOOL_OWNERS } from "./types.ts";
 import type { ToolOwner } from "./types.ts";
 import { initialQuickValue, initialTimerValue } from "../classroom/records.ts";
-import type { RecordKind, RefOf, StoredPending, StoredRecovery, StoredRecordFor } from "./types.ts";
+import type {
+  RecordKind,
+  RecordRef,
+  RefOf,
+  StoredPending,
+  StoredRecovery,
+  StoredRecordFor,
+} from "./types.ts";
 
 export interface RevisionRow {
   readonly id: "workspace";
@@ -30,6 +37,36 @@ export interface TombstoneRow {
   readonly version: string;
   readonly revision: number;
 }
+
+/** Single durable sync metadata row for an enrolled replica. */
+export interface ReplicaRow {
+  readonly id: "replica";
+  readonly workspaceId: string;
+  readonly cursor: number;
+  readonly installed: boolean;
+}
+
+/** Durable scope whose visible local records diverge from server pulls until replacement. */
+export interface DirtyScopeRow {
+  readonly scope: string;
+  readonly reason: string;
+}
+
+/** Latest authoritative server version for a record in a dirty scope. */
+export type ShadowRow =
+  | {
+      readonly key: string;
+      readonly target: RecordRef;
+      readonly status: "present";
+      readonly value: unknown;
+      readonly version: string;
+    }
+  | {
+      readonly key: string;
+      readonly target: RecordRef;
+      readonly status: "deleted";
+      readonly version: string;
+    };
 
 /** Version 1 stores kept so existing integration databases upgrade in place. */
 export const storageSchemaV1 = {
@@ -61,6 +98,17 @@ export const storageSchema = {
   ...storageSchemaV1,
   games: "gameId",
   cabinets: "cabinetId",
+} as const;
+/** Version 3 adds durable replica metadata without changing existing tables. */
+export const storageSchemaV3 = {
+  ...storageSchema,
+  replica: "id",
+} as const;
+/** Version 4 adds durable dirty scope markers and shadowed server records. */
+export const storageSchemaV4 = {
+  ...storageSchemaV3,
+  dirtyScopes: "scope",
+  shadows: "key",
 } as const;
 export const TIMER_ROW_ID = "workspace";
 export type TargetTableName = Exclude<
@@ -117,6 +165,9 @@ export class StorageDatabase extends Dexie {
   declare pending: Table<StoredPending, string>;
   declare batches: Table<BatchReservationRow, string>;
   declare tombstones: Table<TombstoneRow, string>;
+  declare replica: Table<ReplicaRow, string>;
+  declare dirtyScopes: Table<DirtyScopeRow, string>;
+  declare shadows: Table<ShadowRow, string>;
 
   constructor(name: string, options: StorageDatabaseOptions = {}) {
     super(name, {
@@ -128,5 +179,8 @@ export class StorageDatabase extends Dexie {
     });
     this.version(1).stores(storageSchemaV1);
     this.version(2).stores(storageSchema);
+    this.version(3).stores(storageSchemaV3);
+    this.version(4).stores(storageSchemaV4);
+    this.version(5).stores({ games: "gameId, [value.data.stage+value.roster.classId]" });
   }
 }

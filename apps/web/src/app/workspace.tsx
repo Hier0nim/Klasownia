@@ -76,6 +76,15 @@ import {
 import { requireId, requireElement } from "../ui/dom.ts";
 import type { LockerSession, Roster, Student, Team, Workspace } from "./workspace-schema.ts";
 import type { initialize as initializeOcenomat } from "../features/ocenomat/ocenomat.tsx";
+import {
+  deliveryState,
+  hasPendingSession,
+  hasSavedEnrollment,
+  initializeSession,
+  isShared,
+  restoreBasis,
+  restoreSharedClassroom,
+} from "./account-store.ts";
 
 /** Return the focused HTML control, if there is one. */
 function activeControl() {
@@ -293,6 +302,18 @@ function setSource(tool: ActivityTool, entry: RosterEntry) {
 function applySource(tool: ActivityTool, entry: RosterEntry, draft: Workspace) {
   const group = entry.id && local?.groups.get(entry.id);
   const roster = group ? sessionRoster(group) : classRoster(entry);
+  if (local && tool === "gramy" && entry.id) {
+    const existing = groupDraft(entry.id, draft);
+    if (existing) switchActivity(tool, existing, draft);
+    else if (
+      draft.game.stage === "setup" &&
+      !draft.sources.gramy?.classId &&
+      !draft.game.teams.length
+    )
+      draft.sources.gramy = roster;
+    else switchActivity(tool, freshActivity(tool, id(), "", roster, draft), draft);
+    return;
+  }
   const current = activityRecord(draft, tool);
   const blank = !current.roster?.students.length;
   const existing =
@@ -397,6 +418,14 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
     restore(record) {
       const latest = activityRecord(state, tool, record.id);
       if (!latest) return;
+      if (
+        tool === "gramy" &&
+        "stage" in latest.data &&
+        latest.data.stage === "setup" &&
+        latest.roster &&
+        groupDraft(latest.roster.classId)
+      )
+        return announce("Ta grupa ma już szkic. Najpierw przenieś go do archiwum.");
       delete latest.archived;
       if (tool === "gramy") work?.save(tool);
       render();
@@ -515,7 +544,9 @@ function nextActivityName(tool: ActivityTool, roster?: Roster) {
 function newActivity(tool: ActivityTool, filter?: string, saveLesson?: (next: Activity) => void) {
   const previous = tool === "gramy" ? undefined : state.sources[tool];
   const roster = newLessonRoster(state.classes, previous, filter);
-  const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
+  const next =
+    (tool === "gramy" && roster?.classId && groupDraft(roster.classId)) ||
+    freshActivity(tool, id(), nextActivityName(tool, roster), roster);
   if (tool !== "gramy" && saveLesson) return saveLesson(next);
   switchActivity(tool, next);
   if (tool === "gramy") work?.save(tool);
@@ -536,6 +567,7 @@ function refreshSource(tool: ActivityTool) {
     if (group.lifecycle.value.state === "archived") return;
     if (tool === "gramy") requireId("tournament-class").focus();
     projectSession(state, tool, group, true);
+    if (tool === "sklady") work?.save(tool);
     render();
     return describeResult("Odświeżono listę uczestników.");
   }
@@ -844,11 +876,28 @@ function editTeams(forGame = false) {
   showDialog();
 }
 
-/** Draw the next person in the standalone Losik tool. */
-function drawPerson() {
+let failedDraw: { basis: string; random: number } | undefined;
+
+/** Reuse the same choice when retrying a failed write against an unchanged round. */
+function drawPerson(redraw = false) {
   const students = participants("losik");
-  pickStudent(state.picker, students);
-  commit("losik");
+  const group = local?.groups.get(source("losik").classId);
+  const basis = JSON.stringify([
+    group?.groupId,
+    group?.draw.version,
+    state.picker.drawn,
+    students.map((s) => s.id),
+    redraw,
+  ]);
+  const random = failedDraw?.basis === basis ? failedDraw.random : Math.random();
+  failedDraw = undefined;
+  const previous = state.picker.current;
+  pickStudent(state.picker, students, random);
+  if (redraw) state.picker.drawn = state.picker.drawn.filter((id) => id !== previous);
+  void work?.save("losik")?.catch(() => {
+    failedDraw = { basis, random };
+  });
+  render();
   const names = displayNames(source("losik").students);
   const winner = names.get(state.picker.current);
   animateDraw(
@@ -1046,10 +1095,10 @@ function changeLockerTurn(action: "draw" | "next" | "defer") {
   else if (session.mode === "queue") {
     session.queue = makePickerQueue(session.students);
     session.served = [];
-    session.current = session.queue[0] ?? "";
   } else {
     pickStudent(session, session.students);
   }
+  if (session.mode === "queue") session.current = session.queue[0] ?? "";
   saveLockerTurns();
   renderLockerTurns();
   if (action === "draw" && session.mode === "single") {
@@ -1066,6 +1115,7 @@ function changeLockerTurn(action: "draw" | "next" | "defer") {
 
 /** Ocenomat uses Losik's roster and draw functions with independent turn history. */
 export const lockerTurnPicker = {
+  forSet: (id: string) => lockerSessions[id],
   remove(setId: string) {
     delete lockerSessions[setId];
   },
@@ -1083,19 +1133,22 @@ export const lockerTurnPicker = {
   },
 };
 
-/** Return teams to the requesting draft, or reuse the group's existing setup. */
+function groupDraft(classId: string, draft = state) {
+  if (!local || !classId) return;
+  const records = [activityRecord(draft, "gramy"), ...activityIndex(draft, "gramy").saved];
+  return records.find(
+    (item) => !item.archived && item.data.stage === "setup" && item.roster?.classId === classId,
+  );
+}
+
+/** Switching groups in Składy must leave the requesting group's draft intact. */
 function handOffTeams(teams: Team[]) {
-  const records = [activityRecord(state, "gramy"), ...activityIndex(state, "gramy").saved];
   const roster = source("sklady");
+  const request = gameDraft(state, teamDestination);
   const origin =
-    gameDraft(state, teamDestination) ??
-    (local && roster.classId
-      ? records.find(
-          (item) =>
-            !item.archived &&
-            item.data.stage === "setup" &&
-            item.roster?.classId === roster.classId,
-        )
+    groupDraft(roster.classId) ??
+    (!local || !request?.roster?.classId || request.roster.classId === roster.classId
+      ? request
       : undefined);
   async function send() {
     const draft = structuredClone(state);
@@ -1204,7 +1257,10 @@ const routeCallbacks = {
   },
   game: {
     ...createGameCommands(() => state.game, {
-      commit: () => commit("gramy"),
+      commit() {
+        work?.saveActiveGame();
+        render();
+      },
       openDialog,
       confirm: confirmAction,
     }),
@@ -1223,6 +1279,12 @@ const routeCallbacks = {
       const roster = group ? sessionRoster(group) : undefined;
       if (classId && (!entry || entry.archived || blockedRoster(entry.students, entry.name)))
         return;
+      const existing = groupDraft(classId);
+      if (existing) {
+        switchActivity("gramy", existing);
+        commit("gramy");
+        return;
+      }
       if (state.game.teams.some((team) => team.members.length)) {
         confirmAction(
           entry ? "Zmienić klasę i wylosować składy?" : "Odłączyć klasę?",
@@ -1256,6 +1318,8 @@ const routeCallbacks = {
       if (state.game.stage !== "finished") return;
       if (board) endBoard(false);
       const draft = replayDraft(activityRecord(state, "gramy"));
+      if (draft.roster && groupDraft(draft.roster.classId))
+        return announce("Ta grupa ma już szkic. Najpierw przenieś go do archiwum.");
       switchActivity("gramy", {
         ...draft,
         id: id(),
@@ -1341,15 +1405,30 @@ export async function exportSession() {
   return exportTools(state, ocenomat.cabinets(), local);
 }
 
-export function previewSession(text: string) {
-  return previewTools(text, local);
+export async function previewSession(text: string) {
+  const shared = isShared();
+  if (shared) {
+    if (await hasPendingSession().catch(() => true))
+      throw new Error("Przed zastąpieniem wspólnych danych pobierz lub wyślij oczekujące zmiany.");
+    if (deliveryState() === "attention" || deliveryState() === "generation")
+      throw new Error("Najpierw rozwiąż konflikt w synchronizacji.");
+  }
+  return { ...(await previewTools(text, local, { shared })), basis: await restoreBasis() };
 }
 
 export async function importSession(file: Awaited<ReturnType<typeof previewSession>>) {
+  if (isShared()) {
+    if (!file.classroom) throw new Error("Kopia nie zawiera zapisanych klas.");
+    await restoreSharedClassroom(file.classroom, file.savedAt, file.basis);
+    location.reload();
+    return true;
+  }
   const now = Date.now();
   const next = file.replacement
     ? initialWorkspace(false)
-    : resumeBackupClocks(file.workspace, file.savedAt, now);
+    : "workspace" in file && file.workspace
+      ? resumeBackupClocks(file.workspace, file.savedAt, now)
+      : null;
   if (!next) return false;
   if (file.replacement) {
     const { db, revision } = file.replacement;
@@ -1379,6 +1458,7 @@ export async function importSession(file: Awaited<ReturnType<typeof previewSessi
   route?.dispose();
   route = null;
   if (!file.replacement) {
+    if (!("ocenomat" in file)) return false;
     applyWorkspace(next);
     ocenomat.publish(file.ocenomat, currentPage === "ocenomat");
     return true;
@@ -1403,7 +1483,7 @@ function tick() {
   const cykChanged = timerCommands.tick(time);
   const matchChanged = expireMatchClocks(state.game, time);
   if (cykChanged) work?.save("cyk");
-  if (matchChanged) work?.save("gramy");
+  if (matchChanged) work?.saveActiveGame();
   setNow(time);
   if (
     (currentPage === "gramy" && matchChanged) ||
@@ -1771,6 +1851,8 @@ function handleAction(control: HTMLElement) {
       return showFullQueue(picker.queue, participants("losik"), source("losik").students);
     case "draw-person":
       return drawPerson();
+    case "redraw-person":
+      return drawPerson(true);
     case "skip-person": {
       const list = state.sources.losik;
       if (!list) return;
@@ -1982,7 +2064,9 @@ export async function initialize(ocenomatView: typeof ocenomat, actions: ToolNav
   dialog = requireId<HTMLDialogElement>("dialog");
   status = requireId("status");
   ocenomat.onChange((id, machine) => work?.saveCabinet(id, machine));
+  let session;
   try {
+    session = await initializeSession();
     local = await openParticipants(
       state.classes[0],
       ocenomat.cabinets().machines[0],
@@ -1990,11 +2074,21 @@ export async function initialize(ocenomatView: typeof ocenomat, actions: ToolNav
       () => {
         announce("Nie udało się odświeżyć list. Otwórz stronę ponownie.");
       },
+      { admin: session.admin, seed: session.kind === "local" },
     );
     await connectWork(local);
   } catch {
     local?.close();
     local = undefined;
+    if (session?.kind === "shared" || hasSavedEnrollment()) {
+      const app = document.getElementById("app");
+      if (app) {
+        app.setAttribute("role", "alert");
+        app.textContent =
+          "Nie udało się otworzyć wspólnych danych. Odśwież stronę. Nie usuwaj danych przeglądarki.";
+      }
+      return;
+    }
     seedDemoRosters(state);
   }
   requireId("app").addEventListener("click", guardDraftLink);

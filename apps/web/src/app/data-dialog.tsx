@@ -2,7 +2,7 @@ import { createSignal, flush, Show } from "solid-js";
 import { installBackdrop } from "../ui/backdrop.ts";
 import { Icon } from "../ui/icon.tsx";
 import { BackupPanel } from "./backup-dialog.tsx";
-import { SyncPanel } from "../features/sync/sync-dialog.tsx";
+import { SyncPanel } from "../features/sync/account/panel.tsx";
 import { apiOrigin } from "../features/sync/transport/http.ts";
 import { focusNavigation } from "./navigation.ts";
 import "./data-dialog.css";
@@ -10,11 +10,12 @@ import "./data-dialog.css";
 const headings = {
   home: "Moje dane",
   restore: "Wczytać kopię?",
-  pin: "Kod do połączenia",
-  code: "Połącz urządzenia",
+  pin: "Dodaj urządzenie",
+  qr: "Zeskanuj ten kod",
+  code: "Wpisz kod",
   scan: "Dodaj urządzenie",
   comparing: "Czekamy na zgodę",
-  review: "Połączyć urządzenie?",
+  review: "Kody się zgadzają?",
   waiting: "Czekamy na dane",
   switch: "Wspólne dane",
   upload: "Co udostępnić?",

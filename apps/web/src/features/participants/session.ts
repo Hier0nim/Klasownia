@@ -352,7 +352,31 @@ export function attendancePlan(
       value: nextDraw,
     });
   }
-  const nextDivision = updateDivisionForRemovedProfiles(snapshot.division.value, removedProfiles);
+  let nextDivision = updateDivisionForRemovedProfiles(snapshot.division.value, removedProfiles);
+  const division = nextDivision ?? snapshot.division.value;
+  // A pupil absent when teams were drawn has no saved place. Assign it on return,
+  // so reopening the division can distinguish a return from a new roster entry.
+  if (division.status === "realized" && oldSession.absentIds.length) {
+    const assigned = new Set(division.teams.flatMap((team) => team.participantIds));
+    const returning = oldSession.absentIds.filter((id) => !absent.has(id) && !assigned.has(id));
+    if (returning.length && division.teams.length) {
+      const teams = division.teams.map((team) => ({
+        ...team,
+        participantIds: [...team.participantIds],
+      }));
+      for (const id of returning) {
+        const smallest = teams.reduce((a, b) =>
+          a.participantIds.length <= b.participantIds.length ? a : b,
+        );
+        smallest.participantIds.push(id);
+      }
+      const value =
+        division.mode === "size"
+          ? Math.max(division.value, ...teams.map((t) => t.participantIds.length))
+          : division.value;
+      nextDivision = { ...division, teams, value };
+    }
+  }
   if (nextDivision !== null) {
     changes.push({
       op: "put",

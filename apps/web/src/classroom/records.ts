@@ -561,6 +561,12 @@ const gameRecordSchema = v.strictObject({
   archived: v.optional(v.boolean()),
 });
 
+/** Detached copies and historical roster labels do not occupy a group's draft slot. */
+export function draftGroup(game: GameRecord) {
+  const group = game.roster?.classId;
+  if (!game.archived && game.data.stage === "setup" && isCanonicalUuid(group)) return group;
+}
+
 export function parseGameValue(value: unknown, label: string, gameId?: string): GameRecord {
   const parsed = v.safeParse(gameRecordSchema, value);
   if (!parsed.success) {
@@ -569,6 +575,8 @@ export function parseGameValue(value: unknown, label: string, gameId?: string): 
     );
   }
   const game = parsed.output;
+  if (game.data.matches.some((match) => match.teams && !match.done))
+    invalid(`${label} has a frozen lineup before completion.`);
   if (!hasPlayableFixtures(game.data)) invalid(`${label} has conflicting court assignments.`);
   if (gameId !== undefined && game.header.id !== gameId) {
     invalid(`${label}.header.id must match gameId.`);

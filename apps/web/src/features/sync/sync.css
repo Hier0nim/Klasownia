@@ -39,14 +39,44 @@
 .sync-label .sync-code-field {
   font-size: min(1.65rem, 8vw);
 }
-.sync-invite {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 12px;
+.sync-divider {
+  display: flex;
   align-items: center;
+  gap: 14px;
+  color: var(--kl-muted);
+  font-size: 0.875rem;
 }
-.sync-invite .sync-pin {
-  font-size: clamp(1.7rem, 8vw, 2rem);
+.sync-divider::before,
+.sync-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--kl-divider);
+}
+.sync-qr-view {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+.sync-hint {
+  color: var(--kl-muted);
+  font-size: 0.9375rem;
+  text-align: center;
+}
+.sync-hint strong {
+  display: block;
+  color: var(--kl-ink);
+}
+.sync-connected {
+  border-top: 1px solid var(--kl-divider);
+  padding-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.sync-connected .kl-button {
+  font-size: 0.9rem;
+  padding-inline: 4px;
 }
 .sync-qr {
   width: min(100%, 14rem);

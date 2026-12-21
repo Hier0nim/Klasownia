@@ -3,12 +3,16 @@ import type { Workspace } from "./workspace-schema.ts";
 import type { GameRecord } from "../storage/types.ts";
 
 /** The selected game belongs to this tab. The records contain only teaching data. */
+export function activeGame(state: Workspace): GameRecord {
+  const active = state.activities?.gramy?.active ?? { id: "initial", name: "" };
+  const roster = state.sources.gramy;
+  return { header: active, data: state.game, ...(roster && { roster }) };
+}
+
 export function encodeGames(state: Workspace): GameRecord[] {
   const index = state.activities?.gramy;
-  const active = index?.active ?? { id: "initial", name: "" };
-  const roster = state.sources.gramy;
   return [
-    { header: active, data: state.game, ...(roster && { roster }) },
+    activeGame(state),
     ...(index?.saved ?? []).map(({ id, name, ...item }) => ({ header: { id, name }, ...item })),
   ];
 }

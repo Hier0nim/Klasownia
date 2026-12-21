@@ -67,7 +67,14 @@ export async function openTool<K extends ToolKind>(
     }
     const unchanged = new Set(
       incoming
-        .filter((row) => !force && rows.get(id(row.value))?.version === row.version)
+        .filter((row) => {
+          const previous = rows.get(id(row.value));
+          if (force || previous?.version !== row.version) return false;
+          // A complete pull can reconcile the local game under its existing token.
+          return (
+            scope.kind !== "game" || JSON.stringify(previous.value) === JSON.stringify(row.value)
+          );
+        })
         .map((row) => id(row.value)),
     );
     if (!force && incoming.length === rows.size && unchanged.size === rows.size) return;

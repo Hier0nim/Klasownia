@@ -2,6 +2,7 @@ import { createSignal, onCleanup } from "solid-js";
 import * as v from "valibot";
 import qrcode from "qrcode-generator";
 import { Button } from "../../../ui/controls.tsx";
+import { Icon } from "../../../ui/icon.tsx";
 import type { DataFlow } from "../../../app/data-dialog.tsx";
 import { DataSummary } from "../../../app/data-summary.tsx";
 import { Countdown, type createClock, rememberLimit } from "../shared/countdown.tsx";
@@ -15,6 +16,7 @@ import { uuid, type Enrollment } from "../transport/http.ts";
 import { Scanner } from "./scanner.tsx";
 
 const digits = v.pipe(v.string(), v.regex(/^\d{6}$/));
+const waiting = v.object({ readyToCompare: v.boolean() });
 const expiresAt = v.pipe(
   v.string(),
   v.check((value) => Number.isFinite(Date.parse(value))),
@@ -169,8 +171,8 @@ export function Pairing(props: {
     }
   }
   /** A replacement may be issued only after the previous invitation is unusable. */
-  async function withdraw(reissue: boolean) {
-    if (!cancel || !live() || cooldown("cancel") || (reissue && cooldown("start"))) return;
+  async function withdraw(next: "home" | "pin" | "code") {
+    if (!cancel || !live() || cooldown("cancel") || (next === "pin" && cooldown("start"))) return;
     clearTimeout(pollTimer);
     flow.setBusy(true, true);
     try {
@@ -182,8 +184,14 @@ export function Pairing(props: {
         throw error;
       }
     }
-    finish(reissue ? "" : "Anulowano prośbę o połączenie.");
-    if (reissue && active()) {
+    if (next === "code") {
+      clear();
+      setQr("");
+      flow.go("code");
+      return;
+    }
+    finish(next === "home" ? "Anulowano prośbę o połączenie." : "");
+    if (next === "pin" && active()) {
       flow.setBusy(true);
       await start();
     }
@@ -197,8 +205,17 @@ export function Pairing(props: {
     peer = result;
     if (!track({ requestId: result.requestId }, result.expiresAt)) return;
     if (code === undefined) setQr(qrImage(result.requestId));
-    flow.go("comparing");
+    flow.go(code === undefined ? "qr" : "comparing");
     schedule();
+  }
+  async function showQr(name: string) {
+    if (cooldown("qr")) return flow.go("code");
+    try {
+      await join(name);
+    } catch (error) {
+      if (active() && !cancel) flow.go("code");
+      throw error;
+    }
   }
   const pollAction = () => (page() === "pin" ? "pending" : "complete");
   function schedule(at = Date.now() + 5000) {
@@ -261,6 +278,10 @@ export function Pairing(props: {
       }
       if (finalCheck || !live()) return finish(expiredMessage);
       schedule(retryDeadline(response.headers.get("Retry-After")));
+      if (page() === "qr" && v.parse(waiting, await response.json()).readyToCompare && live()) {
+        setQr("");
+        flow.go("comparing");
+      }
       return;
     }
     if (action === "complete") {
@@ -316,7 +337,7 @@ export function Pairing(props: {
             <DataRow
               icon="code"
               label="Dodaj urządzenie"
-              detail="Pokaż sześć cyfr lub zeskanuj kod QR"
+              detail="Tu mam swoje dane"
               testId="sync-pair-start"
               disabled={busy()}
               cooldown={cooldown("start")}
@@ -325,11 +346,11 @@ export function Pairing(props: {
             {!enrolled && (
               <DataRow
                 icon="devices"
-                label="Połącz z innym urządzeniem"
-                detail="Wpisz sześć cyfr lub pokaż kod QR"
+                label="Połącz to urządzenie"
+                detail="To moje nowe urządzenie"
                 testId="sync-add-device"
                 disabled={busy()}
-                action={() => flow.go("code")}
+                action={() => run(() => showQr(suggestedName()))}
               />
             )}
           </div>
@@ -337,16 +358,13 @@ export function Pairing(props: {
       )}
       {page() === "scan" && (
         <div class="sync-steps">
-          <DataSummary icon="devices" title="Dodaj urządzenie">
-            Porównaj kod na obu urządzeniach przed zatwierdzeniem połączenia.
-          </DataSummary>
           <Button
             variant="primary"
             data-testid="sync-scan-request"
             disabled={busy() || !!cooldown("start") || !!cooldown("scan")}
             onClick={() => run(() => start(flow.invitationId))}
           >
-            Pokaż kod do porównania
+            Porównaj kody
           </Button>
         </div>
       )}
@@ -362,7 +380,7 @@ export function Pairing(props: {
           }}
         >
           <label class="sync-label">
-            Kod z drugiego urządzenia
+            6 cyfr z drugiego urządzenia
             <input
               class="kl-field sync-code-field"
               data-testid="sync-code"
@@ -386,62 +404,74 @@ export function Pairing(props: {
             Poproś o połączenie
           </Button>
           <Button
+            variant="text"
             data-testid="sync-show-qr"
             disabled={busy() || !!cooldown("qr")}
             onClick={(event) => {
               const field = event.currentTarget.form?.elements.namedItem("deviceName");
               if (field instanceof HTMLInputElement && field.reportValidity())
-                void run(() => join(field.value.trim()));
+                void run(() => showQr(field.value.trim()));
             }}
           >
-            Pokaż kod QR
+            <Icon name="code" /> Pokaż kod QR
           </Button>
           {!!cooldown("qr") && <Countdown seconds={cooldown("qr")} />}
         </form>
       )}
       {page() === "pin" && (
-        <>
-          <div class="sync-invite">
-            <PairingCode code={origin!.code} seconds={remaining()} />
-            <Scanner
-              select={(id) => {
-                if (!active() || busy() || cooldown("scan")) return false;
-                void run(() => scan(id));
-                return true;
-              }}
-            />
-          </div>
+        <div class="sync-steps">
+          <p class="sync-hint">
+            Na nowym urządzeniu: <strong>Moje dane → Połącz to urządzenie</strong>
+          </p>
+          {typeof navigator.mediaDevices?.getUserMedia === "function" && (
+            <>
+              <Scanner
+                select={(id) => {
+                  if (!active() || busy() || cooldown("scan")) return false;
+                  void run(() => scan(id));
+                  return true;
+                }}
+              />
+              <div class="sync-divider">lub</div>
+            </>
+          )}
+          <PairingCode code={origin!.code} seconds={remaining()} />
           {!!cooldown("scan") && <Countdown seconds={cooldown("scan")} />}
           {!!cooldown("start") && <Countdown seconds={cooldown("start")} />}
           <Button
+            variant="text"
             data-testid="sync-reissue"
             disabled={busy() || !!cooldown("cancel") || !!cooldown("start") || !remaining()}
-            onClick={() => run(() => withdraw(true))}
+            onClick={() => run(() => withdraw("pin"))}
           >
-            Wygeneruj nowy kod
+            <Icon name="sync" /> Nowy kod
           </Button>
-        </>
+        </div>
       )}
-      {(page() === "review" || page() === "comparing") && (
+      {(page() === "review" || page() === "comparing" || page() === "qr") && (
         <div class="sync-steps">
-          {page() === "comparing" && qr() && remaining() > 0 && (
-            <img
-              class="sync-qr"
-              data-testid="sync-qr"
-              alt="Kod QR do zeskanowania na pierwszym urządzeniu"
-              src={qr()}
-            />
-          )}
-          {remaining() > 0 ? (
-            <PairingCode reviewing code={peer!.comparisonCode} seconds={remaining()} />
-          ) : (
+          {!remaining() ? (
             <p role="status">Kończymy łączenie…</p>
+          ) : page() === "qr" ? (
+            <div class="sync-qr-view">
+              <img
+                class="sync-qr"
+                data-testid="sync-qr"
+                alt="Kod QR do zeskanowania na pierwszym urządzeniu"
+                src={qr()}
+              />
+              <Countdown seconds={remaining()} label="Ważny jeszcze" testId="sync-pin-time" />
+              <p class="sync-hint">
+                Na drugim urządzeniu: <strong>Moje dane → Dodaj urządzenie</strong>
+              </p>
+            </div>
+          ) : (
+            <PairingCode reviewing code={peer!.comparisonCode} seconds={remaining()} />
           )}
           {page() === "review" ? (
             <>
               <DataSummary icon="devices" title={peer!.deviceName || "Nowe urządzenie"}>
-                Połącz tylko wtedy, gdy kody się zgadzają. Urządzenie zachowa dostęp do wspólnych
-                danych do czasu odłączenia.
+                To urządzenie uzyska pełny dostęp do wspólnych danych.
               </DataSummary>
               {!!cooldown("approve") && <Countdown seconds={cooldown("approve")} />}
               {!!cooldown("cancel") && <Countdown seconds={cooldown("cancel")} />}
@@ -463,18 +493,26 @@ export function Pairing(props: {
                 </Button>
               </div>
             </>
+          ) : page() === "qr" && remaining() > 0 ? (
+            <Button
+              data-testid="sync-use-code"
+              disabled={busy() || !!cooldown("cancel")}
+              onClick={() => run(() => withdraw("code"))}
+            >
+              Wpisz kod ręcznie
+            </Button>
           ) : (
             <Button
               data-testid="sync-cancel"
               disabled={busy() || !!cooldown("cancel")}
-              onClick={() => run(() => withdraw(false))}
+              onClick={() => run(() => withdraw("home"))}
             >
               Anuluj
             </Button>
           )}
         </div>
       )}
-      {(page() === "pin" || page() === "comparing") && (
+      {(page() === "pin" || page() === "comparing" || page() === "qr") && (
         <>
           {!!cooldown("cancel") && <Countdown seconds={cooldown("cancel")} />}
           {!!cooldown(pollAction()) && <Countdown seconds={cooldown(pollAction())} />}

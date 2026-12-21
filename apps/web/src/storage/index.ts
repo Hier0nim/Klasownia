@@ -59,6 +59,7 @@ export {
   type PendingEncodeInput,
   type PendingEncodePlan,
   type PendingEncoder,
+  type PendingGameBase,
   type PlayRecord,
   type PlayState,
   type OrderRecord,

@@ -30,6 +30,10 @@ export class LockerTurnSettings {
     await expect(this.root.getByTestId("attendance-count")).toHaveText(String(count));
   }
 
+  async expectResetWarning() {
+    await expect(this.root.getByTestId("locker-reset-warning")).toContainText("wyczyści kolejkę");
+  }
+
   async expectNoResetWarning() {
     await expect(this.root.getByTestId("locker-reset-warning")).toHaveCount(0);
   }

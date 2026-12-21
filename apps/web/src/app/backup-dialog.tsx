@@ -4,6 +4,7 @@ import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/icon.tsx";
 import type { DataFlow } from "./data-dialog.tsx";
 import { exportSession, importSession, previewSession, storageDescription } from "./workspace.tsx";
+import { isShared } from "./account-store.ts";
 
 function download(contents: string, prefix: string) {
   const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
@@ -23,6 +24,7 @@ export async function downloadCopy(flow: DataFlow) {
     if (!flow.active()) return;
     download(JSON.stringify(copy), "klasownia");
     flow.notify("backup", "Rozpoczęto pobieranie kopii.");
+    return true;
   } catch {
     flow.notify("backup", "Nie udało się pobrać kopii. Sprawdź dostęp przeglądarki do zapisu.");
     flow.focus();
@@ -129,10 +131,19 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
               : `Klasy: ${backup()?.classes}`}{" "}
             · Zestawy: {backup()?.sets}
           </DataSummary>
+          {backup()?.migrated && (
+            <p>
+              W Losiku i Składach wczytamy wyniki do bieżących list. Pominiemy puste lekcje, nazwy
+              lekcji, oznaczenia archiwum i osobne listy uczestników z tych lekcji. Zachowaj
+              oryginalny plik.
+            </p>
+          )}
           <p>
-            {backup()?.classroom
-              ? "Kopia zastąpi dane w tej przeglądarce."
-              : "Starszą kopię otworzysz tylko w tej karcie do odświeżenia strony. Zapisane klasy i listy pozostaną bez zmian."}
+            {isShared()
+              ? "Kopia zastąpi dane wspólne na wszystkich połączonych urządzeniach. Motyw zostanie bez zmian."
+              : backup()?.classroom
+                ? "Kopia zastąpi dane w tej przeglądarce."
+                : "Starszą kopię otworzysz tylko w tej karcie do odświeżenia strony. Zapisane klasy i listy pozostaną bez zmian."}
           </p>
           <Button
             variant="danger"
@@ -140,7 +151,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
             data-testid="backup-restore"
             onClick={restore}
           >
-            Wczytaj kopię
+            {isShared() ? "Zastąp dane na wszystkich urządzeniach" : "Wczytaj kopię"}
           </Button>
         </section>
       )}

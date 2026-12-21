@@ -7,6 +7,7 @@ import type { ActivityTool } from "../activities/model.ts";
 import { Icon } from "../../ui/icon.tsx";
 import { Illustration } from "../../ui/art.tsx";
 import { selectClasses } from "./directory.ts";
+import { RosterSelect } from "./roster-select.tsx";
 import "./directory.css";
 import "./roster.css";
 
@@ -203,28 +204,14 @@ export function Roster(props: RosterProps) {
     <div class="roster-fields">
       <Field id={id} label="Lista">
         <span class="select-wrap">
-          <select
-            class="kl-field"
-            data-testid="roster-class-select"
+          <RosterSelect
+            testId="roster-class-select"
             id={id}
-            data-change="roster"
-            data-tool={props.tool}
-          >
-            <option value="" selected={!list.classId}>
-              Wybierz listę
-            </option>
-            <For each={choices()}>
-              {(entry) => (
-                <option
-                  value={entry.id}
-                  data-testid="roster-class-option"
-                  selected={entry.id === list.classId}
-                >
-                  {entry.name}
-                </option>
-              )}
-            </For>
-          </select>
+            tool={props.tool}
+            selected={list.classId}
+            options={choices()}
+            empty="Wybierz listę"
+          />
         </span>
       </Field>
       <div class="kl-actions">
