@@ -48,9 +48,6 @@ function App() {
             </a>
           </span>
           <div class="local-tools">
-            <span role="status" data-warning="" data-testid="save-warning">
-              Wersja robocza. Odświeżenie strony usunie zmiany. Pobierz kopię w „Moje dane”.
-            </span>
             <button
               class="data-link kl-button"
               data-testid="data-open"
@@ -84,7 +81,11 @@ function App() {
 
 render(() => <App />, requireId("app"));
 const ocenomat = initializeOcenomat();
-initialize(ocenomat, navigation);
+const root = requireId("app");
+root.inert = true;
+void initialize(ocenomat, navigation).finally(() => {
+  root.inert = false;
+});
 installHints(document);
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {

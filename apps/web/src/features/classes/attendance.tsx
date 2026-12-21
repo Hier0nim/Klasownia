@@ -3,20 +3,23 @@ import { Button } from "../../ui/controls.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import type { createAttendance } from "./attendance-model.ts";
 import { normalized } from "./roster-model.ts";
+import { displayName, displayNames } from "../participants/names.ts";
 import "./attendance.css";
 
 /** Search and edit one roster. The caller owns the draft and its save rules. */
 export function Attendance(props: {
   draft: NonNullable<ReturnType<typeof createAttendance>>;
   heading?: boolean;
+  shared?: boolean;
 }) {
   const draft = props.draft;
   const [query, setQuery] = createSignal("");
   const [adding, setAdding] = createSignal(!!draft.pending());
   const rows = createMemo(() => [...draft.guests(), ...draft.students]);
+  const names = createMemo(() => displayNames([...draft.students, ...draft.guests()]));
   const term = createMemo(() => normalized(query()));
   const visible = createMemo(() =>
-    rows().filter((person) => normalized(person.name).includes(term())),
+    rows().filter((person) => normalized(displayName(person, names())).includes(term())),
   );
   const allPresent = () => visible().every((person) => draft.present().has(person.id));
   const extra = createMemo(() => draft.names()?.length);
@@ -86,6 +89,11 @@ export function Attendance(props: {
           </Button>
         </div>
         <div class="attendance-tools">
+          {props.shared && (
+            <Button variant="text" onClick={draft.newLesson}>
+              Nowa lekcja
+            </Button>
+          )}
           {rows().length >= 10 && (
             <label class="attendance-find">
               <Icon name="search" />
@@ -165,8 +173,14 @@ export function Attendance(props: {
                 onChange={(event) => draft.select([student], event.currentTarget.checked)}
               />
               <span>
-                <span data-testid="attendance-name">{student.name}</span>
-                {student.temporary && <small>Gość</small>}
+                <span data-testid="attendance-name">{displayName(student, names())}</span>
+                {student.temporary && (
+                  <small>
+                    {props.shared && !draft.present().has(student.id)
+                      ? "Gość do usunięcia"
+                      : "Gość"}
+                  </small>
+                )}
               </span>
             </label>
           )}

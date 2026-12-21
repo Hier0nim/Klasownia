@@ -385,12 +385,63 @@ class DomainValidator {
     }
     for (const candidate of this.changes.values()) {
       if ("groupId" in candidate.target && candidate.target.groupId === groupId) {
+        if (
+          newScope.scope === "class" &&
+          oldScope.scope !== "class" &&
+          this.promotionEdit(groupId, candidate)
+        )
+          continue;
         if (candidate.target.kind !== "scope" && candidate.target.kind !== "name") {
           invalid(
             `Scope change for ${groupId} cannot be combined with ${candidate.target.kind} changes.`,
           );
         }
       }
+    }
+  }
+
+  /** Promotion may correct members. Only their removal can require session or result cleanup. */
+  private promotionEdit(groupId: string, change: RecordChange): boolean {
+    const target = change.target;
+    const removed = (id: string) =>
+      this.changes.get(refKey(profileRef(groupId, id)))?.op === "remove";
+    switch (target.kind) {
+      case "membership":
+      case "order":
+        return true;
+      case "profile": {
+        const profile =
+          change.op === "put"
+            ? putValueFor<"profile">(change as PutFor<"profile">)
+            : this.current(target, "removed member");
+        return !!profile && !profile.guest;
+      }
+      case "session": {
+        const before = this.current(target, "promotion");
+        const after = this.final(target, "promotion");
+        if (!before || !after || !before.absentIds.some(removed)) return false;
+        const remaining = before.absentIds.filter((id) => !removed(id));
+        return (
+          remaining.length === after.absentIds.length &&
+          remaining.every((id, i) => after.absentIds[i] === id) &&
+          before.guestIds.length === after.guestIds.length &&
+          before.guestIds.every((id, i) => after.guestIds[i] === id)
+        );
+      }
+      // Profile removal validation verifies unchanged results, pins and accurate captures.
+      case "draw": {
+        const draw = this.current(target, "promotion");
+        return draw?.status === "realized" && [...drawReferences(draw)].some(removed);
+      }
+      case "division": {
+        const division = this.current(target, "promotion");
+        return (
+          division?.status === "realized" &&
+          division.teams.some((team) => team.participantIds.some(removed))
+        );
+      }
+      default:
+        return false;
     }
   }
 

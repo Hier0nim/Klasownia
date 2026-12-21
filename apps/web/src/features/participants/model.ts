@@ -567,6 +567,7 @@ export function updateDivisionForRemovedProfiles(
 export function requiredGuardsForChanges(
   snapshot: GroupSnapshot,
   changes: readonly RecordChange[],
+  reviewedRoster = false,
 ): readonly RecordGuard[] {
   const changeKeys = new Set(changes.map((change) => refKey(change.target)));
   const needed = new Set<string>();
@@ -576,6 +577,11 @@ export function requiredGuardsForChanges(
       needed.add(key);
     }
   };
+  if (reviewedRoster) {
+    for (const { target } of snapshot.guards) {
+      if (target.kind !== "draw" && target.kind !== "division") add(target);
+    }
+  }
   for (const change of changes) {
     for (const dependency of requiredReadRefs(change.target)) {
       add(dependency);

@@ -1,4 +1,5 @@
 import { ValidationError } from "../../storage/index.ts";
+import { promotionChanges } from "./groups.ts";
 import type {
   ClassroomStore,
   CommitResult,
@@ -15,12 +16,14 @@ import {
 } from "../../classroom/records.ts";
 import {
   defaultNewId,
+  groupNameChanges,
+  parseGroupName,
   matchesParticipant,
   maxProfileLabel,
   parsePastedNames,
   parseParticipantName,
   sameSequence,
-  transactGroupChanges,
+  requiredGuardsForChanges,
   updateDivisionForRemovedProfiles,
   updateDrawForRemovedProfiles,
   type GroupSnapshot,
@@ -56,7 +59,8 @@ export interface RosterDraft {
   move(participantId: string, toIndex: number): void;
   removeParticipant(participantId: string): boolean;
   undoRemoval(): DraftParticipant | null;
-  save(): Promise<RosterSaveResult>;
+  /** Supplying a class name also promotes a tool list in the same commit. */
+  save(className?: string): Promise<RosterSaveResult>;
 }
 
 interface DraftEntry {
@@ -269,16 +273,26 @@ export function createRosterDraft(
     return changes;
   };
 
-  const save = async (): Promise<RosterSaveResult> => {
+  const save = async (className?: string): Promise<RosterSaveResult> => {
     assertEditable();
-    if (!hasChanges()) {
+    const metadata =
+      className === undefined
+        ? []
+        : snapshot.scope.value.scope === "class"
+          ? groupNameChanges(snapshot, parseGroupName(className))
+          : promotionChanges(snapshot, className);
+    if (!hasChanges() && !metadata.length) {
       state = "saved";
       return { changed: false, commit: null };
     }
     state = "saving";
     try {
-      const changes = buildChanges();
-      const commit = await transactGroupChanges(store, snapshot, changes);
+      const changes = [...buildChanges(), ...metadata];
+      const commit = await store.transact({
+        fence: snapshot.fence,
+        changes,
+        guards: requiredGuardsForChanges(snapshot, changes, className !== undefined),
+      });
       removals.length = 0;
       state = "saved";
       return { changed: true, commit };

@@ -3,8 +3,7 @@ import { createSignal } from "solid-js";
 import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/icon.tsx";
 import type { DataFlow } from "./data-dialog.tsx";
-import { parseBackup, type ParsedBackup } from "./backup.ts";
-import { exportSession, importSession } from "./workspace.tsx";
+import { exportSession, importSession, previewSession, storageDescription } from "./workspace.tsx";
 
 function download(contents: string, prefix: string) {
   const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
@@ -15,12 +14,14 @@ function download(contents: string, prefix: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function downloadCopy(flow: DataFlow) {
+export async function downloadCopy(flow: DataFlow) {
   if (!flow.active() || flow.busy()) return;
   flow.setBusy(true);
   flow.notify("backup", "");
   try {
-    download(JSON.stringify(exportSession()), "klasownia");
+    const copy = await exportSession();
+    if (!flow.active()) return;
+    download(JSON.stringify(copy), "klasownia");
     flow.notify("backup", "Rozpoczęto pobieranie kopii.");
   } catch {
     flow.notify("backup", "Nie udało się pobrać kopii. Sprawdź dostęp przeglądarki do zapisu.");
@@ -33,7 +34,8 @@ export function downloadCopy(flow: DataFlow) {
 /** Draft inputs are not in the file. Keep export available, but don't replace their workspace. */
 export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
   const { flow } = props;
-  const [backup, setBackup] = createSignal<ParsedBackup>();
+  const notice = storageDescription();
+  const [backup, setBackup] = createSignal<Awaited<ReturnType<typeof previewSession>>>();
   const setMessage = (text: string) => flow.notify("backup", text);
   let fileField!: HTMLInputElement;
   let revision = 0;
@@ -49,7 +51,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
     const request = ++revision;
     setMessage("");
     try {
-      const result = parseBackup(await file.text());
+      const result = await previewSession(await file.text());
       if (!current(request)) return;
       setBackup(result);
       flow.go("restore");
@@ -67,12 +69,20 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
     }
   }
 
-  function restore() {
+  async function restore() {
     const selected = backup();
     if (!selected || !flow.active() || flow.busy() || props.dirty) return;
-    if (!importSession(selected)) {
-      setMessage("Kopia zawiera nieprawidłowy czas odliczania. Wybierz inną kopię.");
+    flow.setBusy(true, true);
+    try {
+      if (!(await importSession(selected))) {
+        setMessage("Kopia zawiera nieprawidłowy czas odliczania. Wybierz inną kopię.");
+        return;
+      }
+    } catch {
+      setMessage("Nie udało się wczytać kopii. Sprawdź bieżące dane i wybierz plik ponownie.");
       return;
+    } finally {
+      flow.setBusy(false);
     }
     flow.close();
   }
@@ -82,12 +92,8 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
       {flow.page() === "home" && (
         <section class="data-group">
           <h3>Kopia zapasowa</h3>
-          {props.dirty && (
-            <p class="muted">
-              Kopia zawiera tylko zapisane dane. Zapisz lub odrzuć zmiany w narzędziu, aby
-              skorzystać z pozostałych opcji.
-            </p>
-          )}
+          {notice && <p class="muted">{notice}</p>}
+          {props.dirty && <p class="muted">Kopia pomija niezapisane zmiany.</p>}
           <div class="data-pair">
             <Button
               data-testid="backup-download"
@@ -117,11 +123,17 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
       )}
       {flow.page() === "restore" && (
         <section class="sync-steps">
-          <DataSummary icon="upload" title="Zawartość kopii" warning>
-            Klasy: {backup()?.workspace.classes.length} · Zestawy:{" "}
-            {backup()?.ocenomat.machines.length}
+          <DataSummary icon="upload" title="Zawartość kopii">
+            {backup()?.replacement
+              ? `Klasy i listy: ${backup()?.replacement?.preview.groups} · Osoby: ${backup()?.replacement?.preview.people}`
+              : `Klasy: ${backup()?.workspace.classes.length}`}{" "}
+            · Zestawy: {backup()?.ocenomat.machines.length}
           </DataSummary>
-          <p>Kopia zastąpi dane w tej karcie do odświeżenia strony. Motyw się nie zmieni.</p>
+          <p>
+            {backup()?.classroom
+              ? "Kopia zastąpi klasy, listy i obecność w tej przeglądarce oraz pracę w tej karcie."
+              : "Starszą kopię otworzysz tylko w tej karcie do odświeżenia strony. Zapisane klasy i listy pozostaną bez zmian."}
+          </p>
           <Button
             variant="danger"
             disabled={flow.busy()}

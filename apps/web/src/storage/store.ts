@@ -285,11 +285,12 @@ class StoreImplementation {
   previewBackup(text: string): BackupPreview {
     this.assertOpen();
     if (this.encoder) throw new ValidationError("Paired restore requires online replacement.");
-    const { records, removed, groups, people, timer, arrangements } = reviewBackup(
+    const { records, removed, groups, classIds, people, timer, arrangements } = reviewBackup(
       JSON.parse(text),
     );
     return {
       groups,
+      classIds,
       people,
       timer,
       arrangements,
@@ -312,6 +313,54 @@ class StoreImplementation {
           }
           this.assertOpen();
           await this.db.meta.put({ id: "workspace", revision: 1 });
+        });
+      },
+      replace: async (expectedRevision: number) => {
+        this.assertOpen();
+        if (this.encoder) throw new ValidationError("Paired restore requires online replacement.");
+        if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+          throw new ValidationError("expectedRevision must be a non-negative safe integer.");
+        }
+        await this.write(this.db.tables, async () => {
+          const head = await this.readWritableRevisionRow();
+          if (head.revision !== expectedRevision) {
+            throw new ValidationError(
+              `Workspace revision does not match (expected ${expectedRevision}, current ${head.revision}).`,
+            );
+          }
+          const version = this.nextBatchId();
+          await this.checkBatchUnused(version, false);
+          const nextRevision = head.revision + 1;
+          const incoming = new Set(records.map(({ target }) => refKey(target)));
+          const deletedKeys = new Set<string>();
+          for (const kind of recordKinds) {
+            const table = targetTable(this.db, kind);
+            for (const row of await table.toArray()) {
+              const { target } = storedFromRow(kind, row);
+              const key = refKey(target);
+              if (incoming.has(key)) continue;
+              await table.delete(primaryKeyOf(target));
+              deletedKeys.add(key);
+            }
+          }
+          const staleTombstones = new Set(
+            (await this.db.tombstones.toArray()).map((row) => row.key),
+          );
+          await this.db.batches.add({ batchId: version });
+          for (const { target, value } of records) {
+            const key = refKey(target);
+            await targetTable(this.db, target.kind).put(makeRow(target, value, version));
+            if (staleTombstones.delete(key)) await this.db.tombstones.delete(key);
+          }
+          for (const target of removed) {
+            const key = refKey(target);
+            if (!incoming.has(key)) deletedKeys.add(key);
+          }
+          for (const key of new Set([...deletedKeys, ...staleTombstones])) {
+            await this.db.tombstones.put({ key, version, revision: nextRevision });
+          }
+          this.assertOpen();
+          await this.db.meta.put({ id: "workspace", revision: nextRevision });
         });
       },
     };

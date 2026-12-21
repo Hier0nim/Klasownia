@@ -34,7 +34,11 @@ export function quickTeams(): Team[] {
 /** Replace only an existing lineup. Empty sides stay empty and detaching keeps every player.
  * @param state Editable workspace. @param entry Selected class, or undefined to detach.
  */
-export function changeGameClass(state: Workspace, entry?: SavedClass) {
+export function changeGameClass(
+  state: Workspace,
+  entry?: SavedClass,
+  roster?: Workspace["sources"][string],
+) {
   const { game } = state;
   const previous = state.sources.gramy;
   if (game.stage !== "setup" || previous?.classId === entry?.id) return;
@@ -44,10 +48,13 @@ export function changeGameClass(state: Workspace, entry?: SavedClass) {
     delete state.sources.gramy;
     return;
   }
-  state.sources.gramy = classRoster(entry);
+  state.sources.gramy = roster ?? classRoster(entry);
   if (!game.teams.some((team) => team.members.length)) return;
   for (const team of game.teams) team.members = [];
-  shuffle(entry.students).forEach((player, index) => {
+  const players = roster
+    ? roster.students.filter((person) => !roster.excluded.includes(person.id))
+    : entry.students;
+  shuffle(players).forEach((player, index) => {
     game.teams[index % game.teams.length].members.push(structuredClone(player));
   });
 }

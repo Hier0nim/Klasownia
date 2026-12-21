@@ -36,7 +36,10 @@ test("pair forecasts keep pins and the current teams until a draw", async ({
   await sklady.selectPreset(5);
   await sklady.switchMode("size");
   await sklady.expectQuantity(2);
-  await sklady.expectSavedDraw(teams.map((team) => team.members.map(({ name }) => name)));
+  await sklady.expectSavedDraw([
+    ["Ada 1", "Jan", "Iga"],
+    ["Ada 4", "Leon", "Maja"],
+  ]);
   const saved: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
   expect(saved.workspace.groups).toMatchObject({ mode: "size", size: 2, count: 5, locked, teams });
 });

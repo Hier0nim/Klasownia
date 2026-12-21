@@ -7,7 +7,13 @@ const integer = (min = 0, max = Number.MAX_SAFE_INTEGER) =>
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(128));
 const flag = v.optional(v.boolean());
 
-const student = v.looseObject({ id, name: v.string(), temporary: flag, absent: flag });
+const student = v.looseObject({
+  id,
+  name: v.string(),
+  label: v.optional(integer(1)),
+  temporary: flag,
+  absent: flag,
+});
 const students = v.array(student);
 const roster = v.looseObject({
   classId: v.string(),

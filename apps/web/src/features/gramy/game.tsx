@@ -9,7 +9,13 @@ import { courtLineup } from "./session.ts";
 import { makeSchedule, scheduleSummary, standings } from "./schedule.ts";
 import { teamPaint } from "../teams/team-colors.ts";
 import type { createGameCommands, GameSetting } from "./commands.tsx";
-import type { Fixture, Roster, SavedClass, Tournament } from "../../app/workspace-schema.ts";
+import type {
+  Fixture,
+  Roster,
+  SavedClass,
+  Student,
+  Tournament,
+} from "../../app/workspace-schema.ts";
 
 /** Limits are in courts for courts and minutes for the other three fields. */
 const settings = [
@@ -29,6 +35,7 @@ export type GameCommands = ReturnType<typeof createGameCommands> & {
 };
 type GameProps = {
   game: Tournament;
+  sharedLists: boolean;
   classes: SavedClass[];
   roster: Roster;
   changed: boolean;
@@ -50,10 +57,16 @@ function fixtureStatus(match: Fixture, stage: Tournament["stage"], live = false)
 export function Fixtures(props: {
   matches: Fixture[];
   game: Tournament;
+  students?: readonly Student[];
   live?: boolean;
   history?: boolean;
   correctScore?: (index: number) => void;
 }) {
+  const students = createMemo(() => [
+    ...(props.students ?? []),
+    ...props.game.teams.flatMap((team) => team.members),
+    ...props.matches.flatMap((match) => match.teams?.flatMap((team) => team.members) ?? []),
+  ]);
   return (
     <details
       class="panel details-only game-disclosure fixture-list"
@@ -83,6 +96,7 @@ export function Fixtures(props: {
                     <summary data-testid="match-rosters-toggle">Składy meczu</summary>
                     <TeamRosters
                       teams={match.teams || [props.game.teams[match.a], props.game.teams[match.b]]}
+                      students={students()}
                     />
                   </details>
                 )}
@@ -195,8 +209,49 @@ function Setup(props: GameProps) {
                   </option>
                 )}
             </select>
+            {props.sharedLists && !game.teams.length && (
+              <div class="kl-actions">
+                <Button
+                  variant="text"
+                  data-action="paste"
+                  data-tool="gramy"
+                  data-testid="roster-paste"
+                >
+                  Nowa lista
+                </Button>
+                {!!props.roster.students.length && (
+                  <Button
+                    variant="text"
+                    data-action="participants"
+                    data-tool="gramy"
+                    data-testid="attendance-open"
+                  >
+                    Obecność
+                  </Button>
+                )}
+                {props.classes.some(
+                  (entry) => entry.id === props.roster.classId && entry.scope === "quick",
+                ) && (
+                  <Button variant="text" data-action="name-list" data-tool="gramy">
+                    Nazwij listę
+                  </Button>
+                )}
+                {props.classes.some(
+                  (entry) => entry.id === props.roster.classId && !!entry.scope,
+                ) && (
+                  <>
+                    <Button variant="text" data-action="edit-roster" data-tool="gramy">
+                      Edytuj listę
+                    </Button>
+                    <Button variant="text" data-action="save-roster-class" data-tool="gramy">
+                      Zapisz jako klasę
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
             {props.classes.some(
-              (entry) => entry.id === props.roster.classId && !entry.archived,
+              (entry) => entry.id === props.roster.classId && !entry.archived && !entry.scope,
             ) && (
               <Button
                 variant="text"
@@ -356,7 +411,9 @@ function Setup(props: GameProps) {
             </>
           )}
         </section>
-        {!single() && !!matches().length && <Fixtures game={game} matches={matches()} />}
+        {!single() && !!matches().length && (
+          <Fixtures game={game} matches={matches()} students={props.roster.students} />
+        )}
         {game.teams.length > 0 && (
           <Button
             class="change-game"
@@ -473,13 +530,14 @@ function LiveGame(props: GameProps) {
       {game.teams.some((team) => team.members.length) && (
         <details class="panel details-only game-disclosure" id="game-teams">
           <summary data-testid="game-teams-toggle">Składy drużyn</summary>
-          <TeamRosters teams={game.teams} />
+          <TeamRosters teams={game.teams} students={props.roster.students} />
         </details>
       )}
       {!single() && (
         <Fixtures
           matches={game.matches}
           game={game}
+          students={props.roster.students}
           live
           history
           correctScore={finished() ? undefined : props.commands.correctScore}

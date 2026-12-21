@@ -68,7 +68,7 @@ test("returns Składy teams to the same class-linked Gramy draft", async ({
   const editor = await TeamEditor.openDivision(page);
   await editor.draftGuest(await editor.teamOf(teams[2][0]), "Jan;Jan");
   await editor.save();
-  teams[2].push("Jan", "Jan");
+  teams[2].push("Jan 23", "Jan 24");
   await sklady.sendToGramy();
   await gramy.expectDraftName("Siatkówka 7B");
   await gramy.expectDraftTeams(teams);

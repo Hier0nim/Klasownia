@@ -1,6 +1,9 @@
 import { clock } from "../features/cyk/clock.ts";
 import type { Student, Workspace } from "./workspace-schema.ts";
 
+/** The example has a stable selector value ("demo") and a shared storage identity. */
+export const sampleId = "e38e2144-e76d-47f6-b25f-82f6c287f6ee";
+
 /** Create an identifier for a local student, list, class, or result set. */
 export function id() {
   return globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);

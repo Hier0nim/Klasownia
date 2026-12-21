@@ -481,12 +481,15 @@ export interface ClassroomStore {
 }
 
 export interface BackupPreview {
+  readonly classIds: readonly string[];
   readonly arrangements: number;
   readonly groups: number;
   readonly people: number;
   readonly timer: TimerStatus;
   /** Installs this exact preview only if the unpaired workspace is still unused. */
   restore(): Promise<void>;
+  /** Replaces all unpaired classroom records only if the workspace revision still matches. */
+  replace(expectedRevision: number): Promise<void>;
 }
 
 /** Bootstrap capability for profile lifecycle, backups and outbox inspection. */

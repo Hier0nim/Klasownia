@@ -29,10 +29,6 @@ export class WorkspacePage {
     await this.page.reload();
   }
 
-  async expectMemoryWarning() {
-    await expect(this.page.getByTestId("save-warning")).toBeVisible();
-  }
-
   async enableDarkTheme() {
     await this.page.getByTestId("theme-toggle").click();
   }

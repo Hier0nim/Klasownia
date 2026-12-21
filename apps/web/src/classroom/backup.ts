@@ -61,6 +61,7 @@ export function reviewBackup(input: unknown) {
   );
   const remaining = new Map<string, unknown>();
   const groups: string[] = [];
+  const classIds: string[] = [];
   const tournaments: string[] = [];
   const arrangements: RecordRef[] = [];
   for (const item of file.records) {
@@ -105,6 +106,7 @@ export function reviewBackup(input: unknown) {
   const liveByGroup = new Map<string, Set<string>>();
   for (const id of groups) {
     const { scope, tool } = take(scopeRef(id), parseScopeValue);
+    if (scope === "class") classIds.push(id);
     const { state } = take(lifecycleRef(id), parseLifecycleValue);
     const { name } = take(nameRef(id), parseNameValue);
     requireValid((scope === "class") === (tool === null));
@@ -200,6 +202,7 @@ export function reviewBackup(input: unknown) {
     records,
     removed,
     groups: groups.length,
+    classIds,
     arrangements: arrangements.length,
     people,
     timer: timer.status,

@@ -5,13 +5,14 @@ import { Fixtures, isSingleMatch } from "../gramy/game.tsx";
 import { standings, makeSchedule } from "../gramy/schedule.ts";
 import { activityProgress, type Activity, type ActivityTool } from "./model.ts";
 import type { Picker, Team, Tournament } from "../../app/workspace-schema.ts";
+import { displayNames } from "../participants/names.ts";
 
 /** Inspect a saved activity without activating its clocks or changing attendance. */
 export function ActivityDetails(props: { record: Activity; tool: ActivityTool }) {
   const { record, tool } = props;
   const { data, roster } = record;
   const students = roster?.students || [];
-  const names = new Map(students.map((person) => [person.id, person.name]));
+  const names = displayNames(students);
   const game = tool === "gramy" ? (data as Tournament) : null;
   const picker = tool === "losik" ? (data as Picker) : null;
   const final = game?.stage === "finished" && isSingleMatch(game) ? game : null;
@@ -75,7 +76,7 @@ export function ActivityDetails(props: { record: Activity; tool: ActivityTool })
             <For each={students}>
               {(person) => (
                 <li>
-                  {person.name}
+                  {names.get(person.id)}
                   {roster?.excluded.includes(person.id) && " (nieob.)"}
                 </li>
               )}

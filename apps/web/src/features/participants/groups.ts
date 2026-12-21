@@ -135,6 +135,10 @@ export async function previewDeleteGroup(
   groupId: string,
 ): Promise<GroupDeletionPreview> {
   const snapshot = await observeGroup(store, groupId);
+  return deletionPlan(snapshot);
+}
+
+export function deletionPlan(snapshot: GroupSnapshot): GroupDeletionPreview {
   const review = reviewGroup(snapshot);
   const changes = [...groupRemovalChanges(snapshot)];
   if (snapshot.scope.value.scope === "quick") {
@@ -174,6 +178,10 @@ export async function promoteGroup(
   snapshot: GroupSnapshot,
   name: string,
 ): Promise<CommitResult> {
+  return await transactGroupChanges(store, snapshot, promotionChanges(snapshot, name));
+}
+
+export function promotionChanges(snapshot: GroupSnapshot, name: string) {
   if (snapshot.scope.value.scope === "class") {
     throw new ValidationError(`Group ${snapshot.groupId} is already a class.`);
   }
@@ -192,5 +200,5 @@ export async function promoteGroup(
   } else {
     changes = groupScopeAndNameChanges(snapshot, { scope: "class", tool: null }, nextName);
   }
-  return await transactGroupChanges(store, snapshot, changes);
+  return changes;
 }

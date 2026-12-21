@@ -59,7 +59,7 @@ export function canEditRoster(students: Student[], className = "") {
  * @param target Keep each record intact unless promoting a lesson to a reusable class.
  */
 export function readRoster(data: FormData, initial: Student[], target: "edit" | "promote") {
-  const result: Student[] = [];
+  const saved = new Map<string, Student>();
   for (const [slot, student] of initial.entries()) {
     const names = data.getAll(`pupil-${slot}`);
     if (data.has(`removed-${slot}`)) {
@@ -72,12 +72,23 @@ export function readRoster(data: FormData, initial: Student[], target: "edit" | 
     const name = value === student.name ? value : value.trim();
     if (target === "promote") {
       const { temporary, absent, ...member } = student;
-      result.push({ ...member, name });
-    } else result.push({ ...student, name });
+      saved.set(`pupil-${slot}`, { ...member, name });
+    } else saved.set(`pupil-${slot}`, { ...student, name });
   }
+  // Form fields follow the displayed order; original slot numbers keep namesakes distinct.
+  const result: Student[] = [];
+  data.forEach((value, key) => {
+    if (key === "new-pupil" && typeof value === "string" && value.trim() && !/[\r\n]/.test(value)) {
+      result.push({ id: id(), name: value.trim() });
+    } else {
+      const person = saved.get(key);
+      if (person) result.push(person);
+    }
+  });
+  if (result.length !== saved.size + data.getAll("new-pupil").length) return null;
   const pending = data.get("add-names");
   if (typeof pending !== "string") return null;
-  for (const value of [...data.getAll("new-pupil"), ...splitNames(pending)]) {
+  for (const value of splitNames(pending)) {
     if (typeof value !== "string" || !value.trim() || /[\r\n]/.test(value)) return null;
     result.push({ id: id(), name: value.trim() });
   }

@@ -32,8 +32,10 @@ test("the release opens local backups without contacting the API", async ({
   requests,
 }) => {
   await page.goto(web);
-  await workspace.expectMemoryWarning();
+  await expect(page.getByTestId("launcher")).toBeVisible();
+  await expect(page.getByTestId("save-warning")).toHaveCount(0);
   const dialog = await workspace.openDataByKeyboard();
+  await expect(page.getByTestId("data-dialog")).toContainText("w tej przeglądarce");
   await dialog.expectNoSyncActions();
   expect(requests).toEqual([]);
 });

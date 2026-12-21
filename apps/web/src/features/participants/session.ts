@@ -285,17 +285,47 @@ export async function previewNewLesson(
   groupId: string,
 ): Promise<NewLessonPreview> {
   const snapshot = await observeGroup(store, groupId);
+  return attendancePlan(snapshot, new Set(), [], snapshot.session.value.guestIds);
+}
+
+/** Stage all changes against the session shown when the editor opened. */
+export function attendancePlan(
+  snapshot: GroupSnapshot,
+  absent: ReadonlySet<string>,
+  additions: readonly { id: string; name: string }[],
+  removed: readonly string[],
+): NewLessonPreview {
+  const { groupId } = snapshot;
   const oldSession = snapshot.session.value;
-  const removedGuestIds = [...oldSession.guestIds];
+  const removedGuestIds = [...removed];
   const removedGuestSet = new Set(removedGuestIds);
   const changes: RecordChange[] = [];
-
-  if (oldSession.absentIds.length > 0 || removedGuestIds.length > 0) {
+  const guestIds = oldSession.guestIds.filter((id) => !removedGuestSet.has(id));
+  let label = maxProfileLabel(snapshot.profiles);
+  for (const person of additions) {
+    guestIds.push(person.id);
+    changes.push({
+      op: "put",
+      target: profileRef(groupId, person.id),
+      expected: "absent",
+      value: {
+        displayName: parseParticipantName(person.name),
+        guest: true,
+        label: ++label,
+      },
+    });
+  }
+  const absentIds = [...absent].filter((id) => !removedGuestSet.has(id));
+  if (
+    !sameSequence(oldSession.absentIds, absentIds) ||
+    removedGuestIds.length ||
+    additions.length
+  ) {
     changes.push({
       op: "put",
       target: sessionRef(groupId),
       expected: snapshot.session.version,
-      value: { absentIds: [], guestIds: [] },
+      value: { absentIds, guestIds },
     });
   }
 
@@ -336,12 +366,15 @@ export async function previewNewLesson(
   return {
     groupId,
     fence: snapshot.fence,
-    guards: requiredGuardsForChanges(snapshot, changes),
+    guards: requiredGuardsForChanges(snapshot, changes, true),
     changes,
-    restoredCount: oldSession.absentIds.length,
+    restoredCount: oldSession.absentIds.filter((id) => !absent.has(id)).length,
     removedGuestCount: removedGuestIds.length,
     removedGuestIds,
-    restoredMembers: participants.filter((participant) => !participant.guest && participant.absent),
+    restoredMembers: participants.filter(
+      (participant) =>
+        !participant.guest && participant.absent && !absent.has(participant.participantId),
+    ),
     removedGuests: participants.filter(
       (participant) => participant.guest && removedGuestSet.has(participant.participantId),
     ),

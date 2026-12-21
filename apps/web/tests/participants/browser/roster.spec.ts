@@ -3,7 +3,7 @@ import type { createBackup } from "../../../src/app/backup.ts";
 import { lessonBackup, oneOffBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
 
-test("fresh lessons share pupil IDs but keep attendance separate", async ({
+test("Losik and Składy share pupil IDs and attendance across reload", async ({
   workspace,
   losik,
   sklady,
@@ -13,10 +13,11 @@ test("fresh lessons share pupil IDs but keep attendance separate", async ({
   await attendance.markAbsent("Ala");
   await attendance.save();
   expect(await losik.draw()).not.toBe("Ala");
+  await workspace.reload();
   await sklady.open();
   await sklady.draw();
   const teams = await sklady.expectDrawnTeams(4);
-  expect(teams.flat()).toContain("Ala");
+  expect(teams.flat()).not.toContain("Ala");
 
   const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
     await workspace.downloadBackup(),
@@ -25,7 +26,7 @@ test("fresh lessons share pupil IDs but keep attendance separate", async ({
   const pupil = entry.students.find(({ name }) => name === "Ala");
   expect(pupil?.id).toBeTruthy();
   const roster = { classId: entry.id, label: entry.name, students: entry.students, excluded: [] };
-  expect(saved.sources.sklady).toEqual(roster);
+  expect(saved.sources.sklady).toEqual({ ...roster, excluded: [pupil!.id] });
   expect(saved.sources.losik).toEqual({ ...roster, excluded: [pupil!.id] });
 });
 

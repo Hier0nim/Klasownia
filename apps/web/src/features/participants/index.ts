@@ -32,6 +32,7 @@ export {
 } from "./draft.ts";
 export {
   addGuest,
+  attendancePlan,
   previewNewLesson,
   promoteGuest,
   removeGuest,
@@ -43,6 +44,7 @@ export {
 } from "./session.ts";
 export {
   archiveGroup,
+  deletionPlan,
   createClassGroup,
   createNamedGroup,
   nameQuickGroup,

@@ -5,12 +5,26 @@ import { Icon } from "../../ui/icon.tsx";
 import { duplicateNames, normalized, splitNames } from "./roster-model.ts";
 import "./roster-editor.css";
 
-/** Editable class or lesson list. @param props Initial pupils, optional class name and a note explaining which list changes. */
-export function RosterEditor(props: { students: Student[]; className?: string; note?: string }) {
+import { personCount } from "./views.tsx";
+
+function addedMessage(names: string[]) {
+  if (names.length === 1) return "Dodano: " + names[0];
+  return "Dodano: " + personCount(names.length);
+}
+
+/** Editable class or lesson list. @param props Initial pupils and optional class name. */
+export function RosterEditor(props: { students: Student[]; className?: string }) {
   const saved = props.className !== undefined;
   // Rows only append. Each original slot stays bound to its record, even when hidden or removed.
   const originalCount = props.students.length;
   const [rows, setRows] = createSignal(props.students.map((student) => student.name));
+  const [order, setOrder] = createSignal(props.students.map((_, slot) => slot));
+  function move(slot: number, position: number) {
+    if (order()[position] === slot) return;
+    const next = order().filter((key) => key !== slot);
+    next.splice(position, 0, slot);
+    setOrder(next);
+  }
   const [removed, setRemoved] = createSignal(new Set<number>());
   const [pending, setPending] = createSignal("");
   const [query, setQuery] = createSignal("");
@@ -18,9 +32,6 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
   const additions = createMemo(() => splitNames(pending()));
   const active = createMemo(() => rows().filter((_, slot) => !removed().has(slot)));
   const duplicates = createMemo(() => duplicateNames([...active(), ...additions()]));
-  const repeatedAddition = createMemo(() =>
-    additions().some((name) => duplicates().has(normalized(name))),
-  );
   // Freeze hits until the next search. Always include blank names so validation can focus them.
   const matches = createMemo(() => {
     const term = normalized(query());
@@ -55,19 +66,15 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
       entry.focus();
       return;
     }
+    const first = rows().length;
     setRows([...rows(), ...extra]);
+    setOrder([...order(), ...extra.map((_, index) => first + index)]);
     setPending("");
     entry.value = "";
     setQuery("");
     if (filter) filter.value = "";
     flush();
-    setMessage(
-      duplicates().size
-        ? ""
-        : extra.length === 1
-          ? "Dodano: " + extra[0]
-          : "Dodano osób: " + extra.length,
-    );
+    setMessage(duplicates().size ? "" : addedMessage(extra));
     entry.focus({ preventScroll: true });
     entry.closest(".dialog-body")?.scrollTo(0, 0);
   }
@@ -84,7 +91,6 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
   }
   return (
     <div class="roll-editor" data-filtered={!!matches()}>
-      {props.note && <p class="kl-hint">{props.note}</p>}
       <div class="roll-tools">
         {saved && (
           <div class="roll-class">
@@ -124,7 +130,7 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
               rows={1}
               name="add-names"
               data-testid="roster-names"
-              aria-describedby={repeatedAddition() ? "roll-hint roll-repeat" : "roll-hint"}
+              aria-describedby="roll-hint"
               required={!active().length}
               placeholder="Imię lub lista imion"
               autofocus={!saved}
@@ -202,11 +208,6 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
         </div>
       )}
       <div role="status" aria-atomic="false" data-testid="roster-status" class="roll-status">
-        {!!duplicates().size && (
-          <p class="kl-hint" id="roll-repeat" data-testid="roster-repeat-hint">
-            Imiona się powtarzają. Możesz dodać inicjał nazwiska, np. Ola K.
-          </p>
-        )}
         {message() && <p class="kl-hint">{message()}</p>}
       </div>
       <div class="roll-grid" ref={grid} style={{ "--pupil-total": String(rows().length) }}>
@@ -226,8 +227,9 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
             </button>
           </p>
         )}
-        <For each={rows()} keyed={false}>
-          {(name, slot) => {
+        <For each={order()}>
+          {(slot, position) => {
+            const name = () => rows()[slot];
             const excluded = () => removed().has(slot);
             const repeated = () => !excluded() && duplicates().has(normalized(name()));
 
@@ -239,9 +241,30 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
                 data-repeat={String(repeated())}
                 hidden={matches()?.has(slot) === false}
               >
-                <span class="pupil-index" aria-hidden="true">
-                  {slot + 1}
-                </span>
+                <input
+                  inputmode="numeric"
+                  autocomplete="off"
+                  class="pupil-index kl-focus"
+                  data-testid="roster-position"
+                  title="Zmień pozycję"
+                  aria-label={"Pozycja: " + name()}
+                  disabled={excluded()}
+                  value={String(position() + 1)}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onBlur={(event) => {
+                    const input = event.currentTarget;
+                    const target = Number(input.value);
+                    if (Number.isInteger(target) && target >= 1 && target <= order().length)
+                      move(slot, target - 1);
+                    else input.value = String(position() + 1);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                />
                 {slot < originalCount && excluded() && (
                   <input type="hidden" name={`removed-${slot}`} value="1" />
                 )}
@@ -253,8 +276,7 @@ export function RosterEditor(props: { students: Student[]; className?: string; n
                   disabled={excluded()}
                   required
                   pattern={"\\s*\\S[\\s\\S]*"}
-                  aria-describedby={repeated() ? "roll-repeat" : undefined}
-                  aria-label={"Imię osoby " + (slot + 1)}
+                  aria-label={"Imię osoby " + (position() + 1)}
                   autocomplete="off"
                   enterkeyhint="next"
                   onInput={(event) => rename(slot, event.currentTarget.value)}

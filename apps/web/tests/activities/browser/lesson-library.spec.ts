@@ -131,7 +131,10 @@ test("Składy copies a division intact but starts a new one-off lesson without a
 }) => {
   const backup = oneOffBackup();
   const { workspace: original }: ReturnType<typeof createBackup> = JSON.parse(backup);
-  const teams = original.groups.teams.map((team) => team.members.map((member) => member.name));
+  const teams = [
+    ["Ala 2", "Robert"],
+    ["Kaja", "Ala 1"],
+  ];
   await workspace.open(backup);
   await sklady.open();
   const library = await sklady.openLibraryByKeyboard();

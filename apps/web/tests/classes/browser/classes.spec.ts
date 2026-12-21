@@ -3,9 +3,10 @@ import type { createBackup } from "../../../src/app/backup.ts";
 import { classBackup, lessonBackup, scoredGameBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
 
-test("manages a class by keyboard and keeps its lesson after deletion", async ({
+test("manages a class by keyboard and clears the active draw after deletion", async ({
   classes,
   losik,
+  page,
 }) => {
   await classes.open();
   await classes.add("8A", ["Ala", "Bartek"]);
@@ -21,8 +22,7 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await losik.expectPresentStudents(["Ada", "Bartek"]);
   await classes.open();
   await classes.launchLosikByKeyboard("8B");
-  await losik.expectLessonLibrary();
-  await losik.dismissLibraryByEscape();
+  await losik.expectPresentStudents(["Ada", "Bartek"]);
 
   await classes.open();
   await classes.archiveByKeyboard("8B");
@@ -38,7 +38,8 @@ test("manages a class by keyboard and keeps its lesson after deletion", async ({
   await classes.deleteByKeyboard("8B");
   await classes.expectDeleted("8B");
   await losik.open();
-  await losik.expectPresentStudents(["Ada", "Bartek"]);
+  await expect(page.getByTestId("roster-class-select")).toHaveValue("");
+  await expect(page.getByTestId("draw-person")).toBeDisabled();
 });
 
 for (const name of ["", "Quiz"]) {

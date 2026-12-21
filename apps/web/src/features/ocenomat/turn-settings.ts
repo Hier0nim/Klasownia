@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { LockerSession, Student, Workspace } from "../../app/workspace-schema.ts";
+import type { LockerSession, Roster, Student, Workspace } from "../../app/workspace-schema.ts";
 import { activityName, activityRecord } from "../activities/model.ts";
 import { createAttendance } from "../classes/attendance-model.ts";
 import { uniqueStudentIds } from "../classes/roster-model.ts";
@@ -74,22 +74,43 @@ function rosterChoices(session: LockerSession, state: Workspace, pupils: Student
  * @param state Classes and active lesson in the current workspace.
  * @param pupils Present participants in the active Losik lesson.
  */
-export function createTurnSettings(session: LockerSession, state: Workspace, pupils: Student[]) {
+export function createTurnSettings(
+  session: LockerSession,
+  state: Workspace,
+  pupils: Student[],
+  shared: ReadonlyMap<string, Roster> = new Map(),
+) {
   const rosters = rosterChoices(session, state, pupils);
+  for (const [key, roster] of shared) {
+    rosters.delete("refresh:" + key);
+    rosters.set(key, { label: roster.label, students: roster.students });
+  }
   const { rosterKey, roundId } = session;
   const drafts = new Map<string, ReturnType<typeof createAttendance>>();
   const [key, setKey] = createSignal(rosterKey);
+  const [names, setNames] = createSignal(new Map<string, string>());
+  const [promotions, setPromotions] = createSignal(new Map<string, boolean>());
   const [mode, setMode] = createSignal(session.mode);
   const identity = () => rosters.get(key())?.refreshOf ?? key();
   const previousGuests = () => (key() && identity() === rosterKey ? (session.guests ?? []) : []);
   const modeChanged = () => !!key() && mode() !== session.mode;
-  const hasProgress = session.drawn.length || session.queue.length || session.served.length;
 
   /** A missing source disables turns. A null draft marks repeated IDs in an enabled source. */
   function attendance() {
     const source = rosters.get(key());
     if (!source) return;
     if (!drafts.has(key())) {
+      const current = shared.get(key());
+      if (current) {
+        const selected = new Set(
+          current.students
+            .filter((person) => !current.excluded.includes(person.id))
+            .map((person) => person.id),
+        );
+        const draft = createAttendance(current.students, selected);
+        drafts.set(key(), draft);
+        return draft;
+      }
       const saved = identity() === rosterKey;
       if (saved && !uniqueStudentIds(session.students)) return null;
       const selected = new Set(
@@ -108,7 +129,11 @@ export function createTurnSettings(session: LockerSession, state: Workspace, pup
 
   function changed() {
     return (
-      key() !== rosterKey || modeChanged() || [...drafts.values()].some((draft) => draft?.changed())
+      key() !== rosterKey ||
+      modeChanged() ||
+      [...names().values()].some(Boolean) ||
+      [...promotions().values()].some(Boolean) ||
+      [...drafts.values()].some((draft) => draft?.changed())
     );
   }
 
@@ -134,7 +159,9 @@ export function createTurnSettings(session: LockerSession, state: Workspace, pup
       rosterKey: identity(),
       rosterLabel: source?.label,
       roster: source?.students,
-      guests: [...previousGuests(), ...added],
+      guests: shared.has(key())
+        ? students.filter((person) => person.temporary)
+        : [...previousGuests(), ...added],
       mode: nextMode,
       students,
     });
@@ -148,8 +175,12 @@ export function createTurnSettings(session: LockerSession, state: Workspace, pup
     mode,
     setMode,
     attendance,
+    shared: () => shared.has(key()),
+    listName: () => names().get(key()) ?? "",
+    setListName: (value: string) => setNames(new Map(names()).set(key(), value)),
+    promote: () => promotions().get(key()) ?? false,
+    setPromote: (value: boolean) => setPromotions(new Map(promotions()).set(key(), value)),
     changed,
     apply,
-    warnReset: () => Boolean(hasProgress && (identity() !== rosterKey || modeChanged())),
   };
 }

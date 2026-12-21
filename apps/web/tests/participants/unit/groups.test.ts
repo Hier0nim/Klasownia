@@ -119,6 +119,24 @@ test("a list keeps its owner and a promoted class cannot be demoted", () => {
   assert.throws(() => changeOwner(scopeValue("named")), /cannot be demoted/);
 });
 
+test("promotion rejects unrelated attendance, guest and draw edits", () => {
+  const rows = roster();
+  const promotion: RecordChange = {
+    op: "put",
+    target: scope,
+    expected,
+    value: scopeValue("class"),
+  };
+  const unrelated: RecordChange[] = [
+    { op: "put", target: session, expected, value: { absentIds: [member], guestIds: [guest] } },
+    { op: "put", target: visitor, expected, value: profileValue("Janek", true, 2) },
+    { op: "put", target: draw, expected, value: drawValue(member) },
+  ];
+  for (const edit of unrelated) {
+    assert.throws(() => validateClassroomDomain([promotion, edit], rows), /cannot be combined/);
+  }
+});
+
 test("only tool lists have an owner", () => {
   assert.throws(
     () => parseScopeValue(scopeValue("named", "unknown"), "scope"),

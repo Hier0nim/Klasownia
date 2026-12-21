@@ -9,6 +9,8 @@ import {
   createClassGroup,
   createNamedGroup,
   createQuickList,
+  createRosterDraft,
+  setAbsent,
   discoverToolGroups,
   observeGroup,
   observeQuickSlot,
@@ -36,6 +38,31 @@ import {
   uuid,
 } from "../../support/records.ts";
 import { idSequence, seedGroup, setDraw } from "../../support/storage/participants.ts";
+
+test("promotion guards the reviewed roster and cleans up only removed pupils' absences", async (t) => {
+  const { open, storage } = createTestContext(t);
+  const { store } = await open();
+  const { groupId, participantIds } = await createQuickList(
+    store,
+    await observeQuickSlot(store, "losik"),
+    ["Ola", "Jan", "Maja"],
+  );
+  const read = () => store.readGroup(groupId);
+  await setAbsent(store, await read(), participantIds.slice(0, 2), true);
+  const stale = createRosterDraft(store, await read());
+  const other = createRosterDraft(store, await read());
+  other.addName("Ewa");
+  await other.save();
+  await assert.rejects(stale.save("7B"), storage.GuardConflictError);
+  assert.equal((await read()).scope.value.scope, "quick");
+  const draft = createRosterDraft(store, await read());
+  draft.removeParticipant(participantIds[0]!);
+  await draft.save("7B");
+  const saved = await read();
+  assert.equal(saved.scope.value.scope, "class");
+  assert.deepEqual(saved.session.value.absentIds, [participantIds[1]]);
+  assert.equal((await observeQuickSlot(store, "losik")).group, null);
+});
 
 test("discovers only active classes, tool lists and one quick list per tool without writing", async (t) => {
   const ctx = createTestContext(t);

@@ -67,6 +67,18 @@
 .roll-editor > .kl-hint:first-child {
   margin: 0 0 12px;
 }
+.roll-notice {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--kl-divider);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--kl-panel) 72%, var(--kl-raised));
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+.roll-notice strong {
+  font-weight: 650;
+}
 .roll-head,
 .roll-head strong,
 .roll-find,
@@ -151,12 +163,30 @@
   padding-left: 9px;
 }
 .pupil-index {
+  border: 1px solid var(--kl-divider);
+  border-radius: 7px;
+  padding: 0 2px;
+  background: var(--kl-panel);
+  width: 3.2em;
+  text-align: center;
   justify-content: center;
   min-width: 24px;
+  min-height: 26px;
   font-size: 0.81rem;
   font-variant-numeric: tabular-nums;
-  color: var(--kl-muted);
+  color: var(--kl-ink);
   font-weight: 570;
+  cursor: text;
+}
+.pupil-index:disabled {
+  border-color: transparent;
+  background: transparent;
+  color: var(--kl-muted);
+  cursor: default;
+}
+.pupil-index:focus-visible {
+  outline: 2px solid var(--kl-focus);
+  outline-offset: -2px;
 }
 .pupil-row input[type="text"] {
   font-weight: 530;
@@ -193,7 +223,7 @@
 .pupil-row[data-repeat="true"] .pupil-index {
   background: var(--kl-action);
   color: var(--kl-ink-on-paint);
-  border-radius: 7px;
+  border-color: transparent;
   min-height: 24px;
 }
 .roll-status {
@@ -210,6 +240,9 @@
   }
 }
 @media (hover: hover) {
+  .pupil-index:hover:not(:disabled) {
+    border-color: var(--kl-control-edge);
+  }
   .roll-remove:hover {
     color: var(--kl-danger-fill);
     background: var(--kl-panel);

@@ -40,10 +40,8 @@ test("returning to the saved source and mode reconciles the queue and keeps unch
   draft.select([ola], false);
   settings.setKey("losik:initial");
   settings.setMode("single");
-  assert.equal(settings.warnReset(), true);
   settings.setKey(session.rosterKey);
   settings.setMode("queue");
-  assert.equal(settings.warnReset(), false);
   const next = structuredClone(session);
   assert.equal(settings.apply(next), "");
   assert.deepEqual(next, {
@@ -223,9 +221,10 @@ for (const rosterKey of ["class:*", "losik:initial"]) {
     assert.equal(settings.key(), rosterKey);
     settings.setKey("refresh:" + rosterKey);
     assert.equal(settings.changed(), true);
-    assert.equal(settings.warnReset(), false);
     settings.setMode("single");
-    assert.equal(settings.warnReset(), true);
+    const switched = structuredClone(session);
+    assert.equal(settings.apply(switched), "");
+    assert.deepEqual(switched.queue, []);
     settings.setMode("queue");
     const next = structuredClone(session);
     assert.equal(settings.apply(next), "");
@@ -257,7 +256,6 @@ test("legacy and activity-specific Losik snapshots stay distinct across a JSON b
     ["losik:refresh:class:*", "losik"],
   );
   settings.setKey("losik:refresh:class:*");
-  assert.equal(settings.warnReset(), true);
   const linked = structuredClone(legacy);
   assert.equal(settings.apply(linked), "");
   assert.equal(linked.rosterKey, "losik:refresh:class:*");
@@ -279,7 +277,6 @@ test("legacy and activity-specific Losik snapshots stay distinct across a JSON b
     assert.equal(reopened.apply(next), "");
     assert.deepEqual(next, session);
     reopened.setKey("losik:another");
-    assert.equal(reopened.warnReset(), true);
     assert.equal(reopened.apply(next), "");
     assert.deepEqual(next.queue, []);
   }
@@ -302,7 +299,8 @@ test("a saved opaque key resembling a refresh stays a snapshot and cannot expose
   assert.equal(settings.apply(next), "");
   assert.deepEqual(next, session);
   settings.setKey("class:*");
-  assert.equal(settings.warnReset(), true);
+  assert.equal(settings.apply(next), "");
+  assert.deepEqual(next.queue, []);
 });
 
 test("a refresh cannot merge a class pupil with an old guest", async () => {
