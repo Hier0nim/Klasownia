@@ -3,13 +3,10 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
-using Klasownia.Api.Sync.Live;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.AspNetCore.SignalR;
 
 namespace Klasownia.Api.Auth;
 
@@ -31,8 +28,6 @@ internal static class BrowserAccess
             options.AddDefaultPolicy(policy => policy.WithOrigins(webOrigin).AllowCredentials()
                 .WithMethods("GET", "POST", "DELETE").WithHeaders(CsrfHeader, "Content-Type")
                 .WithExposedHeaders("Retry-After"));
-            options.AddPolicy("live-negotiate", policy => policy.WithOrigins(webOrigin).AllowCredentials()
-                .WithMethods("POST").WithHeaders(CsrfHeader, "Content-Type", "X-Requested-With", "X-SignalR-User-Agent"));
         });
         services.AddSingleton(TimeProvider.System);
         services.AddMemoryCache();
@@ -143,25 +138,10 @@ internal static class BrowserAccess
         app.UseCors();
         app.UseAuthentication();
         app.UseAuthorization();
-        app.UseWebSockets();
         app.Use(async (context, next) =>
         {
             var request = context.Request;
-            var endpoint = context.GetEndpoint();
-            if (endpoint?.Metadata.GetMetadata<HubMetadata>()?.HubType == typeof(SyncHub) &&
-                endpoint.Metadata.GetMetadata<NegotiateMetadata>() is null)
-            {
-                // Browsers cannot set a CSRF header on the WebSocket GET or HTTP/2 CONNECT.
-                // SignalR validates the token issued by the CSRF-protected negotiation.
-                if (request.Headers.Origin != webOrigin || !context.WebSockets.IsWebSocketRequest ||
-                    (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsConnect(request.Method)) ||
-                    request.Query["id"] is not { Count: 1 } id || string.IsNullOrWhiteSpace(id[0]))
-                {
-                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                    return;
-                }
-            }
-            else if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) &&
+            if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) &&
                 !HttpMethods.IsOptions(request.Method))
             {
                 var antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();

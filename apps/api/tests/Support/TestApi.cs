@@ -12,8 +12,6 @@ using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Xunit;
 using static Klasownia.Api.Tests.Support.BrowserRequests;
-using static Klasownia.Api.Tests.Support.SaveData;
-using static Klasownia.Api.Tests.Support.SyncRequests;
 
 namespace Klasownia.Api.Tests.Support;
 
@@ -33,6 +31,18 @@ internal sealed class TestApi : IAsyncDisposable
     internal async Task RestartAsync()
     {
         await Factory.DisposeAsync();
+        Factory = CreateFactory();
+    }
+
+    /// <summary>Copy a stopped test database and its key ring into a fresh, isolated test host.</summary>
+    internal async Task CopyToAsync(TestApi destination)
+    {
+        await Factory.DisposeAsync();
+        File.Copy(Path.Combine(_directory.FullName, "test.db"), Path.Combine(destination._directory.FullName, "test.db"));
+        foreach (var key in _directory.CreateSubdirectory("keys").GetFiles())
+        {
+            key.CopyTo(Path.Combine(destination._directory.FullName, "keys", key.Name));
+        }
         Factory = CreateFactory();
     }
 
@@ -100,15 +110,6 @@ internal sealed class TestApi : IAsyncDisposable
         var client = Client(await IssueAsync(id), jar, factory);
         client.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(client));
         return client;
-    }
-
-    internal async Task<(Guid Id, Guid Device, HttpClient Client)> StartTeachingAsync()
-    {
-        var id = await CreateWorkspaceAsync();
-        var client = await SyncClientAsync(id);
-        var device = Assert.Single(await ListAsync(client)).Id;
-        await SyncJsonAsync(client.PostAsJsonAsync($"{TeachingPath}/initial-upload?deviceId={device}", MixedSave(id), Token));
-        return (id, device, client);
     }
 
     internal void FailNextSignIn(bool failCommit)

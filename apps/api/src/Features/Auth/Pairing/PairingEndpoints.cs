@@ -322,7 +322,7 @@ internal static class PairingEndpoints
         }
         if (request.ApprovedBy is null)
         {
-            return Waiting(context);
+            return Waiting(context, request.OriginBrowser != UnattachedOrigin);
         }
         db.Pairings.Remove(request);
         var device = new DeviceSession { WorkspaceId = request.ApprovedBy.WorkspaceId, IsPaired = true };
@@ -366,10 +366,10 @@ internal static class PairingEndpoints
             p.RequesterHash == hash && p.ExpiresUtc > now);
     }
 
-    private static IResult Waiting(HttpContext context)
+    private static IResult Waiting(HttpContext context, bool readyToCompare = false)
     {
         context.Response.Headers.RetryAfter = "5";
-        return Results.Accepted();
+        return Results.Json(new { readyToCompare }, statusCode: StatusCodes.Status202Accepted);
     }
 
     private static string? ReadName(IDataProtectionProvider keys, Pairing request, Guid requestId) =>

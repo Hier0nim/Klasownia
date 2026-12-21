@@ -1,13 +1,13 @@
-using Klasownia.Api.Sync;
-
 namespace Klasownia.Api;
 
 /// <summary>Allocate once after validation, inside the workspace write transaction.</summary>
 internal readonly record struct WriteStamp(long Revision, DateTime Utc)
 {
+    private const long MaxCounter = 9_007_199_254_740_991;
+
     internal static WriteStamp Advance(Workspace workspace, TimeProvider clock)
     {
-        if (workspace.Cursor is < 0 or >= SyncCommand.MaxCounter)
+        if (workspace.Cursor is < 0 or >= MaxCounter)
         {
             throw new InvalidOperationException("Cannot advance the workspace cursor within the safe integer range.");
         }

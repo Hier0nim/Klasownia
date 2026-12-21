@@ -92,7 +92,7 @@ public sealed class DeviceSessionTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task SelfAndPeerRenamesPersistWithoutChangingTeachingHistoryAsync()
+    public async Task SelfAndPeerRenamesPersistWithoutChangingWorkspaceCursorAsync()
     {
         var workspace = await _app.CreateWorkspaceAsync();
         var cookie = await _app.IssueAsync(workspace);
@@ -117,7 +117,6 @@ public sealed class DeviceSessionTests : IAsyncDisposable
         await using var scope = _app.Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
         Assert.Equal(0, (await db.Workspaces.SingleAsync(Token)).Cursor);
-        Assert.False(await db.MutationReceipts.AnyAsync(Token));
         _app.AssertNotLogged("Office tablet", "Library computer");
     }
 

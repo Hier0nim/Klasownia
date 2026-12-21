@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 #nullable disable
 
-namespace Klasownia.Api.Migrations
+namespace Klasownia.Api.Persistence.Migrations
 {
     [DbContext(typeof(KlasowniaDbContext))]
     partial class KlasowniaDbContextModelSnapshot : ModelSnapshot
@@ -149,116 +149,12 @@ namespace Klasownia.Api.Migrations
                     b.ToTable("Pairings");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Classes.ClassPupil", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.BatchReceipt", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("ClassId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<byte[]>("MetadataCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("NameCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Classes.ClassPupil.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "ClassId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("ClassPupils");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Classes.TeachingClass", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<bool?>("Archived")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("MetadataCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("NameCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Classes.TeachingClass.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("Classes");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Sync.MutationReceipt", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("MutationId")
+                    b.Property<Guid>("BatchId")
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime>("CommittedUtc")
@@ -267,646 +163,418 @@ namespace Klasownia.Api.Migrations
                     b.Property<long>("Cursor")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid>("Generation")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("MergedVersion")
+                        .HasColumnType("TEXT");
+
                     b.Property<byte[]>("ProtectedHash")
                         .IsRequired()
                         .HasColumnType("BLOB");
 
-                    b.HasKey("WorkspaceId", "MutationId");
+                    b.HasKey("WorkspaceId", "BatchId");
 
-                    b.ToTable("MutationReceipts");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.CabinetBox", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("SetId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RoundId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("OpenedCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<Guid?>("TaskId")
-                        .HasColumnType("TEXT");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.CabinetBox.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "SetId", "RoundId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.HasIndex("WorkspaceId", "SetId", "TaskId");
-
-                    b.HasIndex("WorkspaceId", "SetId", "RoundId", "TaskId")
+                    b.HasIndex("WorkspaceId", "Cursor")
                         .IsUnique();
 
-                    b.ToTable("CabinetBoxes");
+                    b.ToTable("BatchReceipt");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.CabinetRound", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetBoxRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("SetId")
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BoxId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Opened")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("TaskId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "CabinetId", "BoxId");
+
+                    b.HasIndex("WorkspaceId", "CabinetId", "Position")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "CabinetId", "TaskId")
+                        .IsUnique();
+
+                    b.ToTable("ClassroomCabinetBoxes", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetRecordRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Color")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("Demo")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("NameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("WorkspaceId", "CabinetId");
+
+                    b.ToTable("ClassroomCabinets", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetRoundRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "CabinetId");
+
+                    b.ToTable("ClassroomCabinetRounds", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetSessionEntryRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("RowId")
                         .HasColumnType("TEXT");
 
-                    b.Property<byte[]>("ExtensionsCipher")
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("ValueCipher")
+                        .IsRequired()
                         .HasColumnType("BLOB");
 
-                    b.Property<long?>("Number")
-                        .HasColumnType("INTEGER");
+                    b.HasKey("WorkspaceId", "CabinetId", "RowId");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
+                    b.HasIndex("WorkspaceId", "CabinetId", "Kind", "Position")
+                        .IsUnique();
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.CabinetRound.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "SetId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.HasIndex("WorkspaceId", "SetId")
-                        .IsUnique()
-                        .HasFilter("DeletedUtc IS NULL");
-
-                    b.ToTable("CabinetRounds");
+                    b.ToTable("ClassroomCabinetSessionEntries", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.CabinetTask", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetSessionRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("SetId")
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("CurrentCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("ExtrasCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<bool>("HasGuests")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("HasRoster")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("RosterKeyCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("RosterLabelCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<string>("RoundId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "CabinetId");
+
+                    b.HasIndex("WorkspaceId", "CabinetId", "RoundId");
+
+                    b.ToTable("ClassroomCabinetSessions", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetSessionStudentRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("RowId")
                         .HasColumnType("TEXT");
 
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
+                    b.Property<bool?>("Absent")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<byte[]>("ExtrasCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("IdCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<long?>("Label")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("SourceIdCipher")
+                    b.Property<int>("ListKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("NameCipher")
+                        .IsRequired()
                         .HasColumnType("BLOB");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool?>("Temporary")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "CabinetId", "RowId");
+
+                    b.HasIndex("WorkspaceId", "CabinetId", "ListKind", "Position")
+                        .IsUnique();
+
+                    b.ToTable("ClassroomCabinetSessionStudents", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetTaskRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CabinetId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TaskId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("TitleCipher")
+                        .IsRequired()
                         .HasColumnType("BLOB");
 
                     b.Property<byte[]>("UrlCipher")
+                        .IsRequired()
                         .HasColumnType("BLOB");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.CabinetTask.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
+                    b.HasKey("WorkspaceId", "CabinetId", "TaskId");
 
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
+                    b.HasIndex("WorkspaceId", "CabinetId", "Position")
+                        .IsUnique();
 
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "SetId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("CabinetTasks");
+                    b.ToTable("ClassroomCabinetTasks", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.CourtChoice", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetTimerRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
+                    b.Property<long>("Count")
                         .HasColumnType("INTEGER");
 
-                    b.Property<Guid>("LessonId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("ScheduleId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Court")
+                    b.Property<long?>("DeadlineMs")
                         .HasColumnType("INTEGER");
 
-                    b.Property<Guid?>("MatchId")
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasMaxLength(16)
                         .HasColumnType("TEXT");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<string>("Phase")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("RemainingMs")
                         .HasColumnType("INTEGER");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.CourtChoice.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
+                    b.Property<long>("RestMs")
+                        .HasColumnType("INTEGER");
 
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
+                    b.Property<long?>("Round")
+                        .HasColumnType("INTEGER");
 
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
+                    b.Property<bool>("Sound")
+                        .HasColumnType("INTEGER");
 
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
 
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "ScheduleId", "Court");
+                    b.Property<long>("WorkMs")
+                        .HasColumnType("INTEGER");
 
-                    b.HasIndex("WorkspaceId", "Revision");
+                    b.HasKey("WorkspaceId");
 
-                    b.HasIndex("WorkspaceId", "Tool", "LessonId", "ScheduleId", "MatchId");
-
-                    b.ToTable("CourtChoices");
+                    b.ToTable("ClassroomTimers", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.Division", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameCourtChoiceRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("LessonId")
+                    b.Property<string>("GameId")
                         .HasColumnType("TEXT");
 
-                    b.Property<bool?>("BySize")
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int?>("Count")
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("MatchIndex")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
+                    b.HasKey("WorkspaceId", "GameId", "Position");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Size")
-                        .HasColumnType("INTEGER");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.Division.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("Divisions");
+                    b.ToTable("ClassroomGameCourtChoices", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.DrawState", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameMatchRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
+                    b.Property<string>("GameId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<Guid>("LessonId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("ProgressCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<long>("A")
                         .HasColumnType("INTEGER");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.DrawState.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("DrawStates");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.GameMatch", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Tool")
+                    b.Property<long>("B")
                         .HasColumnType("INTEGER");
 
-                    b.Property<Guid>("LessonId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("ScheduleId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
+                    b.Property<long>("ClockEnds")
+                        .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("ClockExtensionsCipher")
                         .HasColumnType("BLOB");
 
-                    b.Property<int?>("Court")
+                    b.Property<long>("ClockLeft")
                         .HasColumnType("INTEGER");
 
-                    b.Property<bool?>("Done")
+                    b.Property<long>("ClockSeconds")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long?>("Ends")
+                    b.Property<long>("Court")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Done")
                         .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("ExtensionsCipher")
                         .HasColumnType("BLOB");
 
-                    b.Property<long?>("Left")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("LineupCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
                     b.Property<bool?>("ResumeOnSession")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RowId")
+                        .HasColumnType("TEXT");
 
                     b.Property<byte[]>("ScoreCipher")
+                        .IsRequired()
                         .HasColumnType("BLOB");
 
-                    b.Property<long?>("Seconds")
+                    b.Property<long>("Slot")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long?>("Slot")
+                    b.Property<bool>("Started")
                         .HasColumnType("INTEGER");
 
-                    b.Property<bool?>("Started")
-                        .HasColumnType("INTEGER");
+                    b.Property<byte[]>("TeamsCipher")
+                        .HasColumnType("BLOB");
 
-                    b.Property<Guid?>("TeamAId")
-                        .HasColumnType("TEXT");
+                    b.HasKey("WorkspaceId", "GameId", "Position");
 
-                    b.Property<Guid?>("TeamBId")
-                        .HasColumnType("TEXT");
+                    b.HasIndex("WorkspaceId", "RowId")
+                        .IsUnique();
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.GameMatch.Audit#RowAudit", b1 =>
+                    b.ToTable("ClassroomGameMatches", null, t =>
                         {
-                            b1.IsRequired();
+                            t.HasCheckConstraint("CK_ClassroomGameMatches_Clock", "\"ClockSeconds\" >= 0 AND \"ClockLeft\" >= 0 AND \"ClockEnds\" >= 0");
 
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGameMatches_Court", "\"Court\" >= 1");
 
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGameMatches_Position", "\"Position\" >= 0");
 
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGameMatches_Slot", "\"Slot\" >= 1");
+
+                            t.HasCheckConstraint("CK_ClassroomGameMatches_Teams", "\"A\" >= 0 AND \"B\" >= 0 AND \"A\" <> \"B\"");
                         });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "ScheduleId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.HasIndex("WorkspaceId", "Tool", "LessonId", "TeamAId");
-
-                    b.HasIndex("WorkspaceId", "Tool", "LessonId", "TeamBId");
-
-                    b.HasIndex("WorkspaceId", "Tool", "LessonId", "ScheduleId", "Court")
-                        .IsUnique()
-                        .HasFilter("Started = 1 AND Done = 0 AND DeletedUtc IS NULL");
-
-                    b.ToTable("GameMatches");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.Lesson", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("RowId")
+                    b.Property<string>("GameId")
                         .HasColumnType("TEXT");
 
                     b.Property<bool?>("Archived")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("ClassSourceCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("ExcludedCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("LabelCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("NameCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
+                    b.Property<int>("Change")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<int>("Courts")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("RosterExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.Lesson.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "Tool", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("Lessons");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.LessonParticipant", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("LessonId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<byte[]>("AttendanceCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("NameCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.LessonParticipant.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("LessonParticipants");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.LessonTimer", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<byte[]>("ClockExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<long?>("Ends")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<bool?>("Finished")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool?>("Interval")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long?>("Left")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Rest")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool?>("RestPhase")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("RestSeconds")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Round")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Rounds")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long?>("Seconds")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool?>("Sound")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Work")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("WorkSeconds")
-                        .HasColumnType("INTEGER");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.LessonTimer.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("LessonTimers");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.Schedule", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("LessonId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int?>("Change")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Courts")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Duration")
+                    b.Property<int>("Duration")
                         .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("ExtensionsCipher")
@@ -915,161 +583,78 @@ namespace Klasownia.Api.Migrations
                     b.Property<bool>("HasCourtChoices")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int?>("Minutes")
+                    b.Property<bool>("HasRoster")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<int>("Minutes")
                         .HasColumnType("INTEGER");
 
-                    b.Property<bool?>("Score")
+                    b.Property<byte[]>("NameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<Guid?>("DraftGroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("RosterClassIdCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("RosterExcludedCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("RosterExtensionsCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("RosterLabelCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<byte[]>("RosterStudentsCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<Guid>("RowId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Score")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Stage")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.Schedule.Audit#RowAudit", b1 =>
+                    b.HasKey("WorkspaceId", "GameId");
+
+                    b.HasIndex("WorkspaceId", "DraftGroupId")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "RowId")
+                        .IsUnique();
+
+                    b.ToTable("ClassroomGames", null, t =>
                         {
-                            b1.IsRequired();
+                            t.HasCheckConstraint("CK_ClassroomGames_Change", "\"Change\" BETWEEN 0 AND 30");
 
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGames_Courts", "\"Courts\" BETWEEN 1 AND 12");
 
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGames_Duration", "\"Duration\" BETWEEN 1 AND 240");
 
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGames_GameId", "length(\"GameId\") BETWEEN 1 AND 128");
+
+                            t.HasCheckConstraint("CK_ClassroomGames_Minutes", "\"Minutes\" BETWEEN 1 AND 90");
+
+                            t.HasCheckConstraint("CK_ClassroomGames_Stage", "\"Stage\" IN ('setup', 'live', 'paused', 'finished')");
                         });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.HasIndex("WorkspaceId", "Tool", "LessonId")
-                        .IsUnique()
-                        .HasFilter("DeletedUtc IS NULL");
-
-                    b.ToTable("Schedules");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TaskSet", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameTeamRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RowId")
+                    b.Property<string>("GameId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int?>("Color")
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
-
-                    b.Property<bool?>("Demo")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("NameCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.TaskSet.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("TaskSets");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.TeachingLayout", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid?>("ActiveSetId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<bool>("HasActivities")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool>("HasLockerSessions")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("TeamDestinationCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.TeachingLayout.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId");
-
-                    b.HasIndex("WorkspaceId", "ActiveSetId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("TeachingLayouts");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.Team", b =>
-                {
-                    b.Property<Guid>("WorkspaceId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("LessonId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
 
                     b.Property<long?>("Color")
                         .HasColumnType("INTEGER");
@@ -1077,229 +662,745 @@ namespace Klasownia.Api.Migrations
                     b.Property<byte[]>("ExtensionsCipher")
                         .HasColumnType("BLOB");
 
-                    b.Property<byte[]>("NameCipher")
+                    b.Property<byte[]>("MembersCipher")
+                        .IsRequired()
                         .HasColumnType("BLOB");
 
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
+                    b.Property<byte[]>("NameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
+                    b.Property<Guid>("RowId")
+                        .HasColumnType("TEXT");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.Team.Audit#RowAudit", b1 =>
+                    b.Property<byte[]>("TeamIdCipher")
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("WorkspaceId", "GameId", "Position");
+
+                    b.HasIndex("WorkspaceId", "RowId")
+                        .IsUnique();
+
+                    b.ToTable("ClassroomGameTeams", null, t =>
                         {
-                            b1.IsRequired();
+                            t.HasCheckConstraint("CK_ClassroomGameTeams_Color", "\"Color\" IS NULL OR \"Color\" >= 0");
 
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
+                            t.HasCheckConstraint("CK_ClassroomGameTeams_Position", "\"Position\" >= 0");
                         });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("Teams");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TeamMember", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementCapture", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
+                    b.Property<Guid>("ArrangementId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("DisplayNameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<bool?>("Guest")
                         .HasColumnType("INTEGER");
 
-                    b.Property<Guid>("LessonId")
+                    b.Property<long>("Label")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "ArrangementId", "ParticipantId");
+
+                    b.ToTable("GroupArrangementCaptures", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementPerson", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArrangementId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("DisplayNameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<bool>("Guest")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Label")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "ArrangementId", "ParticipantId");
+
+                    b.ToTable("GroupArrangementPeople", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementPin", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArrangementId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "ArrangementId", "ParticipantId");
+
+                    b.ToTable("GroupArrangementPins", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArrangementId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CapturedPresent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Count")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("NameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<int?>("Size")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("SourceGroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Value")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "ArrangementId");
+
+                    b.ToTable("GroupArrangements", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementTeam", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ArrangementId")
                         .HasColumnType("TEXT");
 
                     b.Property<Guid>("TeamId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RowId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<byte[]>("AttendanceCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
+                    b.Property<int?>("Color")
+                        .HasColumnType("INTEGER");
 
                     b.Property<byte[]>("NameCipher")
                         .HasColumnType("BLOB");
 
-                    b.Property<int?>("Position")
+                    b.Property<bool>("NamePresent")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
+                    b.HasKey("WorkspaceId", "ArrangementId", "TeamId");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.TeamMember.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "TeamId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("TeamMembers");
+                    b.ToTable("GroupArrangementTeams", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TeamPin", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementTeamMember", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("LessonId")
+                    b.Property<Guid>("ArrangementId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RowId")
+                    b.Property<Guid>("TeamId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int?>("Position")
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
+                    b.HasKey("WorkspaceId", "ArrangementId", "TeamId", "ParticipantId");
 
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.TeamPin.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
-
-                    b.HasKey("WorkspaceId", "Tool", "LessonId", "RowId");
-
-                    b.HasIndex("WorkspaceId", "Revision");
-
-                    b.ToTable("TeamPins");
+                    b.ToTable("GroupArrangementTeamMembers", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.ToolSelection", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionCapture", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<int>("Tool")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool>("HasLibrary")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid?>("LessonId")
+                    b.Property<Guid>("GroupId")
                         .HasColumnType("TEXT");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("DisplayNameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<bool?>("Guest")
                         .HasColumnType("INTEGER");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.ToolSelection.Audit#RowAudit", b1 =>
-                        {
-                            b1.IsRequired();
+                    b.Property<long>("Label")
+                        .HasColumnType("INTEGER");
 
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
 
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
 
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
-                        });
+                    b.ToTable("GroupDivisionCaptures", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionPin", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupDivisionPins", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CapturedPresent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Count")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Mode")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Size")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Value")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupDivisions", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionTeam", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("TeamId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Color")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("NameCipher")
+                        .HasColumnType("BLOB");
+
+                    b.Property<bool>("NamePresent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "TeamId");
+
+                    b.ToTable("GroupDivisionTeams", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionTeamMember", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("TeamId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "TeamId", "ParticipantId");
+
+                    b.ToTable("GroupDivisionTeamMembers", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawCapture", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("DisplayNameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<long>("Label")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupDrawCaptures", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawDrawn", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupDrawDrawn", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawQueue", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupDrawQueues", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CapturedPresent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("DrawnIdsPresent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Mode")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("NoRepeat")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("ServedPresent")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("WinnerId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupDraws", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawServed", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupDrawServed", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupLifecycleRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupLifecycles", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupMembershipEntry", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupMembershipEntries", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupMembershipRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupMemberships", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupNameRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("NameCipher")
+                        .HasColumnType("BLOB");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupNames", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupOrderEntry", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupOrderEntries", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupOrderRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupOrders", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupProfileRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<byte[]>("DisplayNameCipher")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<bool>("Guest")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Label")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.HasIndex("WorkspaceId", "GroupId", "Label")
+                        .IsUnique();
+
+                    b.ToTable("GroupProfiles", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupQuickRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tool")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("WorkspaceId", "Tool");
 
-                    b.HasIndex("WorkspaceId", "Revision");
+                    b.HasIndex("WorkspaceId", "GroupId")
+                        .IsUnique()
+                        .HasFilter("\"GroupId\" IS NOT NULL");
 
-                    b.HasIndex("WorkspaceId", "Tool", "LessonId");
-
-                    b.ToTable("ToolSelections");
+                    b.ToTable("GroupQuicks", (string)null);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TurnParticipant", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupScopeRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("SetId")
+                    b.Property<Guid>("GroupId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RoundId")
+                    b.Property<string>("Scope")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RowId")
+                    b.Property<string>("Tool")
                         .HasColumnType("TEXT");
 
-                    b.Property<byte[]>("AttendanceCipher")
-                        .HasColumnType("BLOB");
+                    b.HasKey("WorkspaceId", "GroupId");
 
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
+                    b.ToTable("GroupScopes", (string)null);
+                });
 
-                    b.Property<int?>("ListKind")
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupSessionAbsent", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("NameCipher")
-                        .HasColumnType("BLOB");
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
 
-                    b.Property<int?>("Position")
+                    b.ToTable("GroupSessionAbsents", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupSessionGuest", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ParticipantId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
+                    b.HasKey("WorkspaceId", "GroupId", "ParticipantId");
+
+                    b.ToTable("GroupSessionGuests", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupSessionRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "GroupId");
+
+                    b.ToTable("GroupSessions", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.OccupancyRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TournamentId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "TournamentId");
+
+                    b.ToTable("ClassroomOccupancies", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.OccupancySlotRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TournamentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
                         .HasColumnType("INTEGER");
 
-                    b.Property<byte[]>("SourceIdCipher")
-                        .HasColumnType("BLOB");
+                    b.Property<long>("SlotIndex")
+                        .HasColumnType("INTEGER");
 
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.TurnParticipant.Audit#RowAudit", b1 =>
+                    b.HasKey("WorkspaceId", "TournamentId", "Position");
+
+                    b.ToTable("ClassroomOccupancySlots", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ClassroomOccupancySlots_Position", "\"Position\" >= 0");
+
+                            t.HasCheckConstraint("CK_ClassroomOccupancySlots_SlotIndex", "\"SlotIndex\" BETWEEN 0 AND 1000000");
+                        });
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.PlayRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TournamentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("WorkspaceId", "TournamentId");
+
+                    b.ToTable("ClassroomPlays", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ClassroomPlays_State", "\"State\" IN ('open', 'started', 'completed')");
+                        });
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.RecordRevision", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Owner")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Child")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Cursor")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Deleted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ValueBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Version")
+                        .HasColumnType("TEXT");
+
+                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Classroom.RecordRevision.Audit#RowAudit", b1 =>
                         {
                             b1.IsRequired();
 
@@ -1316,76 +1417,74 @@ namespace Klasownia.Api.Migrations
                                 .HasColumnName("UpdatedUtc");
                         });
 
-                    b.HasKey("WorkspaceId", "SetId", "RoundId", "RowId");
+                    b.HasKey("WorkspaceId", "Kind", "Owner", "Child");
 
-                    b.HasIndex("WorkspaceId", "Revision");
+                    b.HasIndex("WorkspaceId", "Cursor");
 
-                    b.ToTable("TurnParticipants");
+                    b.ToTable("RecordRevision");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TurnSession", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.ScheduleMatchRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("SetId")
+                    b.Property<string>("TournamentId")
                         .HasColumnType("TEXT");
 
-                    b.Property<Guid>("RoundId")
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MatchId")
+                        .IsRequired()
                         .HasColumnType("TEXT");
 
-                    b.Property<byte[]>("ExtensionsCipher")
-                        .HasColumnType("BLOB");
+                    b.HasKey("WorkspaceId", "TournamentId", "Position");
 
-                    b.Property<Guid?>("FirstBoxId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<bool>("HasGuests")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<bool>("HasRoster")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<int?>("Position")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("ProgressCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<long>("Revision")
-                        .IsConcurrencyToken()
-                        .HasColumnType("INTEGER");
-
-                    b.Property<byte[]>("RosterKeyCipher")
-                        .HasColumnType("BLOB");
-
-                    b.Property<byte[]>("RosterLabelCipher")
-                        .HasColumnType("BLOB");
-
-                    b.ComplexProperty(typeof(Dictionary<string, object>), "Audit", "Klasownia.Api.Teaching.TurnSession.Audit#RowAudit", b1 =>
+                    b.ToTable("ClassroomScheduleMatches", null, t =>
                         {
-                            b1.IsRequired();
-
-                            b1.Property<DateTime>("CreatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("CreatedUtc");
-
-                            b1.Property<DateTime?>("DeletedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("DeletedUtc");
-
-                            b1.Property<DateTime>("UpdatedUtc")
-                                .HasColumnType("TEXT")
-                                .HasColumnName("UpdatedUtc");
+                            t.HasCheckConstraint("CK_ClassroomScheduleMatches_Position", "\"Position\" >= 0");
                         });
+                });
 
-                    b.HasKey("WorkspaceId", "SetId", "RoundId");
+            modelBuilder.Entity("Klasownia.Api.Classroom.ScheduleRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
 
-                    b.HasIndex("WorkspaceId", "Revision");
+                    b.Property<string>("TournamentId")
+                        .HasColumnType("TEXT");
 
-                    b.HasIndex("WorkspaceId", "SetId", "RoundId", "FirstBoxId");
+                    b.HasKey("WorkspaceId", "TournamentId");
 
-                    b.ToTable("TurnSessions");
+                    b.ToTable("ClassroomSchedules", (string)null);
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.ScoreRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TournamentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MatchId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Away")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Home")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("WorkspaceId", "TournamentId", "MatchId");
+
+                    b.ToTable("ClassroomScores", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ClassroomScores_Away", "\"Away\" BETWEEN 0 AND 1000000");
+
+                            t.HasCheckConstraint("CK_ClassroomScores_Home", "\"Home\" BETWEEN 0 AND 1000000");
+                        });
                 });
 
             modelBuilder.Entity("Klasownia.Api.Workspace", b =>
@@ -1402,11 +1501,8 @@ namespace Klasownia.Api.Migrations
                     b.Property<byte[]>("EmailHash")
                         .HasColumnType("BLOB");
 
-                    b.Property<long>("Generation")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<long>("MinimumCursor")
-                        .HasColumnType("INTEGER");
+                    b.Property<Guid>("Generation")
+                        .HasColumnType("TEXT");
 
                     b.Property<byte[]>("RecoveryKeyHash")
                         .HasColumnType("BLOB");
@@ -1450,16 +1546,7 @@ namespace Klasownia.Api.Migrations
                     b.Navigation("ApprovedBy");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Classes.ClassPupil", b =>
-                {
-                    b.HasOne("Klasownia.Api.Classes.TeachingClass", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId", "ClassId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Classes.TeachingClass", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.BatchReceipt", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1468,7 +1555,28 @@ namespace Klasownia.Api.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Sync.MutationReceipt", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetBoxRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.CabinetRecordRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "CabinetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Klasownia.Api.Classroom.CabinetRoundRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "CabinetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Klasownia.Api.Classroom.CabinetTaskRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "CabinetId", "TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetRecordRow", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1477,80 +1585,58 @@ namespace Klasownia.Api.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.CabinetBox", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetRoundRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.CabinetRound", null)
+                    b.HasOne("Klasownia.Api.Classroom.CabinetRecordRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId", "RoundId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("Klasownia.Api.Teaching.CabinetTask", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId", "TaskId");
-                });
-
-            modelBuilder.Entity("Klasownia.Api.Teaching.CabinetRound", b =>
-                {
-                    b.HasOne("Klasownia.Api.Teaching.TaskSet", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId")
+                        .HasForeignKey("WorkspaceId", "CabinetId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.CabinetTask", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetSessionEntryRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.TaskSet", null)
+                    b.HasOne("Klasownia.Api.Classroom.CabinetSessionRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId")
+                        .HasForeignKey("WorkspaceId", "CabinetId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.CourtChoice", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetSessionRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.GameMatch", null)
+                    b.HasOne("Klasownia.Api.Classroom.CabinetRecordRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId", "ScheduleId", "MatchId");
-                });
+                        .HasForeignKey("WorkspaceId", "CabinetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.Division", b =>
-                {
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Classroom.CabinetBoxRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId")
+                        .HasForeignKey("WorkspaceId", "CabinetId", "RoundId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.DrawState", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetSessionStudentRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Classroom.CabinetSessionRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId")
+                        .HasForeignKey("WorkspaceId", "CabinetId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.GameMatch", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetTaskRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Schedule", null)
+                    b.HasOne("Klasownia.Api.Classroom.CabinetRecordRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId", "ScheduleId")
+                        .HasForeignKey("WorkspaceId", "CabinetId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.HasOne("Klasownia.Api.Teaching.Team", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId", "TeamAId");
-
-                    b.HasOne("Klasownia.Api.Teaching.Team", null)
-                        .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId", "TeamBId");
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.Lesson", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.CabinetTimerRow", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1559,16 +1645,25 @@ namespace Klasownia.Api.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.LessonParticipant", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameCourtChoiceRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Classroom.GameRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId")
+                        .HasForeignKey("WorkspaceId", "GameId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.LessonTimer", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameMatchRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GameRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GameId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameRow", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1577,16 +1672,43 @@ namespace Klasownia.Api.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.Schedule", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GameTeamRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Classroom.GameRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId")
+                        .HasForeignKey("WorkspaceId", "GameId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TaskSet", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementCapture", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupArrangementRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ArrangementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementPerson", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupArrangementRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ArrangementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementPin", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupArrangementRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ArrangementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementRow", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1595,7 +1717,178 @@ namespace Klasownia.Api.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TeachingLayout", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementTeam", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupArrangementRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ArrangementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupArrangementTeamMember", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupArrangementTeam", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "ArrangementId", "TeamId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionCapture", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDivisionRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionPin", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDivisionRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionTeam", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDivisionRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDivisionTeamMember", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDivisionTeam", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId", "TeamId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawCapture", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDrawRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawDrawn", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDrawRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawQueue", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDrawRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupDrawServed", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupDrawRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupLifecycleRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupMembershipEntry", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupMembershipRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupMembershipRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupNameRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupOrderEntry", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupOrderRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupOrderRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupProfileRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupQuickRow", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1603,39 +1896,49 @@ namespace Klasownia.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("Klasownia.Api.Teaching.TaskSet", null)
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "ActiveSetId");
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.NoAction);
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.Team", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupScopeRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId")
+                        .HasForeignKey("WorkspaceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TeamMember", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupSessionAbsent", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Team", null)
+                    b.HasOne("Klasownia.Api.Classroom.GroupSessionRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId", "TeamId")
+                        .HasForeignKey("WorkspaceId", "GroupId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TeamPin", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupSessionGuest", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Classroom.GroupSessionRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId")
+                        .HasForeignKey("WorkspaceId", "GroupId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.ToolSelection", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.GroupSessionRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.GroupScopeRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.OccupancyRow", b =>
                 {
                     b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
@@ -1643,31 +1946,71 @@ namespace Klasownia.Api.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("Klasownia.Api.Teaching.Lesson", null)
+                    b.HasOne("Klasownia.Api.Classroom.PlayRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "Tool", "LessonId");
+                        .HasForeignKey("WorkspaceId", "TournamentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TurnParticipant", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.OccupancySlotRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.TurnSession", null)
+                    b.HasOne("Klasownia.Api.Classroom.OccupancyRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId", "RoundId")
+                        .HasForeignKey("WorkspaceId", "TournamentId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Klasownia.Api.Teaching.TurnSession", b =>
+            modelBuilder.Entity("Klasownia.Api.Classroom.PlayRow", b =>
                 {
-                    b.HasOne("Klasownia.Api.Teaching.CabinetRound", null)
+                    b.HasOne("Klasownia.Api.Workspace", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId", "RoundId")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.RecordRevision", b =>
+                {
+                    b.HasOne("Klasownia.Api.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.ScheduleMatchRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.ScheduleRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.ScheduleRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Workspace", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("Klasownia.Api.Teaching.CabinetBox", null)
+                    b.HasOne("Klasownia.Api.Classroom.PlayRow", null)
                         .WithMany()
-                        .HasForeignKey("WorkspaceId", "SetId", "RoundId", "FirstBoxId");
+                        .HasForeignKey("WorkspaceId", "TournamentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Klasownia.Api.Classroom.ScoreRow", b =>
+                {
+                    b.HasOne("Klasownia.Api.Classroom.PlayRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "TournamentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

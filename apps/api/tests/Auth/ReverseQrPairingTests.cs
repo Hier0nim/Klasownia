@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Klasownia.Api.Auth;
 using Klasownia.Api.Tests.Support;
 using Microsoft.EntityFrameworkCore;
@@ -34,7 +35,14 @@ public sealed class ReverseQrPairingTests : IAsyncDisposable
 
         var invitation = await StartAsync(origin);
         Assert.True(invitation.CreatesWorkspace);
-        await PostAsync(device, "complete", new { request.RequestId }, HttpStatusCode.Accepted);
+        async Task<bool> ReadyToCompareAsync()
+        {
+            using var response = await PairAsync(device, "complete", new { request.RequestId });
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            var status = await response.Content.ReadFromJsonAsync<JsonElement>(Token);
+            return status.GetProperty("readyToCompare").GetBoolean();
+        }
+        Assert.False(await ReadyToCompareAsync());
         await PostAsync(origin, "pending", new { invitation.InvitationId }, HttpStatusCode.Accepted);
         await PostAsync(origin, "approve", new { invitation.InvitationId, request.RequestId }, HttpStatusCode.NotFound);
         await PostAsync(stranger, "scan", new { invitation.InvitationId, request.RequestId }, HttpStatusCode.NotFound);
@@ -46,7 +54,7 @@ public sealed class ReverseQrPairingTests : IAsyncDisposable
         var pending = await PendingAsync(origin, new Approval(invitation.InvitationId, request.RequestId,
             request.ComparisonCode));
         Assert.Equal(scanned, pending);
-        await PostAsync(device, "complete", new { request.RequestId }, HttpStatusCode.Accepted);
+        Assert.True(await ReadyToCompareAsync());
         await using (var scope = _app.Factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
@@ -72,7 +80,6 @@ public sealed class ReverseQrPairingTests : IAsyncDisposable
         {
             var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
             Assert.Single(await db.Workspaces.ToListAsync(Token));
-            Assert.False(await db.Classes.AnyAsync(Token));
             Assert.False(await db.Pairings.AnyAsync(Token));
         }
         _app.AssertNotLogged(request.ComparisonCode, cookie.Value);
