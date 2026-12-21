@@ -2,6 +2,8 @@ import { createSignal, flush, Show } from "solid-js";
 import { installBackdrop } from "../ui/backdrop.ts";
 import { Icon } from "../ui/icon.tsx";
 import { BackupPanel } from "./backup-dialog.tsx";
+import { SyncPanel } from "../features/sync/sync-dialog.tsx";
+import { apiOrigin } from "../features/sync/transport/http.ts";
 import { focusNavigation } from "./navigation.ts";
 import "./data-dialog.css";
 
@@ -10,6 +12,7 @@ const headings = {
   restore: "Wczytać kopię?",
   pin: "Kod do połączenia",
   code: "Połącz urządzenia",
+  scan: "Dodaj urządzenie",
   comparing: "Czekamy na zgodę",
   review: "Połączyć urządzenie?",
   waiting: "Czekamy na dane",
@@ -55,6 +58,7 @@ function DataBody(props: { flow: DataFlow; dirty: boolean }) {
       >
         {flow.status().text}
       </p>
+      {apiOrigin && !dirty && <SyncPanel flow={flow} />}
       <BackupPanel flow={flow} dirty={dirty} />
     </div>
   );
@@ -64,7 +68,7 @@ function DataBody(props: { flow: DataFlow; dirty: boolean }) {
 export function createDataDialog(hasDraft: () => boolean) {
   const [visit, setVisit] = createSignal<DataFlow>();
   let dialog!: HTMLDialogElement, opener!: HTMLElement;
-  function reset() {
+  function reset(invitationId?: string) {
     const [page, go] = createSignal<keyof typeof headings>("home");
     const [busy, setBusy] = createSignal(false);
     const [locked, setLocked] = createSignal(false);
@@ -74,6 +78,7 @@ export function createDataDialog(hasDraft: () => boolean) {
     });
     let focusPending = false;
     const flow: DataFlow = {
+      invitationId,
       close,
       page,
       busy,
@@ -125,6 +130,19 @@ export function createDataDialog(hasDraft: () => boolean) {
   }
   return {
     open,
+    openInvitation(id: string) {
+      if (
+        !apiOrigin ||
+        hasDraft() ||
+        document.querySelector("dialog[open]") ||
+        document.body.classList.contains("board")
+      )
+        return;
+      opener = document.querySelector<HTMLElement>(".data-link")!;
+      const flow = reset(id);
+      dialog.showModal();
+      flow.go("scan");
+    },
     Dialog: () => (
       <dialog
         ref={(node) => {

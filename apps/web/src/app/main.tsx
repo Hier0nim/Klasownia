@@ -1,4 +1,5 @@
 import { createDataDialog } from "./data-dialog.tsx";
+import { invitationFromUrl } from "../features/sync/pairing/invitation.ts";
 import { Icon } from "../ui/icon.tsx";
 import { installHints } from "../ui/hints.ts";
 import { requireId } from "../ui/dom.ts";
@@ -81,10 +82,24 @@ function App() {
 
 render(() => <App />, requireId("app"));
 const ocenomat = initializeOcenomat();
+// A public pairing link must not navigate away from an unfinished lesson.
+function invitation(previous = "#/") {
+  const id = invitationFromUrl(location.href, location.href);
+  if (id) history.replaceState(history.state, "", previous || "#/");
+  return id;
+}
+const initialInvitation = invitation();
+window.addEventListener("hashchange", (event) => {
+  const id = invitation(new URL(event.oldURL).hash);
+  if (!id) return;
+  event.stopImmediatePropagation();
+  data.openInvitation(id);
+});
 const root = requireId("app");
 root.inert = true;
 void initialize(ocenomat, navigation).finally(() => {
   root.inert = false;
+  if (initialInvitation) data.openInvitation(initialInvitation);
 });
 installHints(document);
 

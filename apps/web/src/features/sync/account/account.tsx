@@ -16,6 +16,8 @@ type Run = (work: () => Promise<void>) => Promise<void>;
 /** Keep OTPs and recovery credentials in the dialog only, never in the saved workspace. */
 export function Account(props: {
   scope?: Enrollment;
+  canManage: boolean;
+  setCanManage: (allowed: boolean) => void;
   flow: DataFlow;
   clock: ReturnType<typeof createClock>;
   run: Run;
@@ -38,8 +40,10 @@ export function Account(props: {
   if (scope)
     void exclusive(scope, async () => {
       const status = await head();
-      if (status.workspaceId === scope.workspaceId && props.flow.active())
+      if (status.workspaceId === scope.workspaceId && props.flow.active()) {
+        props.setCanManage(status.cursor > 0 || status.canInitialUpload);
         setLinked(status.emailLinked);
+      }
     }).catch(() => {}); // Offline access to the local copy and logout must still work.
   return (
     <>
@@ -62,7 +66,7 @@ export function Account(props: {
                   }
                 />
               )}
-              {linked() === undefined ? null : linked() ? (
+              {linked() === undefined || !props.canManage ? null : linked() ? (
                 <div class="sync-linked" data-testid="sync-email-linked">
                   <Icon name="check" />
                   E-mail potwierdzony
@@ -80,16 +84,18 @@ export function Account(props: {
                 />
               )}
               {scope ? (
-                <DataRow
-                  icon="key"
-                  label="Pobierz plik odzyskiwania"
-                  testId="sync-key"
-                  disabled={props.flow.busy()}
-                  action={() => {
-                    props.message("");
-                    setPage("key");
-                  }}
-                />
+                props.canManage && (
+                  <DataRow
+                    icon="key"
+                    label="Pobierz plik odzyskiwania"
+                    testId="sync-key"
+                    disabled={props.flow.busy()}
+                    action={() => {
+                      props.message("");
+                      setPage("key");
+                    }}
+                  />
+                )
               ) : (
                 <>
                   <input
@@ -201,6 +207,7 @@ export function Account(props: {
       )}
       {page() === "devices" && (
         <DeviceList
+          canManage={props.canManage}
           initial={list()}
           flow={props.flow}
           checkSession={checkSession}

@@ -50,6 +50,7 @@ const route = (action: string) => `auth/pairing/${action}`;
 /** Only an open invitation or a submitted request has a polling lifetime. */
 export function Pairing(props: {
   scope?: Enrollment;
+  canManage: boolean;
   flow: DataFlow;
   clock: ReturnType<typeof createClock>;
   run: (work: () => Promise<void>) => Promise<void>;
@@ -58,7 +59,7 @@ export function Pairing(props: {
   const { flow, clock, run, scope: enrolled } = props;
   const { page, busy, active } = flow;
   const cooldown = (action: string) => clock.cooldown(route(action));
-  const [selected, setSelected] = createSignal(flow.invitationId);
+  const [qr, setQr] = createSignal("");
   const [deadline, setDeadline] = createSignal(0);
   const remaining = () => clock.remaining(deadline());
   let origin: v.InferOutput<typeof invitation> | undefined;
@@ -78,7 +79,7 @@ export function Pairing(props: {
   function finish(message: string) {
     clear();
     if (!active()) return;
-    setSelected(undefined);
+    setQr("");
     flow.go("home");
     flow.notify("sync", message);
   }
@@ -106,13 +107,25 @@ export function Pairing(props: {
     const expires = Date.parse(at);
     end = expires + ("requestId" in body ? completionGrace : 0);
     setDeadline(expires);
+    scheduleExpiry();
+    return true;
+  }
+  function scheduleExpiry() {
+    clearTimeout(expiryTimer);
     expiryTimer = window.setTimeout(
       () => {
         if (!flow.locked() && !completing) finish(expiredMessage);
       },
       Math.max(0, end - Date.now()),
     );
-    return true;
+  }
+  function review(result: v.InferOutput<typeof request>) {
+    peer = result;
+    end = Math.min(end, Date.parse(result.expiresAt));
+    if (!live()) return finish(expiredMessage);
+    setDeadline(end);
+    scheduleExpiry();
+    flow.go("review");
   }
   function live() {
     return active() && !!cancel && Date.now() < end;
@@ -127,7 +140,7 @@ export function Pairing(props: {
     )
       throw new Error("Different session");
   }
-  async function start() {
+  async function start(scanned?: string) {
     await checkOrigin();
     const result = v.parse(invitation, await (await send("start", {})).json());
     origin = result;
@@ -137,7 +150,23 @@ export function Pairing(props: {
       throw new ApiError(409, undefined, route("start"));
     }
     flow.go("pin");
+    if (scanned) return scan(scanned);
     schedule();
+  }
+  async function scan(requestId: string) {
+    if (!origin || !live() || cooldown("scan")) return;
+    clearTimeout(pollTimer);
+    try {
+      await checkOrigin();
+      const response = await send("scan", { invitationId: origin.invitationId, requestId }, live);
+      const result = v.parse(request, await response.json());
+      if (!live()) return;
+      if (result.requestId !== requestId) throw new Error("Different request");
+      review(result);
+    } catch (error) {
+      if (live()) schedule();
+      throw error;
+    }
   }
   /** A replacement may be issued only after the previous invitation is unusable. */
   async function withdraw(reissue: boolean) {
@@ -159,10 +188,15 @@ export function Pairing(props: {
       await start();
     }
   }
-  async function join(input: object) {
-    const result = v.parse(request, await (await send("join", input)).json());
+  async function join(deviceName: string, code?: string) {
+    const response =
+      code === undefined
+        ? await send("qr", { deviceName })
+        : await send("join", { code, deviceName });
+    const result = v.parse(request, await response.json());
     peer = result;
     if (!track({ requestId: result.requestId }, result.expiresAt)) return;
+    if (code === undefined) setQr(qrImage(result.requestId));
     flow.go("comparing");
     schedule();
   }
@@ -236,8 +270,7 @@ export function Pairing(props: {
     }
     const result = v.parse(request, await response.json());
     if (!live()) return;
-    peer = result;
-    flow.go("review");
+    review(result);
   }
   async function decide(accept: boolean) {
     if (!origin || !peer || !live()) return;
@@ -276,24 +309,24 @@ export function Pairing(props: {
   }
   return (
     <>
-      {(page() === "home" || page() === "devices") && (
+      {props.canManage && (page() === "home" || page() === "devices") && (
         <section class="data-group">
           {page() === "home" && <h3>Synchronizacja</h3>}
           <div class="data-rows">
             <DataRow
               icon="code"
               label="Dodaj urządzenie"
-              detail="Pokaż sześć cyfr i kod QR"
+              detail="Pokaż sześć cyfr lub zeskanuj kod QR"
               testId="sync-pair-start"
               disabled={busy()}
               cooldown={cooldown("start")}
-              action={() => run(start)}
+              action={() => run(() => start())}
             />
             {!enrolled && (
               <DataRow
                 icon="devices"
                 label="Połącz z innym urządzeniem"
-                detail="Wpisz sześć cyfr lub zeskanuj kod QR"
+                detail="Wpisz sześć cyfr lub pokaż kod QR"
                 testId="sync-add-device"
                 disabled={busy()}
                 action={() => flow.go("code")}
@@ -301,6 +334,21 @@ export function Pairing(props: {
             )}
           </div>
         </section>
+      )}
+      {page() === "scan" && (
+        <div class="sync-steps">
+          <DataSummary icon="devices" title="Dodaj urządzenie">
+            Porównaj kod na obu urządzeniach przed zatwierdzeniem połączenia.
+          </DataSummary>
+          <Button
+            variant="primary"
+            data-testid="sync-scan-request"
+            disabled={busy() || !!cooldown("start") || !!cooldown("scan")}
+            onClick={() => run(() => start(flow.invitationId))}
+          >
+            Pokaż kod do porównania
+          </Button>
+        </div>
       )}
       {page() === "code" && (
         <form
@@ -310,57 +358,23 @@ export function Pairing(props: {
             if (busy() || cooldown("join")) return;
             const data = new FormData(event.currentTarget);
             const deviceName = String(data.get("deviceName")).trim();
-            const input = selected()
-              ? { invitationId: selected(), deviceName }
-              : { code: String(data.get("code")), deviceName };
-            void run(() => join(input));
+            void run(() => join(deviceName, String(data.get("code"))));
           }}
         >
-          {selected() ? (
-            <>
-              <DataSummary icon="code" title="Zaproszenie z kodu QR">
-                Połącz tylko własne urządzenia.
-              </DataSummary>
-              <Button
-                data-testid="sync-manual"
-                variant="text"
-                disabled={busy()}
-                onClick={() => {
-                  setSelected(undefined);
-                  flow.focus();
-                }}
-              >
-                Wpisz kod ręcznie
-              </Button>
-            </>
-          ) : (
-            <>
-              <label class="sync-label">
-                Kod z drugiego urządzenia
-                <input
-                  class="kl-field sync-code-field"
-                  data-testid="sync-code"
-                  name="code"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  required
-                  disabled={busy()}
-                  pattern="[0-9]{6}"
-                  maxlength={6}
-                />
-              </label>
-              {!busy() && (
-                <Scanner
-                  select={(id) => {
-                    if (active() && !busy()) {
-                      setSelected(id);
-                      flow.focus();
-                    }
-                  }}
-                />
-              )}
-            </>
-          )}
+          <label class="sync-label">
+            Kod z drugiego urządzenia
+            <input
+              class="kl-field sync-code-field"
+              data-testid="sync-code"
+              name="code"
+              inputmode="numeric"
+              autocomplete="off"
+              required
+              disabled={busy()}
+              pattern="[0-9]{6}"
+              maxlength={6}
+            />
+          </label>
           <DeviceName initial={suggestedName()} busy={busy()} />
           {!!cooldown("join") && <Countdown seconds={cooldown("join")} />}
           <Button
@@ -371,19 +385,33 @@ export function Pairing(props: {
           >
             Poproś o połączenie
           </Button>
+          <Button
+            data-testid="sync-show-qr"
+            disabled={busy() || !!cooldown("qr")}
+            onClick={(event) => {
+              const field = event.currentTarget.form?.elements.namedItem("deviceName");
+              if (field instanceof HTMLInputElement && field.reportValidity())
+                void run(() => join(field.value.trim()));
+            }}
+          >
+            Pokaż kod QR
+          </Button>
+          {!!cooldown("qr") && <Countdown seconds={cooldown("qr")} />}
         </form>
       )}
       {page() === "pin" && (
         <>
           <div class="sync-invite">
             <PairingCode code={origin!.code} seconds={remaining()} />
-            <img
-              class="sync-qr"
-              data-testid="sync-qr"
-              alt="Kod QR do połączenia urządzeń"
-              src={qrImage(origin!.invitationId)}
+            <Scanner
+              select={(id) => {
+                if (!active() || busy() || cooldown("scan")) return false;
+                void run(() => scan(id));
+                return true;
+              }}
             />
           </div>
+          {!!cooldown("scan") && <Countdown seconds={cooldown("scan")} />}
           {!!cooldown("start") && <Countdown seconds={cooldown("start")} />}
           <Button
             data-testid="sync-reissue"
@@ -396,6 +424,14 @@ export function Pairing(props: {
       )}
       {(page() === "review" || page() === "comparing") && (
         <div class="sync-steps">
+          {page() === "comparing" && qr() && remaining() > 0 && (
+            <img
+              class="sync-qr"
+              data-testid="sync-qr"
+              alt="Kod QR do zeskanowania na pierwszym urządzeniu"
+              src={qr()}
+            />
+          )}
           {remaining() > 0 ? (
             <PairingCode reviewing code={peer!.comparisonCode} seconds={remaining()} />
           ) : (

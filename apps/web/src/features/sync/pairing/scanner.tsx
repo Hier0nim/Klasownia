@@ -46,8 +46,8 @@ async function reader() {
   return fallback();
 }
 
-/** A scan selects an invitation. Only the form submit can request access. */
-export function Scanner(props: { select: (id: string) => void }) {
+/** Scanning selects a pending device. Approval is a separate action. */
+export function Scanner(props: { select: (id: string) => boolean }) {
   let video!: HTMLVideoElement;
   let stream: MediaStream | undefined;
   let revision = 0;
@@ -88,18 +88,24 @@ export function Scanner(props: { select: (id: string) => void }) {
         const value = await detect(video);
         if (attempt !== revision) return;
         if (value) {
-          stop();
           const id = invitationFromUrl(value, location.href);
-          if (id) props.select(id);
-          else setError("To nie jest kod do połączenia urządzeń.");
-          return;
+          if (!id) {
+            stop();
+            setError("To nie jest kod do połączenia urządzeń.");
+            return;
+          }
+          // A pending poll may briefly own the dialog. Keep reading until it releases it.
+          if (props.select(id)) {
+            stop();
+            return;
+          }
         }
         await new Promise((resolve) => setTimeout(resolve, 150));
       }
     } catch {
       if (attempt !== revision) return;
       stop();
-      setError("Aparat jest niedostępny. Wpisz sześć cyfr.");
+      setError("Aparat jest niedostępny. Wpisz sześć cyfr na drugim urządzeniu.");
     }
   }
   return (
