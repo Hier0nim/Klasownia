@@ -126,12 +126,12 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
           <DataSummary icon="upload" title="Zawartość kopii">
             {backup()?.replacement
               ? `Klasy i listy: ${backup()?.replacement?.preview.groups} · Osoby: ${backup()?.replacement?.preview.people}`
-              : `Klasy: ${backup()?.workspace.classes.length}`}{" "}
-            · Zestawy: {backup()?.ocenomat.machines.length}
+              : `Klasy: ${backup()?.classes}`}{" "}
+            · Zestawy: {backup()?.sets}
           </DataSummary>
           <p>
             {backup()?.classroom
-              ? "Kopia zastąpi klasy, listy i obecność w tej przeglądarce oraz pracę w tej karcie."
+              ? "Kopia zastąpi dane w tej przeglądarce."
               : "Starszą kopię otworzysz tylko w tej karcie do odświeżenia strony. Zapisane klasy i listy pozostaną bez zmian."}
           </p>
           <Button

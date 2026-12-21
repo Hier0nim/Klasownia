@@ -19,7 +19,7 @@ import {
   membershipRef,
   nameRef,
   orderRef,
-  parseRecordValue,
+  parseRecordValueForTarget,
   profileRef,
   putValueFor,
   refKey,
@@ -130,7 +130,10 @@ class DomainValidator {
   ): StoredRecordFor<K>["value"] | undefined {
     if (!this.parsed.has(key)) {
       const raw = this.observed.get(key);
-      this.parsed.set(key, raw === undefined ? undefined : parseRecordValue(ref.kind, raw, key));
+      this.parsed.set(
+        key,
+        raw === undefined ? undefined : parseRecordValueForTarget(ref, raw, key),
+      );
     }
     return this.parsed.get(key) as StoredRecordFor<K>["value"] | undefined;
   }
@@ -256,6 +259,9 @@ class DomainValidator {
         return validateDivision(this, change as PutFor<"division">);
       case "arrangement":
         return validateArrangement(this, change as PutFor<"arrangement">);
+      case "game":
+      case "cabinet":
+        return;
       case "play":
       case "schedule":
       case "occupancy":

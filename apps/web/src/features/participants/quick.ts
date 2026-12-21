@@ -74,12 +74,11 @@ function planQuickList(
   return planNewGroup({ scope: "quick", tool }, null, displayNames, options.newId ?? defaultNewId);
 }
 
-export async function createQuickList(
-  store: ClassroomStore,
+function previewCreateQuickList(
   slot: QuickSlotSnapshot,
   displayNames: readonly string[],
   options: ParticipantCreationOptions = {},
-): Promise<GroupCreationResult> {
+) {
   if (slot.quick.value.groupId !== null || slot.group !== null) {
     throw new ValidationError(`The ${slot.tool} quick slot is occupied.`);
   }
@@ -91,14 +90,32 @@ export async function createQuickList(
     ...plan.changes,
     quickPointerChange(slot.tool, slot.quick.version, plan.groupId),
   ];
-  const commit = await store.transact({
+  return {
     fence: slot.fence,
     guards: [],
     changes,
-  });
+    newList: reviewNewList(plan.groupId, plan.members),
+  };
+}
+
+/** Plan the list and its pointer together so a tool can attach it in the same write. */
+export function previewQuickList(slot: QuickSlotSnapshot, displayNames: readonly string[]) {
+  return slot.group
+    ? previewReplaceQuickList(slot, displayNames)
+    : previewCreateQuickList(slot, displayNames);
+}
+
+export async function createQuickList(
+  store: ClassroomStore,
+  slot: QuickSlotSnapshot,
+  displayNames: readonly string[],
+  options: ParticipantCreationOptions = {},
+): Promise<GroupCreationResult> {
+  const { newList, ...plan } = previewCreateQuickList(slot, displayNames, options);
+  const commit = await store.transact(plan);
   return {
-    groupId: plan.groupId,
-    participantIds: plan.participantIds,
+    groupId: newList.groupId,
+    participantIds: newList.members.map((member) => member.participantId),
     commit,
   };
 }

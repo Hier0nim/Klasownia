@@ -31,8 +31,8 @@ export interface TombstoneRow {
   readonly revision: number;
 }
 
-/** Thin static Dexie schema map: primary key first, then explicit indexes used by scoped reads. */
-export const storageSchema = {
+/** Version 1 stores kept so existing integration databases upgrade in place. */
+export const storageSchemaV1 = {
   meta: "id",
   scopes: "groupId",
   lifecycles: "groupId",
@@ -54,6 +54,13 @@ export const storageSchema = {
   quicks: "tool",
   divisions: "groupId",
   arrangements: "arrangementId",
+} as const;
+
+/** Thin static Dexie schema map: primary key first, then explicit indexes used by scoped reads. */
+export const storageSchema = {
+  ...storageSchemaV1,
+  games: "gameId",
+  cabinets: "cabinetId",
 } as const;
 export const TIMER_ROW_ID = "workspace";
 export type TargetTableName = Exclude<
@@ -99,6 +106,8 @@ export class StorageDatabase extends Dexie {
   declare draws: Table<RowFor<"draw">, string>;
   declare divisions: Table<RowFor<"division">, string>;
   declare arrangements: Table<RowFor<"arrangement">, string>;
+  declare games: Table<RowFor<"game">, string>;
+  declare cabinets: Table<RowFor<"cabinet">, string>;
   declare plays: Table<RowFor<"play">, string>;
   declare schedules: Table<RowFor<"schedule">, string>;
   declare occupancies: Table<RowFor<"occupancy">, string>;
@@ -117,6 +126,7 @@ export class StorageDatabase extends Dexie {
       ...(options.indexedDB ? { indexedDB: options.indexedDB } : {}),
       ...(options.IDBKeyRange ? { IDBKeyRange: options.IDBKeyRange } : {}),
     });
-    this.version(1).stores(storageSchema);
+    this.version(1).stores(storageSchemaV1);
+    this.version(2).stores(storageSchema);
   }
 }

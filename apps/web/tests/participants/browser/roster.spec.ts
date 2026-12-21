@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
 import { lessonBackup, oneOffBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
+import { nativeRecords } from "../../support/browser/native-backup.ts";
 
 test("Losik and Składy share pupil IDs and attendance across reload", async ({
   workspace,
@@ -19,15 +20,14 @@ test("Losik and Składy share pupil IDs and attendance across reload", async ({
   const teams = await sklady.expectDrawnTeams(4);
   expect(teams.flat()).not.toContain("Ala");
 
-  const { workspace: saved }: ReturnType<typeof createBackup> = JSON.parse(
-    await workspace.downloadBackup(),
-  );
-  const [entry] = saved.classes;
-  const pupil = entry.students.find(({ name }) => name === "Ala");
-  expect(pupil?.id).toBeTruthy();
-  const roster = { classId: entry.id, label: entry.name, students: entry.students, excluded: [] };
-  expect(saved.sources.sklady).toEqual({ ...roster, excluded: [pupil!.id] });
-  expect(saved.sources.losik).toEqual({ ...roster, excluded: [pupil!.id] });
+  const records = nativeRecords(await workspace.downloadBackup());
+  const pupil = records("profile").find((row) => row.value.displayName === "Ala")!;
+  expect(records("session")).toHaveLength(1);
+  expect(records("session")[0].value.absentIds).toEqual([pupil.target.participantId]);
+  for (const kind of ["draw", "division"] as const) {
+    expect(records(kind)[0].target.groupId).toBe(pupil.target.groupId);
+    expect(records(kind)[0].value.status).toBe("realized");
+  }
 });
 
 test("saving a reusable class keeps the drawn lesson intact until roster refresh", async ({
@@ -41,16 +41,16 @@ test("saving a reusable class keeps the drawn lesson intact until roster refresh
   await sklady.expectRefreshAvailable();
   await sklady.expectTeamsUnchanged(before);
 
-  const backup: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
-  const lesson = backup.workspace.sources.sklady;
-  const saved = backup.workspace.classes.find((entry) => entry.name === "Klasa 8A");
-  expect(saved?.id).toBeTruthy();
-  expect(lesson?.classId).toBe(saved?.id);
-  expect(lesson?.students.map((student) => student.name)).toEqual(["Ala", "Bartek", "Celina"]);
-  expect(saved?.students.map((student) => student.name)).toEqual(["Alicja", "Bartek", "Daniel"]);
-  expect(saved?.students.map((student) => student.id)).toEqual(
-    lesson?.students.map((student) => student.id),
+  const records = nativeRecords(await workspace.downloadBackup());
+  const group = records("name").find((row) => row.value.name === "Klasa 8A")!.target.groupId;
+  const division = records("division").find((row) => row.target.groupId === group)!.value;
+  if (division.status !== "realized") throw new Error("Missing division");
+  const names = new Map(
+    records("profile").map((row) => [row.target.participantId, row.value.displayName]),
   );
+  const ids = records("order").find((row) => row.target.groupId === group)!.value.participantIds;
+  expect(ids.map((id) => names.get(id))).toEqual(["Alicja", "Bartek", "Daniel"]);
+  expect(division.teams.flatMap((team) => team.participantIds).sort()).toEqual([...ids].sort());
 
   await sklady.refreshRoster();
   await sklady.expectRefreshedStudents(["Alicja", "Daniel"]);

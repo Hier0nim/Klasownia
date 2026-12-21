@@ -1,13 +1,16 @@
+import * as v from "valibot";
 import { ValidationError } from "../storage/errors.ts";
 import { REMOVABLE_RECORD_KINDS, TOOL_OWNERS } from "../storage/types.ts";
 import type {
   ArrangementRecord,
+  CabinetRecord,
   CapturedProfile,
   DivisionMode,
   DivisionRecord,
   DivisionTeam,
   DrawRecord,
   ExpectedVersion,
+  GameRecord,
   GroupScope,
   JsonValue,
   LifecycleRecord,
@@ -35,6 +38,9 @@ import type {
   TimerSettings,
   ToolOwner,
 } from "../storage/types.ts";
+import { activityHeader, lockerSession, roster, tournament } from "../app/workspace-schema.ts";
+import { validateState } from "../features/ocenomat/model.ts";
+import { hasPlayableFixtures } from "../features/gramy/session.ts";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_NAME_LENGTH = 120;
@@ -42,15 +48,16 @@ const MAX_LIST_LENGTH = 1000;
 const MAX_COUNT = 1_000_000;
 const MAX_SCORE = 1_000_000;
 const MAX_JSON_DEPTH = 32;
+const MAX_RECORD_ID_LENGTH = 128;
 const MAX_TIMER_DURATION_MS = 24 * 60 * 60 * 1000;
 const MAX_TIMER_COUNT = 1000;
 
 export const DEFAULT_TIMER_SETTINGS: TimerSettings = Object.freeze({
   mode: "single",
-  workMs: 25 * 60 * 1000,
-  restMs: 0,
-  count: 1,
-  sound: false,
+  workMs: 5 * 60_000,
+  restMs: 60_000,
+  count: 3,
+  sound: true,
 });
 
 export function initialTimerValue(): TimerRecord {
@@ -66,7 +73,14 @@ export function initialDivisionValue(): DivisionRecord {
 }
 
 export type RefFieldName =
-  "arrangementId" | "groupId" | "participantId" | "tournamentId" | "matchId" | "tool";
+  | "arrangementId"
+  | "gameId"
+  | "cabinetId"
+  | "groupId"
+  | "participantId"
+  | "tournamentId"
+  | "matchId"
+  | "tool";
 
 const refFieldsByKind: { readonly [K in RecordKind]: readonly RefFieldName[] } = {
   scope: ["groupId"],
@@ -80,6 +94,8 @@ const refFieldsByKind: { readonly [K in RecordKind]: readonly RefFieldName[] } =
   draw: ["groupId"],
   division: ["groupId"],
   arrangement: ["arrangementId"],
+  game: ["gameId"],
+  cabinet: ["cabinetId"],
   play: ["tournamentId"],
   schedule: ["tournamentId"],
   occupancy: ["tournamentId"],
@@ -148,6 +164,14 @@ export function validateUuidField(value: unknown, label: string): string {
   return value;
 }
 
+/** Validate a non-empty UI string ID. Keys escape the ID with JSON, so punctuation is safe. */
+export function validateUiIdField(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_RECORD_ID_LENGTH) {
+    invalid(`${label} must be a non-empty string of at most ${MAX_RECORD_ID_LENGTH} characters.`);
+  }
+  return value;
+}
+
 export function validateExpectedVersion(value: unknown, label: string): ExpectedVersion {
   if (value === "absent") {
     return "absent";
@@ -176,6 +200,27 @@ export function parseName(value: unknown, label: string): string {
     }
   }
   return value;
+}
+
+function parseTeamName(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.length > MAX_NAME_LENGTH) {
+    invalid(`${label} length is out of bounds.`);
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) {
+      invalid(`${label} contains control characters.`);
+    }
+  }
+  return value;
+}
+
+function parseDivisionSetting(value: unknown, label: string): number {
+  const setting = validateNonNegativeInteger(value, label, MAX_LIST_LENGTH);
+  if (setting === 0) {
+    invalid(`${label} must be positive.`);
+  }
+  return setting;
 }
 
 export function parseToolOwner(value: unknown, label: string): ToolOwner {
@@ -329,9 +374,17 @@ export function parseDrawValue(value: unknown, label: string): DrawRecord {
   }
   expectClosedKeys(
     object,
-    ["status", "winnerId", "queue", "noRepeat", "captured", "drawnIds"],
+    ["status", "winnerId", "queue", "noRepeat", "mode", "served", "captured", "drawnIds"],
     label,
   );
+  const modeValue = object["mode"];
+  if (modeValue !== undefined && modeValue !== "single" && modeValue !== "queue") {
+    invalid(`${label}.mode must be "single" or "queue".`);
+  }
+  const served =
+    object["served"] === undefined
+      ? undefined
+      : parseUniqueUuidList(object["served"], `${label}.served`);
   const drawnIds =
     object["drawnIds"] === undefined
       ? undefined
@@ -352,6 +405,8 @@ export function parseDrawValue(value: unknown, label: string): DrawRecord {
     winnerId,
     queue: parseUniqueUuidList(object["queue"], `${label}.queue`),
     noRepeat: validateNonNegativeInteger(object["noRepeat"], `${label}.noRepeat`, MAX_COUNT),
+    ...(modeValue === undefined ? {} : { mode: modeValue as "single" | "queue" }),
+    ...(served === undefined ? {} : { served }),
     ...(captured === undefined ? {} : { captured }),
     ...(drawnIds === undefined ? {} : { drawnIds }),
   };
@@ -361,26 +416,60 @@ export function parseDivisionValue(value: unknown, label: string): DivisionRecor
   const object = expectObject(value, label);
   const status = object["status"];
   if (status === "empty") {
-    expectClosedKeys(object, ["status"], label);
-    return { status: "empty" };
+    expectClosedKeys(object, ["status", "mode", "count", "size"], label);
+    const emptyMode = object["mode"];
+    if (emptyMode !== undefined && emptyMode !== "count" && emptyMode !== "size") {
+      invalid(`${label}.mode must be "count" or "size".`);
+    }
+    const count =
+      object["count"] === undefined
+        ? undefined
+        : parseDivisionSetting(object["count"], `${label}.count`);
+    const size =
+      object["size"] === undefined
+        ? undefined
+        : parseDivisionSetting(object["size"], `${label}.size`);
+    return {
+      status: "empty",
+      ...(emptyMode === undefined ? {} : { mode: emptyMode as DivisionMode }),
+      ...(count === undefined ? {} : { count }),
+      ...(size === undefined ? {} : { size }),
+    };
   }
   if (status !== "realized") {
     invalid(`${label}.status must be "empty" or "realized".`);
   }
-  expectClosedKeys(object, ["status", "mode", "value", "teams", "pins", "captured"], label);
+  expectClosedKeys(
+    object,
+    ["status", "mode", "value", "count", "size", "teams", "pins", "captured"],
+    label,
+  );
   const mode = object["mode"];
   if (mode !== "count" && mode !== "size") {
     invalid(`${label}.mode must be "count" or "size".`);
   }
-  const setting = validateNonNegativeInteger(object["value"], `${label}.value`, MAX_LIST_LENGTH);
-  if (setting === 0) {
-    invalid(`${label}.value must be positive.`);
-  }
+  const setting = parseDivisionSetting(object["value"], `${label}.value`);
+  const count =
+    object["count"] === undefined
+      ? undefined
+      : parseDivisionSetting(object["count"], `${label}.count`);
+  const size =
+    object["size"] === undefined
+      ? undefined
+      : parseDivisionSetting(object["size"], `${label}.size`);
   const teams = parseDenseArray(object["teams"], `${label}.teams`, "teams", (item, itemLabel) => {
-    const team = readClosed(item, itemLabel, ["teamId", "participantIds"]);
+    const team = readClosed(item, itemLabel, ["teamId", "participantIds", "name", "color"]);
+    const name =
+      team["name"] === undefined ? undefined : parseTeamName(team["name"], `${itemLabel}.name`);
+    const color =
+      team["color"] === undefined
+        ? undefined
+        : validateNonNegativeInteger(team["color"], `${itemLabel}.color`, MAX_COUNT);
     return {
       teamId: validateUuidField(team["teamId"], `${itemLabel}.teamId`),
       participantIds: parseUniqueUuidList(team["participantIds"], `${itemLabel}.participantIds`),
+      ...(name === undefined ? {} : { name }),
+      ...(color === undefined ? {} : { color }),
     };
   });
   if (teams.length === 0) {
@@ -432,6 +521,8 @@ export function parseDivisionValue(value: unknown, label: string): DivisionRecor
     status: "realized",
     mode: mode as DivisionMode,
     value: setting,
+    ...(count === undefined ? {} : { count }),
+    ...(size === undefined ? {} : { size }),
     teams: teams as readonly DivisionTeam[],
     pins,
     ...(captured === undefined ? {} : { captured }),
@@ -461,6 +552,77 @@ export function parseArrangementValue(value: unknown, label: string): Arrangemen
     division,
     people,
   };
+}
+
+const gameRecordSchema = v.strictObject({
+  header: activityHeader,
+  data: tournament,
+  roster: v.optional(roster),
+  archived: v.optional(v.boolean()),
+});
+
+export function parseGameValue(value: unknown, label: string, gameId?: string): GameRecord {
+  const parsed = v.safeParse(gameRecordSchema, value);
+  if (!parsed.success) {
+    invalid(
+      `${label} is not a valid game record: ${parsed.issues[0]?.message ?? "invalid shape"}.`,
+    );
+  }
+  const game = parsed.output;
+  if (!hasPlayableFixtures(game.data)) invalid(`${label} has conflicting court assignments.`);
+  if (gameId !== undefined && game.header.id !== gameId) {
+    invalid(`${label}.header.id must match gameId.`);
+  }
+  return game;
+}
+
+export function parseCabinetValue(
+  value: unknown,
+  label: string,
+  cabinetId?: string,
+): CabinetRecord {
+  const object = readClosed(value, label, ["machine", "session"]);
+  const machineObject = readClosed(object["machine"], `${label}.machine`, [
+    "id",
+    "name",
+    "color",
+    "demo",
+    "tasks",
+    "round",
+  ]);
+  const rawDemo = machineObject["demo"];
+  if (rawDemo !== undefined && typeof rawDemo !== "boolean") {
+    invalid(`${label}.machine.demo must be a boolean.`);
+  }
+  let machineState: ReturnType<typeof validateState>;
+  try {
+    machineState = validateState({
+      activeId: typeof machineObject["id"] === "string" ? machineObject["id"] : null,
+      machines: [machineObject],
+    });
+  } catch {
+    invalid(`${label}.machine is not a valid Ocenomat set.`);
+  }
+  const machine = machineState.machines[0];
+  if (!machine) invalid(`${label}.machine is missing.`);
+  if (rawDemo === undefined) delete machine.demo;
+  if (cabinetId !== undefined && machine.id !== cabinetId) {
+    invalid(`${label}.machine.id must match cabinetId.`);
+  }
+  const sessionValue = object["session"];
+  let session: CabinetRecord["session"];
+  if (sessionValue !== undefined) {
+    const parsedSession = v.safeParse(lockerSession, sessionValue);
+    if (!parsedSession.success) {
+      invalid(
+        `${label}.session is not a valid locker session: ${parsedSession.issues[0]?.message ?? "invalid shape"}.`,
+      );
+    }
+    session = parsedSession.output;
+    if (session.roundId !== machine.round?.boxes[0]?.id)
+      invalid(`${label}.session must belong to the current locker round.`);
+  }
+  return { machine, ...(session === undefined ? {} : { session }) };
 }
 
 export function parsePlayValue(value: unknown, label: string): PlayRecord {
@@ -517,9 +679,6 @@ export function parseTimerSettingsValue(value: unknown, label: string): TimerSet
   if (typeof object["sound"] !== "boolean") {
     invalid(`${label}.sound must be a boolean.`);
   }
-  if (mode === "single" && (restMs !== 0 || count !== 1)) {
-    invalid(`${label} single mode must have no rest and one work phase.`);
-  }
   return { mode, workMs, restMs, count, sound: object["sound"] };
 }
 
@@ -557,7 +716,7 @@ export function parseTimerValue(value: unknown, label: string): TimerRecord {
   expectClosedKeys(object, ["status", "settings", "phase", "round", valueField], label);
   const settings = parseTimerSettingsValue(object["settings"], `${label}.settings`);
   const round = validateNonNegativeInteger(object["round"], `${label}.round`, MAX_TIMER_COUNT);
-  if (round === 0 || round > settings.count) {
+  if (round === 0 || round > settings.count || (settings.mode === "single" && round !== 1)) {
     invalid(`${label}.round must be between 1 and ${settings.count}.`);
   }
   const phase = validateTimerPhase(settings, object["phase"], round, `${label}.phase`);
@@ -597,6 +756,8 @@ const recordParsers = {
   draw: parseDrawValue,
   division: parseDivisionValue,
   arrangement: parseArrangementValue,
+  game: parseGameValue,
+  cabinet: parseCabinetValue,
   play: parsePlayValue,
   schedule: parseScheduleValue,
   occupancy: parseOccupancyValue,
@@ -606,6 +767,17 @@ const recordParsers = {
 
 export function parseRecordValue(kind: RecordKind, value: unknown, label: string): unknown {
   return recordParsers[kind](value, label);
+}
+
+/** Parse a value and enforce IDs that must match the record target. */
+export function parseRecordValueForTarget(
+  target: RecordRef,
+  value: unknown,
+  label: string,
+): unknown {
+  if (target.kind === "game") return parseGameValue(value, label, target.gameId);
+  if (target.kind === "cabinet") return parseCabinetValue(value, label, target.cabinetId);
+  return parseRecordValue(target.kind, value, label);
 }
 
 export function cloneJsonValue(
@@ -689,6 +861,11 @@ export const divisionRef = (groupId: string): RefOf<"division"> => ({
   kind: "division",
   groupId,
 });
+export const gameRef = (gameId: string): RefOf<"game"> => ({ kind: "game", gameId });
+export const cabinetRef = (cabinetId: string): RefOf<"cabinet"> => ({
+  kind: "cabinet",
+  cabinetId,
+});
 export const playRef = (tournamentId: string): RefOf<"play"> => ({
   kind: "play",
   tournamentId,
@@ -732,7 +909,11 @@ function checkedRef(value: unknown, label: string, ownerOnly: boolean): Record<s
   }
   const fields = refFieldsByKind[kind];
   const usedFields = ownerOnly
-    ? kind === "quick" || kind === "arrangement" || fields.length === 0
+    ? kind === "quick" ||
+      kind === "arrangement" ||
+      kind === "game" ||
+      kind === "cabinet" ||
+      fields.length === 0
       ? []
       : [fields[0]!]
     : fields;
@@ -743,7 +924,9 @@ function checkedRef(value: unknown, label: string, ownerOnly: boolean): Record<s
     result[field] =
       field === "tool"
         ? parseToolOwner(raw, `${label}.${field}`)
-        : validateUuidField(raw, `${label}.${field}`);
+        : field === "gameId" || field === "cabinetId"
+          ? validateUiIdField(raw, `${label}.${field}`)
+          : validateUuidField(raw, `${label}.${field}`);
   }
   return result;
 }
@@ -771,7 +954,7 @@ export function buildPutChange(
   value: unknown,
   label: string,
 ): RecordChange {
-  const validated = parseRecordValue(target.kind, value, label);
+  const validated = parseRecordValueForTarget(target, value, label);
   return { op: "put", target, expected, value: validated } as unknown as RecordChange;
 }
 
@@ -808,6 +991,8 @@ export function requiredReadRefs(ref: RecordRef): readonly RecordRef[] {
       return [scopeRef(ref.groupId), lifecycleRef(ref.groupId), membershipRef(ref.groupId)];
     case "quick":
     case "arrangement":
+    case "game":
+    case "cabinet":
     case "timer":
       return [];
     case "draw":

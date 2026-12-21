@@ -20,6 +20,10 @@ export class SetLibrary {
     return this.root.getByTestId("set-row").filter({ has: title });
   }
 
+  async expectSetAbsent(name: string) {
+    await expect(this.row(name)).toHaveCount(0);
+  }
+
   async expectRows(count: number) {
     await expect(this.root.getByTestId("set-row")).toHaveCount(count);
   }

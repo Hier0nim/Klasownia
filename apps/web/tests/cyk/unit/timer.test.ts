@@ -27,7 +27,10 @@ const single: TimerSettings = {
 test("a saved timer cannot rest in single mode or after the last interval", () => {
   const timer = { status: "running", phase: "work", round: 1, deadlineMs: 1000 };
   const settings = { ...single, restMs: 30_000 };
-  assert.throws(() => parseTimerValue({ ...timer, settings }, "timer"), ValidationError);
+  assert.throws(
+    () => parseTimerValue({ ...timer, phase: "rest", settings }, "timer"),
+    ValidationError,
+  );
   assert.throws(
     () =>
       parseTimerValue(

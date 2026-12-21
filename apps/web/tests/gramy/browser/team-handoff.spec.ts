@@ -3,6 +3,43 @@ import type { createBackup } from "../../../src/app/backup.ts";
 import { TeamEditor } from "./team-editor.ts";
 import { lessonBackup, gameBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
+import { nativeRecords } from "../../support/browser/native-backup.ts";
+
+test("repeated handoffs preserve team IDs and replace one draft after confirmation", async ({
+  sklady,
+  gramy,
+  workspace,
+  page,
+}) => {
+  await sklady.open();
+  await sklady.draw();
+  const first = await sklady.expectDrawnTeams(4);
+  await sklady.sendToGramy();
+  await gramy.expectDraftTeams(first);
+  const before = nativeRecords(await workspace.downloadBackup())("game")[0];
+  await sklady.open();
+  await sklady.draw();
+  const second = await sklady.expectDrawnTeams(4);
+  await sklady.sendToGramy();
+  await page.getByRole("button", { name: "Zastąp drużyny" }).click();
+  await gramy.expectDraftTeams(second);
+  await workspace.reload();
+  await gramy.expectDraftTeams(second);
+  const records = nativeRecords(await workspace.downloadBackup());
+  expect(records("game").map((row) => row.target)).toEqual([before.target]);
+  const game = records("game")[0].value.data;
+  const division = records("division")[0].value;
+  if (division.status !== "realized") throw new Error("Missing division");
+  expect(
+    game.teams.map(({ teamId, members }) => ({
+      teamId,
+      participantIds: members.map((person) => person.id),
+    })),
+  ).toEqual(division.teams.map(({ teamId, participantIds }) => ({ teamId, participantIds })));
+  const ids = game.teams.map((team) => team.teamId);
+  expect(ids.every(Boolean)).toBe(true);
+  expect(new Set(ids).size).toBe(4);
+});
 
 test("sends a drawn division from Składy to a new Gramy draft", async ({
   workspace,

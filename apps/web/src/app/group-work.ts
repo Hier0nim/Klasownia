@@ -1,0 +1,122 @@
+import { updateAttendance } from "../features/losik/turns.ts";
+import { updateDivisionAttendance } from "../features/teams/division-model.ts";
+import type { DivisionRecord, DrawRecord, GroupSnapshot, TeamSnapshot } from "../storage/types.ts";
+import { sessionRoster } from "./participant-store.ts";
+import type { Division, Picker, Student } from "./workspace-schema.ts";
+
+function present(group: GroupSnapshot) {
+  const { students, excluded } = sessionRoster(group);
+  const absent = new Set(excluded);
+  return students.filter((person) => !absent.has(person.id));
+}
+
+export function encodeDraw(picker: Picker): DrawRecord {
+  const { mode, current, drawn, queue, served } = picker;
+  if (mode === "single" && !current && !queue.length && !served.length && !drawn.length)
+    return { status: "empty" };
+  return {
+    status: "realized",
+    mode,
+    winnerId: current || null,
+    queue: [...queue],
+    served: [...served],
+    drawnIds: [...drawn],
+    noRepeat: drawn.length,
+  };
+}
+
+export function decodeDraw(group: GroupSnapshot): Picker {
+  const row = group.draw.value;
+  if (row.status === "empty")
+    return { mode: "single", drawn: [], served: [], queue: [], current: "" };
+  const picker: Picker = {
+    mode: row.mode ?? "single",
+    current: row.winnerId ?? "",
+    drawn: [...(row.drawnIds ?? [])],
+    queue: [...row.queue],
+    served: [...(row.served ?? [])],
+  };
+  updateAttendance(picker, present(group));
+  return picker;
+}
+
+export function encodeDivision(division: Division, group?: GroupSnapshot): DivisionRecord {
+  const { mode, count, size } = division;
+  if (!division.teams.length) return { status: "empty", mode, count, size };
+  const previous = group?.division.value;
+  const old = previous?.status === "realized" ? previous.teams : [];
+  const teams = division.teams.map(({ teamId, members, name, color }, i) => ({
+    teamId: teamId ?? old[i]?.teamId ?? crypto.randomUUID(),
+    name,
+    ...(color !== undefined && { color }),
+    participantIds: members.map((person) => person.id),
+  }));
+  const assigned = new Set(teams.flatMap((team) => team.participantIds));
+  const captured =
+    previous?.status === "realized"
+      ? previous.captured?.filter((person) => assigned.has(person.participantId))
+      : undefined;
+  // The next draw's settings can change without reshuffling the displayed teams.
+  const value =
+    mode === "count"
+      ? teams.length
+      : Math.max(size, ...teams.map((team) => team.participantIds.length));
+  return {
+    status: "realized",
+    mode,
+    count,
+    size,
+    value,
+    teams,
+    pins: division.locked.filter((id) => assigned.has(id) && (!group || group.profiles.has(id))),
+    ...(captured?.length && { captured }),
+  };
+}
+
+function restoreDivision(row: DivisionRecord, people: Student[]): Division {
+  const students = new Map(people.map((person) => [person.id, person]));
+  if (row.status === "realized")
+    for (const person of row.captured ?? [])
+      students.set(person.participantId, {
+        id: person.participantId,
+        name: person.displayName,
+        label: person.label,
+        ...(person.guest && { temporary: true }),
+      });
+  return {
+    mode: row.mode ?? "count",
+    count: row.count ?? (row.status === "realized" && row.mode === "count" ? row.value : 4),
+    size: row.size ?? (row.status === "realized" && row.mode === "size" ? row.value : 2),
+    teams:
+      row.status === "empty"
+        ? []
+        : row.teams.map((team, index) => ({
+            teamId: team.teamId,
+            name: team.name ?? `Drużyna ${index + 1}`,
+            color: team.color ?? index,
+            members: team.participantIds.map((id) => students.get(id)!),
+          })),
+    locked: row.status === "realized" ? [...row.pins] : [],
+  };
+}
+
+export function decodeDivision(group: GroupSnapshot) {
+  const division = restoreDivision(group.division.value, sessionRoster(group).students);
+  const retained = division.teams.flatMap((team) =>
+    team.members.filter((person) => !group.profiles.has(person.id) && !person.temporary),
+  );
+  updateDivisionAttendance(division, [...present(group), ...retained]);
+  return division;
+}
+
+export function decodeCopy({ division, people }: TeamSnapshot) {
+  return restoreDivision(
+    division,
+    people.map(({ participantId, displayName, label, guest }) => ({
+      id: participantId,
+      name: displayName,
+      label,
+      ...(guest && { temporary: true }),
+    })),
+  );
+}

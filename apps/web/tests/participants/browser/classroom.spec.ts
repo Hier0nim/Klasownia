@@ -77,7 +77,8 @@ test("a concurrent quick replacement can be reviewed and retried without retypin
   await draft.expectClosed();
   await losik.expectPresentStudents(["Ewa", "Maja"]);
   const copy = JSON.parse(await workspace.downloadBackup());
-  expect(JSON.stringify(copy.workspace.activities)).not.toContain("Szybka lista");
+  expect(copy).not.toHaveProperty("workspace");
+  expect(JSON.stringify(copy.classroom)).not.toContain("Szybka lista");
 });
 
 test("a cleared selection stays empty in this tab", async ({ page, losik, workspace }) => {

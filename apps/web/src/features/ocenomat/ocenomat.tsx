@@ -1,5 +1,5 @@
 import { createMemo, createSignal, flush, For } from "solid-js";
-import { Button, DialogFrame, Options } from "../../ui/controls.tsx";
+import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
 import { focusNavigation, navigationLayout, type ToolNavigation } from "../../app/navigation.ts";
 import { Illustration } from "../../ui/art.tsx";
 import { Icon } from "../../ui/icon.tsx";
@@ -28,6 +28,7 @@ import type { CabinetSet, CabinetState } from "./types.ts";
 type View = "library" | "editor" | "lesson";
 type DialogId = "sets-dialog" | "reveal-dialog" | "confirm-dialog";
 const newLockerRound = "Nowa runda skrytek";
+const conflictMessage = "Ten zestaw zmienił się w innej karcie. Wczytaj nowszy zapis.";
 type ElementFor<Id extends string> = Id extends DialogId
   ? HTMLDialogElement
   : Id extends "add-task" | "bulk-open"
@@ -40,6 +41,8 @@ type ElementFor<Id extends string> = Id extends DialogId
           ? HTMLFormElement
           : HTMLElement;
 const [state, setState] = createSignal<CabinetState>(initialState());
+let saveCabinet: ((id: string, machine?: CabinetSet) => Promise<void> | undefined) | undefined;
+let saving = false;
 const selectionKey = "klasownia-ocenomat-set";
 const [selectedId, setSelectedId] = createSignal(initialSelection());
 const [view, setView] = createSignal<View>("library");
@@ -50,6 +53,7 @@ let draftBaseline = "";
 const [color, setColor] = createSignal(0);
 const [tasks, setTasks] = createSignal<CabinetSet["tasks"]>([]);
 const [editor, setEditor] = createSignal({ creating: true, fromLesson: false });
+const [editorProblem, setEditorProblem] = createSignal<"conflict" | null>(null);
 const [confirmation, setConfirmation] = createSignal({
   title: "",
   description: "",
@@ -111,21 +115,39 @@ function selectSet(id: string | null) {
     /* The selection still works until the page is reloaded. */
   }
 }
-function updateSet(set: CabinetSet) {
+/** Keep the current round and editor intact until the write succeeds. */
+async function persistChange(id: string, next: CabinetState) {
+  if (saving) return false;
+  saving = true;
+  try {
+    await saveCabinet?.(
+      id,
+      next.machines.find((machine) => machine.id === id),
+    );
+    setState(next);
+    flush();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    saving = false;
+  }
+}
+async function updateSet(set: CabinetSet) {
   const { machines, activeId } = state();
-  const existing = machines.some((item) => item.id === set.id);
-  setState({
+  const previous = machines.find((item) => item.id === set.id);
+  return persistChange(set.id, {
     activeId: activeId ?? set.id,
-    machines: existing
+    machines: previous
       ? machines.map((item) => (item.id === set.id ? set : item))
       : [...machines, set],
   });
-  flush();
 }
 
 function showError(text: string) {
-  el("app-error").textContent = text;
-  el("app-error").hidden = false;
+  const banner = el("app-error");
+  banner.textContent = text;
+  banner.hidden = !text;
 }
 /** Show brief feedback with an optional undo action for row deletion. */
 function toast(text: string, undo: (() => void) | null = null) {
@@ -227,6 +249,7 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
   const existing = id ? state().machines.find((m) => m.id === id) : null;
   if (id && !existing) return;
   dismissTaskUndo();
+  setEditorProblem(null);
   originalSet = existing ? structuredClone(existing) : undefined;
   setEditor({ creating: !id, fromLesson });
   draft = existing
@@ -268,7 +291,24 @@ function clearDraft() {
   dismissTaskUndo();
   draft = null;
   originalSet = undefined;
+  setEditorProblem(null);
   setTasks([]);
+}
+
+/** Replace a clean editor draft with the latest committed machine. */
+function adoptEditorMachine(machine: CabinetSet) {
+  if (!draft) return;
+  draft = structuredClone(machine);
+  draftBaseline = editableSnapshot(draft);
+  el("edit-name").value = draft.name;
+  el("edit-name").setCustomValidity("");
+  el("bulk-panel").hidden = true;
+  el("bulk-open").setAttribute("aria-expanded", "false");
+  el("bulk-links").value = "";
+  clearBulkError();
+  setColor(draft.color);
+  renderTasks();
+  updateDraftStatus();
 }
 
 /** Mount the draft form and keep row edits beside their controls. */
@@ -421,11 +461,26 @@ function Editor(props: { navigation: ToolNavigation }) {
           </Button>
         </div>
         <footer class="save-bar">
+          <FormMessage id="editor-save-warning" message={editorProblem() ? conflictMessage : ""} />
           <span id="draft-status" aria-live="polite">
             Bez zmian
           </span>
           <div class="save-bar-actions">
-            <Button type="submit" variant="primary" id="save-machine" data-testid="set-save">
+            <Button
+              hidden={!editorProblem()}
+              data-testid={editorProblem() ? "set-reload-conflict" : "set-reload"}
+              onClick={loadEditor}
+            >
+              Wczytaj nowszy zapis
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              id="save-machine"
+              data-testid="set-save"
+              disabled={!!editorProblem()}
+              aria-describedby={editorProblem() ? "editor-save-warning" : undefined}
+            >
               {editor().creating ? "Utwórz zestaw" : "Zapisz zmiany"}
             </Button>
           </div>
@@ -913,6 +968,7 @@ function validatedDraftTasks() {
 /** Ask before saving task changes that reset opened lockers. */
 async function saveEditor(event: SubmitEvent) {
   event.preventDefault();
+  if (editorProblem()) return;
   const name = el("edit-name").value.trim();
   if (!name) {
     el("edit-name").setCustomValidity("Wpisz nazwę zestawu.");
@@ -934,6 +990,7 @@ async function saveEditor(event: SubmitEvent) {
     ))
   )
     return;
+  if (editorProblem()) return;
   const saved = {
     ...editorDraft(),
     name,
@@ -943,12 +1000,39 @@ async function saveEditor(event: SubmitEvent) {
   };
   if (saved.tasks.length && !saved.round) saved.round = makeRound(saved);
   const { creating } = editor();
-  updateSet(saved);
+  if (!(await updateSet(saved))) return;
   selectSet(saved.id);
   flush();
   clearDraft();
   enterTool();
   toast(creating ? "Utworzono zestaw." : "Zapisano zmiany.");
+}
+
+/** Replace the draft on request and continue editing the same set. */
+async function loadEditor() {
+  if (!editorProblem()) return;
+  const { creating, fromLesson } = editor();
+  const id = editorDraft().id;
+  if (
+    isDirty() &&
+    !(await askConfirm(
+      "Wczytać nowszy zapis?",
+      "Niezapisane zmiany w tym zestawie przepadną.",
+      "Odrzuć zmiany i wczytaj",
+      true,
+      "Wróć do zmian",
+    ))
+  )
+    return;
+  setEditorProblem(null);
+  const machine = state().machines.find((item) => item.id === id);
+  if (creating || machine) {
+    openEditor(creating ? null : id, fromLesson);
+  } else {
+    clearDraft();
+    showView("library", "library-title");
+    toast("Tego zestawu nie ma w nowszym zapisie.");
+  }
 }
 
 /** Leave the editor only after the teacher approves discarding the draft. */
@@ -993,6 +1077,7 @@ function settleConfirm(accepted: boolean) {
 }
 /** Remove a saved set after confirmation; the last set may also be removed. */
 async function deleteMachine() {
+  if (editorProblem()) return;
   const { id, name } = editorDraft();
   if (
     !(await askConfirm(
@@ -1003,12 +1088,13 @@ async function deleteMachine() {
     ))
   )
     return;
-  const machines = state().machines.filter((item) => item.id !== id);
-  const activeId = state().activeId === id ? (machines[0]?.id ?? null) : state().activeId;
-  setState({ machines, activeId });
+  if (editorProblem()) return;
+  const before = state();
+  const machines = before.machines.filter((item) => item.id !== id);
+  const activeId = before.activeId === id ? (machines[0]?.id ?? null) : before.activeId;
+  if (!(await persistChange(id, { machines, activeId }))) return;
   if (selectedId() === id) selectSet(null);
   lockerTurnPicker.remove(id);
-  flush();
   clearDraft();
   showView("library", "library-title");
   toast("Usunięto zestaw.");
@@ -1022,7 +1108,7 @@ async function openLesson(id: string) {
     return;
   }
   if (!selected.round) {
-    updateSet({ ...selected, round: makeRound(selected) });
+    if (!(await updateSet({ ...selected, round: makeRound(selected) }))) return;
   }
   selectSet(id);
   flush();
@@ -1049,35 +1135,40 @@ async function openBox(id: string, opener: HTMLButtonElement) {
     return;
   }
   const number = m.round.boxes.indexOf(box) + 1;
-  if (!box.opened) {
-    const round = {
-      ...m.round,
-      boxes: m.round.boxes.map((item) => (item.id === id ? { ...item, opened: true } : item)),
-    };
-    updateSet({ ...m, round });
-  }
+  const firstOpening = !box.opened;
   opening = true;
-  if (!box.opened && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    opener.classList.add("opening");
-    await Promise.allSettled(
-      opener.getAnimations({ subtree: true }).map((animation) => animation.finished),
-    );
+  try {
+    if (firstOpening) {
+      const round = {
+        ...m.round,
+        boxes: m.round.boxes.map((item) => (item.id === id ? { ...item, opened: true } : item)),
+      };
+      if (!(await updateSet({ ...m, round }))) return;
+    }
+    if (firstOpening && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      opener.classList.add("opening");
+      await Promise.allSettled(
+        opener.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+      opener.classList.remove("opening");
+    }
+    if (view() !== "lesson" || active()?.id !== m.id) {
+      return;
+    }
+    setRevealed({
+      number,
+      title: task.title,
+      url: task.url,
+      qr: qr.createSvgTag({ cellSize: 7, margin: 28, scalable: true }),
+    });
+    flush();
+    showDialog("reveal-dialog");
+    dialogOpeners.set("reveal-dialog", opener);
+    el("reveal-done").focus();
+  } finally {
+    opening = false;
     opener.classList.remove("opening");
   }
-  opening = false;
-  if (view() !== "lesson" || active()?.id !== m.id) {
-    return;
-  }
-  setRevealed({
-    number,
-    title: task.title,
-    url: task.url,
-    qr: qr.createSvgTag({ cellSize: 7, margin: 28, scalable: true }),
-  });
-  flush();
-  showDialog("reveal-dialog");
-  dialogOpeners.set("reveal-dialog", opener);
-  el("reveal-done").focus();
 }
 /** Hide the contextual lesson options. */
 function closeMenu() {
@@ -1097,10 +1188,53 @@ async function resetRound() {
   const m = active();
   if (!m) return;
   const round = makeRound(m, (m.round?.number || 0) + 1);
-  updateSet({ ...m, round });
+  if (!(await updateSet({ ...m, round }))) return;
   syncLockerTurns();
   el("lesson-title").focus();
 }
+/** Apply a committed snapshot without echoing changes or replacing a dirty editor draft. */
+function refresh(next: CabinetState) {
+  const machines = structuredClone(next.machines);
+  const activeId = machines.some(({ id }) => id === next.activeId)
+    ? next.activeId
+    : (machines[0]?.id ?? null);
+  const editing = view() === "editor" && draft ? draft : null;
+  const dirty = editing ? isDirty() : false;
+  const creating = editing ? editor().creating : false;
+  const committed = editing ? machines.find(({ id }) => id === editing.id) : undefined;
+  setState({ activeId, machines });
+  if (editing) {
+    if (creating) {
+      /* Keep a new set draft until the teacher saves it. */
+    } else if (!committed) {
+      if (dirty) setEditorProblem("conflict");
+      else {
+        clearDraft();
+        showView("library", "library-title");
+        toast("Tego zestawu nie ma w nowszym zapisie.");
+      }
+    } else {
+      const changedEditable =
+        !!originalSet && editableSnapshot(originalSet) !== editableSnapshot(committed);
+      const changedMachine =
+        !originalSet || JSON.stringify(originalSet) !== JSON.stringify(committed);
+      originalSet = structuredClone(committed);
+      if (dirty) {
+        if (changedEditable) setEditorProblem("conflict");
+      } else {
+        setEditorProblem(null);
+        if (changedMachine) adoptEditorMachine(committed);
+      }
+    }
+  }
+  if (!machines.some(({ id }) => id === selectedId())) selectSet(activeId);
+  flush();
+  if (view() === "lesson" && !el("ocenomat-view").hidden) {
+    if (active()?.round) syncLockerTurns();
+    else enterTool();
+  }
+}
+
 /** Connect the mounted view to browser-level dialog and navigation events. */
 export function initialize() {
   installBackdrop(el("sets-dialog"), () => el("sets-dialog").close());
@@ -1151,13 +1285,20 @@ export function initialize() {
     canLeave,
     leave: leaveOcenomat,
     cabinets: state,
+    active,
+    saving: () => saving,
     isDirty,
+    onChange(save: NonNullable<typeof saveCabinet>) {
+      saveCabinet = save;
+    },
+    refresh,
+    showError,
     publish(next: CabinetState, visible: boolean) {
       clearDraft();
       setState(next);
       if (!next.machines.some(({ id }) => id === selectedId())) selectSet(next.activeId);
       flush();
-      el("app-error").hidden = true;
+      showError("");
       if (visible) enterTool();
     },
   };

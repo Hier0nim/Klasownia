@@ -11,6 +11,7 @@ import {
   nameQuickGroup,
   orderedParticipants,
   type GroupSnapshot,
+  type QuickSlotSnapshot,
 } from "../features/participants/index.ts";
 import { For, Show, createSignal, flush } from "solid-js";
 import { GuardConflictError } from "../storage/index.ts";
@@ -59,6 +60,7 @@ interface ParticipantUI {
   ): void;
   applySource(tool: ActivityTool, entry: RosterEntry, draft: Workspace): void;
   setSource(tool: ActivityTool, entry: RosterEntry): void;
+  attachGameList(slot: QuickSlotSnapshot, students: Student[]): Promise<void>;
   publishGroups(removed?: string): void;
   replaceClasses(entries: SavedClass[]): void;
   announce(message: string): void;
@@ -252,6 +254,7 @@ export function participantDialogs(ui: ParticipantUI) {
     if (tool === "gramy" && (!db || state.game.stage !== "setup" || state.game.teams.length))
       return;
     const original = state.sources[tool];
+    const game = state.game;
     const linked = db?.groups.get(original?.classId ?? "");
     const group = linked?.lifecycle.value.state === "active" ? linked : undefined;
     const list = editing ? state.sources[tool] : undefined;
@@ -315,6 +318,13 @@ export function participantDialogs(ui: ParticipantUI) {
         if (!students.length) return "Wpisz co najmniej jedno imię.";
         if (db && activeSlot) {
           try {
+            if (tool === "gramy") {
+              if (game !== state.game || db !== ui.local())
+                return "Turniej się zmienił. Otwórz listę ponownie.";
+              await ui.attachGameList(activeSlot, students);
+              render();
+              return "";
+            }
             const saved = await db.saveQuick(activeSlot, students);
             const current = state.sources[tool];
             const replaced = !current && linked?.scope.value.scope === "quick";
@@ -323,10 +333,7 @@ export function participantDialogs(ui: ParticipantUI) {
               (replaced || original?.classId === current?.classId) &&
               ui.page() === tool
             ) {
-              if (tool === "gramy") {
-                state.sources.gramy = sessionRoster(saved);
-                render();
-              } else ui.setSource(tool, directoryEntry(saved));
+              ui.setSource(tool, directoryEntry(saved));
             }
             return "";
           } catch (error) {

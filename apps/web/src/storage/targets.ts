@@ -19,6 +19,8 @@ const tableNames: { readonly [K in RecordKind]: TargetTableName } = {
   draw: "draws",
   division: "divisions",
   arrangement: "arrangements",
+  game: "games",
+  cabinet: "cabinets",
   play: "plays",
   schedule: "schedules",
   occupancy: "occupancies",
@@ -59,7 +61,8 @@ export async function findRows(
   db: StorageDatabase,
   scope: ScopedRef,
 ): Promise<readonly LooseRow[]> {
-  if (scope.kind === "arrangement") return targetTable(db, "arrangement").toArray();
+  if (scope.kind === "arrangement" || scope.kind === "game" || scope.kind === "cabinet")
+    return targetTable(db, scope.kind).toArray();
   if (scope.kind === "quick") {
     const rows = await targetTable(db, "quick").toArray();
     return rows.sort((left, right) => String(left["tool"]).localeCompare(String(right["tool"])));

@@ -14,7 +14,9 @@ export { openClassroomStore } from "./store.ts";
 export { GROUP_RECORD_KINDS, TOOL_OWNERS, type ToolOwner } from "./types.ts";
 export {
   DEFAULT_TIMER_SETTINGS,
+  cabinetRef,
   divisionRef,
+  gameRef,
   initialDivisionValue,
   initialQuickValue,
   initialTimerValue,
@@ -25,6 +27,8 @@ export {
   type ActionObservation,
   type BackupPreview,
   type ArrangementRecord,
+  type CabinetRecord,
+  type GameRecord,
   type TeamSnapshot,
   type CapturedProfile,
   type ClassroomStore,

@@ -32,6 +32,9 @@ export function nextPhase(
   phase: TimerPhase,
   round: number,
 ): { readonly phase: TimerPhase; readonly round: number } | null {
+  if (settings.mode === "single") {
+    return null;
+  }
   if (phase === "work") {
     if (round >= settings.count) {
       return null;

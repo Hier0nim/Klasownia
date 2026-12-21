@@ -1,3 +1,6 @@
+import type { ActivityHeader, LockerSession, Roster, Tournament } from "../app/workspace-schema.ts";
+import type { CabinetSet } from "../features/ocenomat/types.ts";
+
 /** JSON-safe local recovery data stored beside records in the same transaction. */
 export type JsonValue =
   null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
@@ -68,6 +71,10 @@ export type DrawRecord =
       readonly winnerId: string | null;
       readonly queue: readonly string[];
       readonly noRepeat: number;
+      /** Saved picker mode. Older records omit it and default to single. */
+      readonly mode?: "single" | "queue";
+      /** Completed queue turns in order. Older records omit it. */
+      readonly served?: readonly string[];
       /** Current round only. Absence does not reset a pupil's turn. */
       readonly drawnIds?: readonly string[];
       /** Optional capture for removed participants referenced by this outcome; omit when empty. */
@@ -78,17 +85,30 @@ export type DrawRecord =
 export interface DivisionTeam {
   readonly teamId: string;
   readonly participantIds: readonly string[];
+  /** Saved team display name from Składy; defaults to "Drużyna N" when absent. */
+  readonly name?: string;
+  /** Saved paint index; absent uses the team's position. */
+  readonly color?: number;
 }
 
 export type DivisionMode = "count" | "size";
 
 export type DivisionRecord =
-  | { readonly status: "empty" }
+  | {
+      readonly status: "empty";
+      /** Saved UI settings when they differ from defaults; older records omit them. */
+      readonly mode?: DivisionMode;
+      readonly count?: number;
+      readonly size?: number;
+    }
   | {
       readonly status: "realized";
       /** Count stores the number of teams; size stores the maximum members per team. */
       readonly mode: DivisionMode;
       readonly value: number;
+      /** Both Składy settings; older records omit the inactive setting. */
+      readonly count?: number;
+      readonly size?: number;
       readonly teams: readonly DivisionTeam[];
       /** Participants kept in their current team during shuffles and refreshes. */
       readonly pins: readonly string[];
@@ -105,6 +125,20 @@ export interface TeamSnapshot {
 
 export interface ArrangementRecord extends TeamSnapshot {
   readonly name: string;
+}
+
+/** Saved Gramy lesson. The header ID must match the record target's gameId. */
+export interface GameRecord {
+  readonly header: ActivityHeader;
+  readonly data: Tournament;
+  readonly roster?: Roster;
+  readonly archived?: boolean;
+}
+
+/** Saved Ocenomat locker set. The machine ID must match the record target's cabinetId. */
+export interface CabinetRecord {
+  readonly machine: CabinetSet;
+  readonly session?: LockerSession;
 }
 
 export type PlayState = "open" | "started" | "completed";
@@ -130,7 +164,7 @@ export type TimerMode = "single" | "interval";
 export type TimerPhase = "work" | "rest";
 export type TimerStatus = "stopped" | "running" | "paused" | "finished";
 
-/** Timer configuration. Durations are milliseconds; single mode has one work phase and no rest. */
+/** Durations are milliseconds. Single mode retains the interval settings without playing them. */
 export interface TimerSettings {
   readonly mode: TimerMode;
   readonly workMs: number;
@@ -176,6 +210,8 @@ export type RecordRef =
   | { readonly kind: "profile"; readonly groupId: string; readonly participantId: string }
   | { readonly kind: "quick"; readonly tool: ToolOwner }
   | { readonly kind: "arrangement"; readonly arrangementId: string }
+  | { readonly kind: "game"; readonly gameId: string }
+  | { readonly kind: "cabinet"; readonly cabinetId: string }
   | { readonly kind: "play"; readonly tournamentId: string }
   | { readonly kind: "schedule"; readonly tournamentId: string }
   | { readonly kind: "occupancy"; readonly tournamentId: string }
@@ -189,6 +225,8 @@ export const REMOVABLE_RECORD_KINDS = [
   ...GROUP_RECORD_KINDS,
   "profile",
   "arrangement",
+  "game",
+  "cabinet",
 ] as const satisfies readonly RecordKind[];
 
 export type RemovableRecordKind = (typeof REMOVABLE_RECORD_KINDS)[number];
@@ -197,7 +235,7 @@ export type RefOf<K extends RecordKind> = Extract<RecordRef, { readonly kind: K 
 
 export type ScopedRefOf<K extends RecordKind> = K extends "timer"
   ? { readonly kind: "timer" }
-  : K extends "quick" | "arrangement"
+  : K extends "quick" | "arrangement" | "game" | "cabinet"
     ? { readonly kind: K }
     : K extends "play" | "schedule" | "occupancy" | "score"
       ? { readonly kind: K; readonly tournamentId: string }
@@ -219,6 +257,8 @@ interface RecordValues {
   readonly draw: DrawRecord;
   readonly division: DivisionRecord;
   readonly arrangement: ArrangementRecord;
+  readonly game: GameRecord;
+  readonly cabinet: CabinetRecord;
   readonly play: PlayRecord;
   readonly schedule: ScheduleRecord;
   readonly occupancy: OccupancyRecord;
@@ -481,6 +521,7 @@ export interface ClassroomStore {
 }
 
 export interface BackupPreview {
+  readonly cabinets: number;
   readonly classIds: readonly string[];
   readonly arrangements: number;
   readonly groups: number;

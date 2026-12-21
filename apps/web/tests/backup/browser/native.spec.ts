@@ -1,5 +1,54 @@
 import { expect } from "@playwright/test";
 import { test } from "./backup-test.ts";
+import { CykPage } from "../../cyk/browser/cyk-page.ts";
+
+test("one native file restores all five tools after replacing their records", async ({
+  workspace,
+  losik,
+  sklady,
+  gramy,
+  ocenomat,
+  page,
+}) => {
+  const cyk = new CykPage(page);
+  await cyk.open();
+  const empty = await workspace.downloadBackup();
+  await cyk.startPreset(60);
+  await cyk.expectReading("00:59");
+  await cyk.pause();
+  await cyk.expectPaused();
+  await losik.open();
+  const winner = await losik.draw();
+  await losik.expectWinner(winner!);
+  await sklady.open();
+  await sklady.draw();
+  const teams = await sklady.expectDrawnTeams(4);
+  await gramy.open();
+  await gramy.quickMatch("keyboard");
+  await gramy.startGame();
+  await page.getByTestId("court-add-point").first().click();
+  await gramy.expectScores(1, 0);
+  await ocenomat.open();
+  const locker = await ocenomat.revealDoor(1);
+  await locker.close();
+  const copy = await workspace.downloadBackup();
+  await workspace.restoreBackup(empty);
+  await losik.open();
+  await losik.expectNoWinner();
+  await workspace.enableDarkTheme();
+  await workspace.restoreBackup(copy);
+  await workspace.reload();
+  await workspace.expectTheme("dark");
+  await losik.expectWinner(winner!);
+  await sklady.open();
+  await sklady.expectSavedDraw(teams);
+  await gramy.open();
+  await gramy.expectScores(1, 0);
+  await cyk.open();
+  await cyk.expectPaused();
+  await ocenomat.open();
+  await expect(page.getByTestId("locker-opened")).toHaveCount(1);
+});
 
 test("a failed directory read after replacement preserves the restored draw through reload", async ({
   page,
@@ -29,7 +78,10 @@ test("a failed directory read after replacement preserves the restored draw thro
 test("an inconsistent directory is rejected before replacement", async ({ workspace, classes }) => {
   await classes.open();
   const copy = JSON.parse(await workspace.downloadBackup());
-  copy.workspace.classes = [];
+  expect(Object.keys(copy).sort()).toEqual(["classroom", "format", "savedAt", "version"]);
+  copy.classroom.records = copy.classroom.records.filter(
+    (row: { target: { kind: string } }) => row.target.kind !== "scope",
+  );
   const dialog = await workspace.openDataByKeyboard();
   await dialog.chooseFile(JSON.stringify(copy));
   await dialog.expectFileRejected();

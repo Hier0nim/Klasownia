@@ -7,6 +7,22 @@ import { updateAttendance } from "../losik/turns.ts";
 
 type Source = { label?: string; students: Student[]; option?: string; refreshOf?: string };
 
+/** The first locker identifies the round. Keep the roster and mode across rounds. */
+export function turnsForRound(previous: LockerSession | undefined, roundId: string): LockerSession {
+  if (previous?.roundId === roundId) return previous;
+  return {
+    rosterKey: "",
+    students: [],
+    mode: "single",
+    ...previous,
+    roundId,
+    drawn: [],
+    queue: [],
+    served: [],
+    current: "",
+  };
+}
+
 /** Without a full snapshot, the selected subset already includes present guests. */
 function savedRoster(session: LockerSession) {
   if (session.roster) return session.roster;

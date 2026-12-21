@@ -17,6 +17,7 @@ import {
   scheduleRef,
   scoreRef,
   parsePlayValue,
+  parseRecordValueForTarget,
   parseScheduleValue,
   parseOccupancyValue,
   parseScoreValue,
@@ -64,6 +65,8 @@ export function reviewBackup(input: unknown) {
   const classIds: string[] = [];
   const tournaments: string[] = [];
   const arrangements: RecordRef[] = [];
+  const games: RecordRef[] = [];
+  const cabinets: RecordRef[] = [];
   for (const item of file.records) {
     const row = expectObject(item, "record");
     expectClosedKeys(row, ["target", "value"], "record");
@@ -79,6 +82,14 @@ export function reviewBackup(input: unknown) {
     if (target.kind === "arrangement") {
       requireValid(file.version === 2);
       arrangements.push(target);
+    }
+    if (target.kind === "game") {
+      requireValid(file.version === 2);
+      games.push(target);
+    }
+    if (target.kind === "cabinet") {
+      requireValid(file.version === 2);
+      cabinets.push(target);
     }
   }
 
@@ -196,6 +207,12 @@ export function reviewBackup(input: unknown) {
     const matches = validateTournamentLayout(id, matchIds, slotIndices);
     for (const match of matches) take(scoreRef(id, match), parseScoreValue);
   }
+  for (const target of games) {
+    take(target, (raw, label) => parseRecordValueForTarget(target, raw, label));
+  }
+  for (const target of cabinets) {
+    take(target, (raw, label) => parseRecordValueForTarget(target, raw, label));
+  }
   // Leftovers indicate orphaned records or a tool this reader cannot restore.
   requireValid(remaining.size === 0);
   return {
@@ -204,6 +221,7 @@ export function reviewBackup(input: unknown) {
     groups: groups.length,
     classIds,
     arrangements: arrangements.length,
+    cabinets: cabinets.length,
     people,
     timer: timer.status,
   };

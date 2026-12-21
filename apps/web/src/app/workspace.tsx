@@ -1,5 +1,10 @@
 import { participantDialogs } from "./participant-dialogs.tsx";
-import { initialSelection, rememberSelections, saveForReload, takeReload } from "./tab-session.ts";
+import { initialSelection, rememberSelections } from "./tab-session.ts";
+import { openWork } from "./tool-work.ts";
+import { toolError } from "./tool-store.ts";
+import { decodeCopy } from "./group-work.ts";
+import { GroupResults } from "./group-results.tsx";
+import { planArrangement } from "../features/teams/arrangement.ts";
 import { displayNames } from "../features/participants/names.ts";
 import { GuardConflictError } from "../storage/index.ts";
 import {
@@ -12,7 +17,7 @@ import { render as renderSolid, type JSX } from "@solidjs/web";
 import { Button, DialogFrame, FormMessage, type DialogAction } from "../ui/controls.tsx";
 import { installBackdrop } from "../ui/backdrop.ts";
 import { guardDraft, hasDialogDraft, requestDismiss, trackDraft } from "../ui/dismiss.ts";
-import { createTurnSettings } from "../features/ocenomat/turn-settings.ts";
+import { createTurnSettings, turnsForRound } from "../features/ocenomat/turn-settings.ts";
 import { TurnSettings } from "../features/ocenomat/turn-settings-view.tsx";
 import {
   pickStudent,
@@ -21,7 +26,7 @@ import {
   deferPickerTurn,
   updateAttendance,
 } from "../features/losik/turns.ts";
-import { exportTools, previewTools, resumeBackupClocks } from "./backup.ts";
+import { exportTools, previewTools, restoredClassroom, resumeBackupClocks } from "./backup.ts";
 import { id, initialGame, initialWorkspace, seedDemoRosters } from "./storage.ts";
 import {
   openParticipants,
@@ -42,6 +47,7 @@ import { changeGameClass, quickTeams, replayDraft } from "../features/gramy/draf
 import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
 import { mountTeamEditor } from "../features/teams/team-editor.tsx";
+import { TeamRosters } from "../features/teams/rosters.tsx";
 import { expireMatchClocks, pauseGameClocks, saveMatchTeams } from "../features/gramy/session.ts";
 import {
   activityIndex,
@@ -79,6 +85,7 @@ function activeControl() {
 
 const state = initialWorkspace(true);
 let local: ParticipantStore | undefined;
+let work: Awaited<ReturnType<typeof openWork>> | undefined;
 let temporaryCopy = false;
 let restoreNeedsReload = false;
 
@@ -104,6 +111,7 @@ function choicesFor(tool: ActivityTool) {
 
 function publishGroups(removed?: string) {
   if (!local) return;
+  work?.groupsChanged();
   replaceClasses(
     [...local.groups.values()]
       .filter((group) => group.scope.value.scope === "class")
@@ -121,7 +129,10 @@ function publishGroups(removed?: string) {
         activateActivity(state, tool, freshActivity(tool, id()), false);
     }
     const group = local.groups.get(source(tool).classId);
-    if (group) projectSession(state, tool, group);
+    if (group) {
+      if (tool !== "gramy") work?.show(tool, group);
+      projectSession(state, tool, group);
+    }
   }
   for (const session of Object.values(lockerSessions)) {
     if (!session.rosterKey.startsWith("class:")) continue;
@@ -251,13 +262,31 @@ function switchActivity(tool: ActivityTool, next: Activity, draft = state) {
   }
   activateActivity(draft, tool, next, hasActivity(current));
   const group = local?.groups.get(source(tool, draft).classId);
-  if (group) projectSession(draft, tool, group);
+  if (group) {
+    if (draft === state && tool !== "gramy") work?.show(tool, group, true);
+    projectSession(draft, tool, group);
+  }
   return true;
 }
 
 /** Reuse the linked lesson when possible. A blank draft can take a roster without switching lessons. */
 function setSource(tool: ActivityTool, entry: RosterEntry) {
-  applySource(tool, entry, state);
+  const group = local?.groups.get(entry.id ?? "");
+  if (work && tool !== "gramy") {
+    const index = activityIndex(state, tool);
+    index.active = { id: entry.id || "initial", name: "" };
+    index.saved = [];
+    if (group) {
+      state.sources[tool] = sessionRoster(group);
+      work.show(tool, group, true);
+    } else {
+      delete state.sources[tool];
+      Object.assign(activityRecord(state, tool).data, freshActivity(tool, id()).data);
+    }
+  } else {
+    applySource(tool, entry, state);
+    if (tool === "gramy") work?.save(tool);
+  }
   render();
 }
 
@@ -293,9 +322,11 @@ function prepareDialog() {
 
 /** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
 function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
+  if (local && tool !== "gramy") return showGroupWork(tool, local);
   const index = () => activityIndex(state, tool);
   function openActivity(next: Activity) {
     switchActivity(tool, next);
+    if (tool === "gramy") work?.save(tool);
     publishWorkspace();
     dialog.close();
   }
@@ -326,15 +357,18 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       openActivity(copy);
     },
     open(record) {
-      const changed = switchActivity(tool, record);
+      const latest = activityRecord(state, tool, record.id);
+      if (!latest || latest.archived) return announce("Ta pozycja nie jest już dostępna.");
+      const changed = switchActivity(tool, latest);
       dialog.close();
-      if (changed) render();
+      if (changed) commit(tool);
     },
     rename(key, name) {
       const record = activityRecord(state, tool, key);
       if (!record) return;
       if (key === index().active.id) index().active.name = name;
       else record.name = name;
+      if (tool === "gramy") work?.save(tool);
       render();
     },
     renameActions: (cancel) => (
@@ -350,19 +384,120 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       if (record.id === index().active.id) switchActivity(tool, freshActivity(tool, id()));
       const archived = activityRecord(state, tool, record.id);
       if (archived) archived.archived = true;
+      if (tool === "gramy") work?.save(tool);
       render();
     },
     remove(record) {
       const library = index();
+      if (!library.saved.some((item) => item.id === record.id && item.archived)) return;
       library.saved = library.saved.filter((item) => item.id !== record.id || !item.archived);
+      if (tool === "gramy") work?.removeGame(record.id);
       render();
     },
     restore(record) {
-      delete record.archived;
+      const latest = activityRecord(state, tool, record.id);
+      if (!latest) return;
+      delete latest.archived;
+      if (tool === "gramy") work?.save(tool);
       render();
     },
   });
   showDialog();
+}
+
+/** The current result belongs to the group. Only deliberate team copies are independent. */
+async function showGroupWork(tool: "losik" | "sklady", db: ParticipantStore) {
+  const key = source(tool).classId;
+  try {
+    await work?.flush();
+    const copies =
+      tool === "sklady" ? await db.store.list<"arrangement">({ kind: "arrangement" }) : [];
+    if (db !== local || currentPage !== tool || dialog.open || key !== source(tool).classId) return;
+    const current = db.groups.get(key);
+    const items = [...db.groups.values()].filter(
+      (item) =>
+        item.lifecycle.value.state === "active" &&
+        (item === current ||
+          (tool === "losik" ? item.draw : item.division).value.status === "realized"),
+    );
+    openDialog(activityLabels[tool].title, () => (
+      <div class="stack" data-testid="lesson-library">
+        <GroupResults
+          tool={tool}
+          groups={items}
+          current={current}
+          copies={copies}
+          select={(entry) => {
+            setSource(tool, entry);
+            dialog.close();
+          }}
+          inspect={(copy) =>
+            openDialog(
+              copy.value.name,
+              () => <TeamRosters teams={decodeCopy(copy.value).teams} />,
+              "Usuń kopię",
+              async () => {
+                await db.store.transact({
+                  fence: db.store.fence,
+                  guards: [],
+                  changes: [{ op: "remove", target: copy.target, expected: copy.version }],
+                });
+                return "";
+              },
+              "item",
+            )
+          }
+        />
+        {current && tool === "sklady" && current.division.value.status === "realized" && (
+          <Button
+            data-testid="lesson-copy"
+            onClick={async (event) => {
+              const button = event.currentTarget;
+              button.disabled = true;
+              try {
+                if (db.groups.get(key) !== current)
+                  return announce("Lista się zmieniła. Otwórz ją ponownie.");
+                // Attendance can change the displayed lineup without a redraw.
+                await work?.save("sklady");
+                const latest = db.groups.get(key);
+                if (!latest || !button.isConnected) return;
+                const label = directoryEntry(latest).name;
+                const names = new Set(copies.map((copy) => copy.value.name));
+                let name = label + " (kopia)";
+                for (let i = 2; names.has(name); i++) name = `${label} (kopia ${i})`;
+                await db.store.transact(planArrangement(latest, name));
+                if (button.isConnected) dialog.close();
+                announce("Zapisano kopię.");
+              } catch (error) {
+                announce(toolError(error));
+              } finally {
+                button.disabled = false;
+              }
+            }}
+          >
+            Zachowaj kopię
+          </Button>
+        )}
+        {current && (
+          <Button
+            variant="primary"
+            data-testid="lesson-create"
+            onClick={() => {
+              if (db.groups.get(key) !== current)
+                return announce("Lista się zmieniła. Otwórz ją ponownie.");
+              Object.assign(activityRecord(state, tool).data, freshActivity(tool, id()).data);
+              commit(tool);
+              dialog.close();
+            }}
+          >
+            {tool === "losik" ? "Nowa runda" : "Nowy podział"}
+          </Button>
+        )}
+      </div>
+    ));
+  } catch (error) {
+    announce(toolError(error));
+  }
 }
 
 /** Include history when numbering a new lesson. */
@@ -383,6 +518,7 @@ function newActivity(tool: ActivityTool, filter?: string, saveLesson?: (next: Ac
   const next = freshActivity(tool, id(), nextActivityName(tool, roster), roster);
   if (tool !== "gramy" && saveLesson) return saveLesson(next);
   switchActivity(tool, next);
+  if (tool === "gramy") work?.save(tool);
   if (dialog.open) dialog.close();
   render();
 }
@@ -441,7 +577,11 @@ function openDialog(
   { changed, ...completion }: typeof dialogCompletion & { changed?: () => boolean } = {},
 ) {
   prepareDialog();
-  dialogAction = action;
+  const game = state.game;
+  dialogAction =
+    action && currentPage === "gramy" && saveScope === "workspace"
+      ? (data, draft) => (game === state.game ? action(data, draft) : staleGame)
+      : action;
   dialogUsesWorkspaceSave = saveScope === "workspace";
   dialogCompletion = completion;
   disposeDialog = renderSolid(() => {
@@ -517,6 +657,7 @@ const {
   openDialog,
   applySource,
   setSource,
+  attachGameList: (slot, students) => work!.attachGameList(slot, students),
   publishGroups,
   replaceClasses,
   announce,
@@ -602,7 +743,7 @@ function drawGroups(form: HTMLFormElement, submitter: HTMLElement | null) {
   }
   if (!drawDivision(state.groups, students)) return;
   state.sources.sklady = current;
-  render();
+  commit("sklady");
   afterSave();
   describeResult("Wylosowano składy.");
 }
@@ -610,6 +751,8 @@ function drawGroups(form: HTMLFormElement, submitter: HTMLElement | null) {
 function adjustGroupAttendance() {
   updateDivisionAttendance(state.groups, participants("sklady"));
 }
+
+const staleGame = "Turniej się zmienił. Sprawdź go i otwórz edytor ponownie.";
 
 /** Open the team editor. @param forGame Edit Gramy teams instead of the current division. */
 function editTeams(forGame = false) {
@@ -643,6 +786,7 @@ function editTeams(forGame = false) {
         async () => {
           // A live fixture references stable team indices, so only setup can change the team count.
           if (forGame) {
+            if (game !== state.game) return staleGame;
             for (const match of game.matches.filter((match) => match.done))
               saveMatchTeams(game, match);
             game.teams = teams;
@@ -682,6 +826,11 @@ function editTeams(forGame = false) {
             const latest = db?.groups.get(roster.classId);
             if (latest && added.length) reconcileTeams(state, latest);
           }
+          try {
+            await work?.save(forGame ? "gramy" : "sklady");
+          } catch (error) {
+            return toolError(error);
+          }
           render();
           return "";
         },
@@ -699,7 +848,7 @@ function editTeams(forGame = false) {
 function drawPerson() {
   const students = participants("losik");
   pickStudent(state.picker, students);
-  render();
+  commit("losik");
   const names = displayNames(source("losik").students);
   const winner = names.get(state.picker.current);
   animateDraw(
@@ -726,28 +875,14 @@ let lockerSessions = bindLockerSessions();
 
 /** Select the turns for this set. @param roundId ID of the first locker, regenerated in each round. */
 function showLockerTurns(setId: string, roundId: string) {
-  const previous = lockerSessions[setId];
-  lockerSession =
-    previous?.roundId === roundId
-      ? previous
-      : {
-          ...previous,
-          rosterKey: previous?.rosterKey ?? "",
-          students: previous?.students ?? [],
-          mode: previous?.mode ?? "single",
-          roundId,
-          drawn: [],
-          queue: [],
-          served: [],
-          current: "",
-        };
+  lockerSession = turnsForRound(lockerSessions[setId], roundId);
   lockerSessions[setId] = lockerSession;
   renderLockerTurns();
 }
 
 /** Open the optional Losik setup for the current cabinet. */
 async function configureLockerTurns() {
-  if (!lockerSession) return;
+  if (!lockerSession || ocenomat.saving()) return;
   const session = lockerSession;
   const setId = Object.keys(lockerSessions).find((key) => lockerSessions[key] === session);
   if (!setId) return;
@@ -797,6 +932,8 @@ async function configureLockerTurns() {
     "Zapisz zmiany",
     async (data, draft) => {
       const next = draft.lockerSessions?.[setId];
+      const stale = "Zestaw się zmienił. Otwórz ustawienia ponownie.";
+      if (db && (local !== db || lockerSession !== session)) return stale;
       if (db && slot && settings.key() === "new:ocenomat") {
         const students = readRoster(data, [], "edit");
         if (!students?.length) return "Wpisz co najmniej jedno imię.";
@@ -807,18 +944,18 @@ async function configureLockerTurns() {
           return null;
         });
         if (!saved) return "Lista zmieniła się w innej karcie. Sprawdź ją i zapisz ponownie.";
-        if (local === db && lockerSession === session) {
-          Object.assign(session, {
-            rosterKey: "class:" + saved.groupId,
-            mode: settings.mode(),
-            drawn: [],
-            served: [],
-            queue: [],
-            current: "",
-          });
-          projectLocker(session, saved);
-          renderLockerTurns();
-        }
+        if (local !== db || lockerSession !== session) return stale;
+        Object.assign(session, {
+          rosterKey: "class:" + saved.groupId,
+          mode: settings.mode(),
+          drawn: [],
+          served: [],
+          queue: [],
+          current: "",
+        });
+        projectLocker(session, saved);
+        await saveLockerTurns();
+        renderLockerTurns();
         return "";
       }
       const result = settings.apply(next);
@@ -842,10 +979,10 @@ async function configureLockerTurns() {
         if (latest.lifecycle.value.state !== "active") return "Ta lista jest w archiwum.";
         projectLocker(next, latest);
       }
-      if (local === db && lockerSession === session) {
-        Object.assign(session, next);
-        renderLockerTurns();
-      }
+      if (local !== db || lockerSession !== session) return stale;
+      Object.assign(session, next);
+      await saveLockerTurns();
+      renderLockerTurns();
       return "";
     },
     db ? "item" : "workspace",
@@ -895,10 +1032,15 @@ function showFullQueue(queue: string[], students: Student[], roster: Student[] =
   ));
 }
 
+function saveLockerTurns() {
+  const machine = ocenomat.active();
+  if (machine) return work?.saveCabinet(machine.id, machine);
+}
+
 /** A turn can advance without opening or closing a locker. */
 function changeLockerTurn(action: "draw" | "next" | "defer") {
   const session = lockerSession;
-  if (!session) return;
+  if (!session || ocenomat.saving()) return;
   if (action === "next") advancePickerTurn(session);
   else if (action === "defer") deferPickerTurn(session.queue);
   else if (session.mode === "queue") {
@@ -908,6 +1050,7 @@ function changeLockerTurn(action: "draw" | "next" | "defer") {
   } else {
     pickStudent(session, session.students);
   }
+  saveLockerTurns();
   renderLockerTurns();
   if (action === "draw" && session.mode === "single") {
     flush();
@@ -940,26 +1083,58 @@ export const lockerTurnPicker = {
   },
 };
 
-/** Return the teams to the draft that requested them, or start a new tournament. */
+/** Return teams to the requesting draft, or reuse the group's existing setup. */
 function handOffTeams(teams: Team[]) {
-  const origin = gameDraft(state, teamDestination);
-  clearTeamDestination();
-  if (origin) {
-    origin.data.teams = teams;
-    state.sources.gramy = structuredClone(source("sklady"));
-    location.hash = "/gramy";
-    return;
-  }
-  const label = activityName("sklady", activityRecord(state, "sklady"));
   const records = [activityRecord(state, "gramy"), ...activityIndex(state, "gramy").saved];
-  const names = new Set(records.filter(hasActivity).map((record) => activityName("gramy", record)));
-  let name = label;
-  let count = 2;
-  while (names.has(name)) name = label + " · " + count++;
-  const next = freshActivity("gramy", id(), name, structuredClone(source("sklady")));
-  next.data.teams = teams;
-  switchActivity("gramy", next);
-  location.hash = "/gramy";
+  const roster = source("sklady");
+  const origin =
+    gameDraft(state, teamDestination) ??
+    (local && roster.classId
+      ? records.find(
+          (item) =>
+            !item.archived &&
+            item.data.stage === "setup" &&
+            item.roster?.classId === roster.classId,
+        )
+      : undefined);
+  async function send() {
+    const draft = structuredClone(state);
+    const existing = origin && activityRecord(draft, "gramy", origin.id);
+    if (
+      origin &&
+      (!existing ||
+        existing.archived ||
+        existing.data.stage !== "setup" ||
+        activityRecord(state, "gramy", origin.id)?.data !== origin.data)
+    )
+      return staleGame;
+    const next = existing ?? freshActivity("gramy", id(), nextActivityName("gramy", roster));
+    switchActivity("gramy", next, draft);
+    draft.game.teams = teams;
+    draft.sources.gramy = structuredClone(roster);
+    await work?.saveGames(draft);
+    state.game = draft.game;
+    state.sources.gramy = draft.sources.gramy;
+    (state.activities ??= {}).gramy = activityIndex(draft, "gramy");
+    clearTeamDestination();
+    location.hash = "/gramy";
+    return "";
+  }
+  if (local && origin?.data.teams.length) {
+    openDialog(
+      "Zastąpić drużyny?",
+      () => <p>W szkicu „{activityName("gramy", origin)}” pojawią się nowe składy.</p>,
+      "Zastąp drużyny",
+      send,
+      "item",
+    );
+  } else
+    void send().then(
+      (message) => {
+        if (message) announce(message);
+      },
+      (error) => announce(toolError(error)),
+    );
 }
 /** Open Składy for the active Gramy draft and remember where to return the teams. */
 function requestGameTeams() {
@@ -979,13 +1154,18 @@ function clearTeamDestination() {
   return savedHere;
 }
 
+function commit(tool: ActivityTool | "cyk") {
+  work?.save(tool);
+  render();
+}
+
 const timerCommands = createTimerCommands(state.timer, {
-  commit: render,
+  commit: () => commit("cyk"),
   confirm: confirmAction,
   setNow,
   applySettings(apply, restore) {
     apply(state.timer);
-    render();
+    commit("cyk");
     flush();
     restore();
   },
@@ -1015,16 +1195,16 @@ const routeCallbacks = {
       state.groups[mode] = value;
     }
     state.groups.mode = mode;
-    render();
+    commit("sklady");
   },
   /** Save the standalone draw mode. @param mode Selected radio option. */
   setPickerMode(mode: "single" | "queue") {
     state.picker.mode = mode;
-    render();
+    commit("losik");
   },
   game: {
     ...createGameCommands(() => state.game, {
-      commit: render,
+      commit: () => commit("gramy"),
       openDialog,
       confirm: confirmAction,
     }),
@@ -1032,7 +1212,7 @@ const routeCallbacks = {
     rename(name: string) {
       const active = activityIndex(state, "gramy").active;
       active.name = name.trim();
-      render();
+      commit("gramy");
       return true;
     },
     /** Copy the selected class to the active tournament. @param classId Class ID, or empty to clear. */
@@ -1055,14 +1235,14 @@ const routeCallbacks = {
         return;
       }
       changeGameClass(state, entry, roster);
-      render();
+      commit("gramy");
     },
     editTeams: () => editTeams(true),
     requestTeams: requestGameTeams,
     quickMatch() {
       if (state.game.stage !== "setup" || state.game.teams.length) return;
       state.game.teams = quickTeams();
-      render();
+      commit("gramy");
       flush();
       requireId("game-edit-teams").focus();
     },
@@ -1081,7 +1261,7 @@ const routeCallbacks = {
         id: id(),
         name: nextActivityName("gramy", draft.roster),
       });
-      render();
+      commit("gramy");
       flush();
       requireId("game-edit-teams").focus();
     },
@@ -1135,7 +1315,7 @@ function publishWorkspace() {
 }
 
 /** Timer controls keep the same reference for the lifetime of the tab. */
-function applyWorkspace(next: Workspace) {
+function applyWorkspace(next: Workspace, publish = true) {
   delete state.timer.sound;
   delete state.timer.finished;
   Object.assign(state.timer, next.timer);
@@ -1144,7 +1324,7 @@ function applyWorkspace(next: Workspace) {
   delete state.lockerSessions;
   delete state.teamDestination;
   Object.assign(state, next);
-  publishWorkspace();
+  if (publish) publishWorkspace();
 }
 
 export function storageDescription() {
@@ -1156,7 +1336,8 @@ export function storageDescription() {
     : "Zapis w tej przeglądarce jest niedostępny. Przed odświeżeniem pobierz kopię.";
 }
 
-export function exportSession() {
+export async function exportSession() {
+  await work?.flush();
   return exportTools(state, ocenomat.cabinets(), local);
 }
 
@@ -1165,12 +1346,19 @@ export function previewSession(text: string) {
 }
 
 export async function importSession(file: Awaited<ReturnType<typeof previewSession>>) {
-  const next = resumeBackupClocks(file.workspace, file.savedAt);
+  const now = Date.now();
+  const next = file.replacement
+    ? initialWorkspace(false)
+    : resumeBackupClocks(file.workspace, file.savedAt, now);
   if (!next) return false;
   if (file.replacement) {
-    const { db, preview, revision } = file.replacement;
+    const { db, revision } = file.replacement;
     if (local !== db) throw new Error();
+    await work?.flush();
+    const preview = db.admin.previewBackup(restoredClassroom(file.classroom, file.savedAt, now));
     await preview.replace(revision);
+    work?.close();
+    work = undefined;
     try {
       await db.reload();
     } catch {
@@ -1180,6 +1368,8 @@ export async function importSession(file: Awaited<ReturnType<typeof previewSessi
       announce("Wczytano kopię. Odśwież stronę, aby zobaczyć zapisane klasy i listy.");
     }
   } else {
+    work?.close();
+    work = undefined;
     local?.close();
     local = undefined;
     temporaryCopy = true;
@@ -1188,9 +1378,22 @@ export async function importSession(file: Awaited<ReturnType<typeof previewSessi
   teamDestination = undefined;
   route?.dispose();
   route = null;
-  applyWorkspace(next);
-  publishGroups();
-  ocenomat.publish(file.ocenomat, currentPage === "ocenomat");
+  if (!file.replacement) {
+    applyWorkspace(next);
+    ocenomat.publish(file.ocenomat, currentPage === "ocenomat");
+    return true;
+  }
+  if (local) {
+    try {
+      applyWorkspace(next, false);
+      await connectWork(local, true);
+    } catch {
+      local.close();
+      local = undefined;
+      restoreNeedsReload = true;
+      announce("Wczytano kopię. Odśwież stronę, aby zobaczyć zapisane dane.");
+    }
+  }
   return true;
 }
 
@@ -1199,6 +1402,8 @@ function tick() {
   const time = Date.now();
   const cykChanged = timerCommands.tick(time);
   const matchChanged = expireMatchClocks(state.game, time);
+  if (cykChanged) work?.save("cyk");
+  if (matchChanged) work?.save("gramy");
   setNow(time);
   if (
     (currentPage === "gramy" && matchChanged) ||
@@ -1602,13 +1807,13 @@ function handleAction(control: HTMLElement) {
     case "draw-queue":
       picker.queue = makePickerQueue(participants("losik"));
       picker.served = [];
-      return render();
+      return commit("losik");
     case "next-person":
       advancePickerTurn(picker);
-      return render();
+      return commit("losik");
     case "defer-person":
       deferPickerTurn(picker.queue);
-      return render();
+      return commit("losik");
     default:
       return;
   }
@@ -1631,7 +1836,7 @@ function handleChange(control: HTMLInputElement | HTMLSelectElement) {
     case "group-size": {
       if (change === "group-count") groups.count = Number(value);
       else groups.size = Number(value);
-      return render();
+      return commit("sklady");
     }
     default:
       return;
@@ -1699,7 +1904,16 @@ async function submitForm(event: SubmitEvent) {
           }
           return saveError(error);
         }
-        if (result === "" && workspaceSave && dialog.contains(form)) applyWorkspace(proposal);
+        if (result === "" && workspaceSave && dialog.contains(form)) {
+          applyWorkspace(proposal);
+          if (currentPage === "cyk" || isActivityTool(currentPage)) {
+            try {
+              await work?.save(currentPage);
+            } catch (error) {
+              return toolError(error);
+            }
+          }
+        }
         return result;
       },
       () => {
@@ -1719,6 +1933,47 @@ async function submitForm(event: SubmitEvent) {
     drawGroups(form, event.submitter);
   }
 }
+async function connectWork(db: ParticipantStore, restoring = false) {
+  replaceClasses(
+    [...db.groups.values()]
+      .filter((group) => group.scope.value.scope === "class")
+      .map(directoryEntry),
+  );
+  for (const tool of ["losik", "sklady"] as const) {
+    const key = initialSelection(tool);
+    const group =
+      key !== null
+        ? db.groups.get(key)
+        : ([...db.groups.values()].find(
+            (group) => group.scope.value.scope === "quick" && group.scope.value.tool === tool,
+          ) ?? db.groups.get("demo"));
+    if (group?.lifecycle.value.state === "active") state.sources[tool] = sessionRoster(group);
+  }
+  work = await openWork(db, state, {
+    cabinets: ocenomat.cabinets,
+    publish(cabinets) {
+      lockerSessions = bindLockerSessions();
+      lockerSession = undefined;
+      setDisplayedLockerTurns(undefined);
+      if (restoring) ocenomat.publish(cabinets, false);
+      else ocenomat.refresh(cabinets);
+    },
+    changed(tool) {
+      if (currentPage === tool || currentPage === "home") render();
+    },
+    failed(error) {
+      announce(toolError(error));
+    },
+  });
+  if (restoring && currentPage === "ocenomat") ocenomat.enter();
+  restoring = false;
+  for (const tool of ["losik", "sklady"] as const) {
+    const group = db.groups.get(source(tool).classId);
+    if (group) work.show(tool, group);
+  }
+  render();
+}
+
 /** Connect the shell, native dialogs, and route listeners. */
 export async function initialize(ocenomatView: typeof ocenomat, actions: ToolNavigation) {
   navigation = actions;
@@ -1726,52 +1981,22 @@ export async function initialize(ocenomatView: typeof ocenomat, actions: ToolNav
   main = requireId("activity-view");
   dialog = requireId<HTMLDialogElement>("dialog");
   status = requireId("status");
-  const reload = takeReload();
+  ocenomat.onChange((id, machine) => work?.saveCabinet(id, machine));
   try {
-    local = await openParticipants(state.classes[0], publishGroups, () => {
-      announce("Nie udało się odświeżyć list. Otwórz stronę ponownie.");
-    });
-    state.classes = [...local.groups.values()]
-      .filter((group) => group.scope.value.scope === "class")
-      .map(directoryEntry);
-    for (const tool of ["losik", "sklady", "gramy"] as const) {
-      const key = initialSelection(tool);
-      const group =
-        key !== null
-          ? local.groups.get(key)
-          : tool === "gramy"
-            ? undefined
-            : ([...local.groups.values()].find(
-                (group) => group.scope.value.scope === "quick" && group.scope.value.tool === tool,
-              ) ?? local.groups.get("demo"));
-      if (group && group.lifecycle.value.state === "active")
-        state.sources[tool] = sessionRoster(group);
-    }
+    local = await openParticipants(
+      state.classes[0],
+      ocenomat.cabinets().machines[0],
+      publishGroups,
+      () => {
+        announce("Nie udało się odświeżyć list. Otwórz stronę ponownie.");
+      },
+    );
+    await connectWork(local);
   } catch {
+    local?.close();
+    local = undefined;
     seedDemoRosters(state);
   }
-  if (local && reload) {
-    reload.workspace.classes = state.classes;
-    applyWorkspace(reload.workspace);
-    ocenomat.publish(reload.ocenomat, false);
-    const missing = new Set<string>();
-    for (const tool of ["losik", "sklady", "gramy"] as const) {
-      for (const item of [activityRecord(state, tool), ...activityIndex(state, tool).saved]) {
-        const key = item.roster?.classId;
-        if (key && !local.groups.has(key)) missing.add(key);
-      }
-    }
-    for (const session of Object.values(lockerSessions)) {
-      const key = session.rosterKey.slice(6);
-      if (session.rosterKey.startsWith("class:") && !local.groups.has(key)) missing.add(key);
-    }
-    for (const key of missing) publishGroups(key);
-    publishGroups();
-  }
-  window.addEventListener("pagehide", (event) => {
-    if ((local || restoreNeedsReload) && !event.persisted)
-      saveForReload(state, ocenomat.cabinets());
-  });
   requireId("app").addEventListener("click", guardDraftLink);
   const dispatch = (event: MouseEvent) => {
     const control =

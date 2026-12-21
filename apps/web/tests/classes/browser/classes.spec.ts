@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { nativeRecords } from "../../support/browser/native-backup.ts";
 import type { createBackup } from "../../../src/app/backup.ts";
 import { classBackup, lessonBackup, scoredGameBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
@@ -340,9 +341,14 @@ test("a pasted list and a pending name survive validation and save once", async 
   await editor.expectRoster(["Ewa;Tomek"]);
   await editor.saveName("8D");
   await editor.expectClosed();
-  const saved: ReturnType<typeof createBackup> = JSON.parse(await workspace.downloadBackup());
-  const pupils = saved.workspace.classes.find((entry) => entry.name === "8D")?.students;
-  expect(pupils?.map((pupil) => pupil.name)).toEqual([
+  const records = nativeRecords(await workspace.downloadBackup());
+  const groupId = records("name").find((row) => row.value.name === "8D")?.target.groupId;
+  const pupils = records("order").find((row) => row.target.groupId === groupId)!.value
+    .participantIds;
+  const names = new Map(
+    records("profile").map((row) => [row.target.participantId, row.value.displayName]),
+  );
+  expect(pupils.map((id) => names.get(id))).toEqual([
     "Żaneta",
     "Ala",
     "Ala",
@@ -350,7 +356,7 @@ test("a pasted list and a pending name survive validation and save once", async 
     "Ewa",
     "Tomek",
   ]);
-  expect(new Set(pupils?.map((pupil) => pupil.id)).size).toBe(6);
+  expect(new Set(pupils).size).toBe(6);
 });
 
 test("a class with ambiguous pupil IDs stays available for backup without rewriting its roster", async ({

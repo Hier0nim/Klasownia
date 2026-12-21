@@ -50,8 +50,16 @@ export function validateQuickLinks(view: TransactionView): void {
     }
   }
 
+  let attached = false;
   for (const { target } of view.changes.values()) {
     if (target.kind === "quick") continue;
+    if (!attached && slot?.tool === "gramy" && after && target.kind === "game") {
+      const game = view.final(target, "quick list attachment");
+      if (game?.data.stage === "setup" && game.roster?.classId === after) {
+        attached = true;
+        continue;
+      }
+    }
     if (
       slot &&
       (!("groupId" in target) || (target.groupId !== before && target.groupId !== after))

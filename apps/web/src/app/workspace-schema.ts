@@ -15,7 +15,7 @@ const student = v.looseObject({
   absent: flag,
 });
 const students = v.array(student);
-const roster = v.looseObject({
+export const roster = v.looseObject({
   classId: v.string(),
   label: v.string(),
   students,
@@ -23,7 +23,12 @@ const roster = v.looseObject({
 });
 const savedClass = v.looseObject({ id, name: v.string(), students, archived: flag });
 const clock = v.looseObject({ seconds: integer(), left: integer(), ends: integer() });
-const team = v.looseObject({ name: v.string(), members: students, color: v.optional(integer()) });
+const team = v.looseObject({
+  teamId: v.optional(id),
+  name: v.string(),
+  members: students,
+  color: v.optional(integer()),
+});
 /** Largest match score that can round-trip through a save as an exact integer. */
 export const maxMatchScore = Number.MAX_SAFE_INTEGER;
 const matchScore = integer(0, maxMatchScore);
@@ -40,7 +45,7 @@ const fixture = v.looseObject({
   teams: v.optional(v.strictTuple([team, team])),
 });
 
-const tournament = v.pipe(
+export const tournament = v.pipe(
   v.looseObject({
     teams: v.array(team),
     matches: v.array(fixture),
@@ -81,7 +86,7 @@ const picker = v.looseObject({
   current: v.string(),
   served: v.array(id),
 });
-const lockerSession = v.looseObject({
+export const lockerSession = v.looseObject({
   ...picker.entries,
   roundId: id,
   rosterKey: v.string(),
@@ -115,7 +120,7 @@ const timer = v.pipe(
   v.check(({ round, rounds }) => round <= rounds),
 );
 
-const activityHeader = v.object({ id, name: v.string() });
+export const activityHeader = v.object({ id, name: v.string() });
 const activityFields = v.object({
   ...activityHeader.entries,
   roster: v.optional(roster),

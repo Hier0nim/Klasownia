@@ -285,15 +285,9 @@ class StoreImplementation {
   previewBackup(text: string): BackupPreview {
     this.assertOpen();
     if (this.encoder) throw new ValidationError("Paired restore requires online replacement.");
-    const { records, removed, groups, classIds, people, timer, arrangements } = reviewBackup(
-      JSON.parse(text),
-    );
+    const { records, removed, ...summary } = reviewBackup(JSON.parse(text));
     return {
-      groups,
-      classIds,
-      people,
-      timer,
-      arrangements,
+      ...summary,
       restore: async () => {
         this.assertOpen();
         await this.write(this.db.tables, async () => {

@@ -1,6 +1,67 @@
 import { expect } from "@playwright/test";
+import { failNextWrite } from "../../support/browser/write-failure.ts";
 import { ClassesPage } from "../../classes/browser/classes-page.ts";
 import { test } from "../../support/browser/journey-test.ts";
+import { RosterDialog } from "./roster-dialog.ts";
+
+test("Gramy keeps a new quick list without another game action", async ({
+  gramy,
+  page,
+  workspace,
+}) => {
+  await gramy.open();
+  await gramy.openClassSettings();
+  for (const names of [
+    ["Ola", "Jan"],
+    ["Ada", "Ewa"],
+  ]) {
+    await page.getByTestId("roster-paste").click();
+    const editor = new RosterDialog(page.getByTestId("workspace-dialog"));
+    await editor.draftRoster(names);
+    await editor.submitDraft();
+    await editor.expectClosed();
+    await workspace.reload();
+    await gramy.openClassSettings();
+    await expect(page.getByTestId("game-class")).not.toHaveValue("");
+    await page.getByTestId("attendance-open").click();
+    await expect(page.getByTestId("attendance-name")).toHaveText(names);
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("deleted classes stay out of Gramy setup and locker turns after reload", async ({
+  classes,
+  gramy,
+  ocenomat,
+  page,
+  workspace,
+}) => {
+  await gramy.open();
+  await gramy.openClassSettings();
+  await page.getByTestId("game-class").selectOption("demo");
+  await gramy.expectClass("demo");
+  await workspace.downloadBackup();
+  await ocenomat.open();
+  await ocenomat.configureQueue("demo");
+  await classes.open();
+  await classes.deleteByKeyboard("7B · przykład");
+  await classes.expectClassAbsent("7B · przykład");
+  await workspace.reload();
+  await gramy.open();
+  await gramy.openClassSettings();
+  await gramy.expectClass("");
+  await page.getByTestId("roster-paste").click();
+  const editor = new RosterDialog(page.getByTestId("workspace-dialog"));
+  await editor.draftRoster(["Ola", "Jan"]);
+  await editor.submitDraft();
+  await editor.expectClosed();
+  await workspace.reload();
+  await gramy.openClassSettings();
+  await expect(page.getByTestId("game-class")).not.toHaveValue("");
+  await ocenomat.open();
+  await ocenomat.openTurnSettings();
+  await expect(page.getByTestId("locker-roster")).toHaveValue("");
+});
 
 test("Ocenomat shares class eligibility and keeps its quick list across reload", async ({
   losik,
@@ -46,7 +107,9 @@ test("a stale class form retains its draft and cannot partially rename the winne
   await winner.expectClosed();
   await page.bringToFront();
   await draft.saveName("8B");
-  await expect(page.getByTestId("form-message")).toContainText("innej karcie");
+  await expect(page.getByTestId("workspace-dialog").getByTestId("form-message")).toContainText(
+    "innej karcie",
+  );
   await draft.expectName("8B");
   await expect(page.getByTestId("roster-pupil").first()).toHaveValue("Janek");
   await workspace.reload();
@@ -62,15 +125,11 @@ test("a failed class write keeps all inputs for retry", async ({ page, classes, 
   const editor = await classes.editByKeyboard("5C");
   await editor.expectOpen();
   await editor.correctPupil("Jan", "Janek");
-  await page.evaluate(() => {
-    const original = IDBObjectStore.prototype.put;
-    IDBObjectStore.prototype.put = function () {
-      IDBObjectStore.prototype.put = original;
-      throw new DOMException("Test write failure", "QuotaExceededError");
-    };
-  });
+  await failNextWrite(page);
   await editor.saveName("5D");
-  await expect(page.getByTestId("form-message")).toContainText("Nie udało się");
+  await expect(page.getByTestId("workspace-dialog").getByTestId("form-message")).toContainText(
+    "Nie udało się",
+  );
   await editor.expectName("5D");
   await expect(page.getByTestId("roster-pupil").first()).toHaveValue("Janek");
   await editor.submitDraft();

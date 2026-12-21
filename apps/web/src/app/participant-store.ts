@@ -6,8 +6,6 @@ import {
   orderedParticipants,
   attendancePlan,
   commitPreview,
-  createQuickList,
-  previewReplaceQuickList,
   type QuickSlotSnapshot,
   type GroupSnapshot,
 } from "../features/participants/index.ts";
@@ -16,6 +14,9 @@ import { updateAttendance } from "../features/losik/turns.ts";
 import { updateDivisionAttendance } from "../features/teams/division-model.ts";
 
 import { sampleId } from "./storage.ts";
+import { planNewGroup } from "../features/participants/model.ts";
+import { previewQuickList } from "../features/participants/quick.ts";
+import type { CabinetSet } from "../features/ocenomat/types.ts";
 function keyOf(group: GroupSnapshot) {
   return group.groupId === sampleId ? "demo" : group.groupId;
 }
@@ -130,6 +131,7 @@ export function reconcileTeams(state: Workspace, group: GroupSnapshot) {
 
 export async function openParticipants(
   sample: SavedClass,
+  example: CabinetSet,
   changed: (removed?: string) => void,
   failed: () => void,
 ) {
@@ -172,18 +174,30 @@ export async function openParticipants(
     if ((await store.getRevision()) === 0) {
       let first = true;
       try {
-        await createClassGroup(
-          store,
+        const group = planNewGroup(
+          { scope: "class", tool: null },
           sample.name,
           sample.students.map((s) => s.name),
-          {
-            newId: () => {
-              if (!first) return crypto.randomUUID();
-              first = false;
-              return sampleId;
-            },
+          () => {
+            if (!first) return crypto.randomUUID();
+            first = false;
+            return sampleId;
           },
         );
+        // The example class guards the entire seed against two simultaneous first visits.
+        await store.transact({
+          fence: store.fence,
+          guards: [],
+          changes: [
+            ...group.changes,
+            {
+              op: "put",
+              target: { kind: "cabinet", cabinetId: example.id },
+              expected: "absent",
+              value: { machine: example },
+            },
+          ],
+        });
       } catch (error) {
         if (!(error instanceof GuardConflictError)) throw error;
       }
@@ -244,9 +258,10 @@ export async function openParticipants(
     return commit ? refresh(group.groupId) : load(group.groupId);
   }
   async function saveQuick(slot: QuickSlotSnapshot, students: Student[]) {
-    const names = students.map((person) => person.name);
-    if (!slot.group) return refresh((await createQuickList(store, slot, names)).groupId);
-    const plan = previewReplaceQuickList(slot, names);
+    const plan = previewQuickList(
+      slot,
+      students.map((person) => person.name),
+    );
     await commitPreview(store, plan);
     return refresh(plan.newList.groupId);
   }
