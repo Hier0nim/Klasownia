@@ -609,7 +609,7 @@ export function parseCabinetValue(
       machines: [machineObject],
     });
   } catch {
-    invalid(`${label}.machine is not a valid Ocenomat set.`);
+    invalid(`${label}.machine is not a valid Paczkomat set.`);
   }
   const machine = machineState.machines[0];
   if (!machine) invalid(`${label}.machine is missing.`);

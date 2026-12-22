@@ -212,7 +212,7 @@ test("game and cabinet shapes and UI IDs are validated against their targets", (
         },
         "cabinet",
       ),
-    /valid Ocenomat/,
+    /valid Paczkomat/,
   );
   assert.throws(
     () =>

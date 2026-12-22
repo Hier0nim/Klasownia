@@ -3,23 +3,6 @@ import { createBackup, parseBackup } from "../../../src/app/backup.ts";
 import { lessonBackup } from "../../support/browser/backup-data.ts";
 import { test } from "./ocenomat-test.ts";
 
-test("moving an existing task preserves its ID, assignment and opened locker", async ({
-  board,
-  workspace,
-  lockerBackup,
-  page,
-}) => {
-  const original = parseBackup(lockerBackup).ocenomat.machines[0];
-  const editor = await board.editCurrentSet();
-  await page.getByTestId("set-task").first().getByRole("button", { name: "W dół" }).click();
-  await editor.expectUrlFocused(2);
-  await editor.submitDraft();
-  await board.expectDoors({ opened: 1, closed: 1 });
-  const saved = parseBackup(await workspace.downloadBackup()).ocenomat.machines[0];
-  expect(saved.tasks).toEqual([...original.tasks].reverse());
-  expect(saved.round).toEqual(original.round);
-});
-
 test.describe("task Undo", () => {
   test.beforeEach(async ({ board, page }) => {
     await board.expectDoors({ opened: 1, closed: 1 });

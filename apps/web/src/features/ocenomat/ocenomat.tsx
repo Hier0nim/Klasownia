@@ -6,6 +6,7 @@ import { Icon } from "../../ui/icon.tsx";
 import { Field, PageHeading, ToolMenu } from "../../ui/patterns.tsx";
 import {
   initialState,
+  setName,
   uid,
   blankTask,
   makeQR,
@@ -76,7 +77,7 @@ function el<Id extends string>(id: Id): ElementFor<Id> {
 }
 /** Return the draft while an editor action is active. */
 function editorDraft(): CabinetSet {
-  if (!draft) throw new Error("Ocenomat editor is closed");
+  if (!draft) throw new Error("Paczkomat editor is closed");
   return draft;
 }
 /** Draw the editor icons. @param props Icon path. */
@@ -265,7 +266,7 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
       };
   if (!editorDraft().tasks.length) editorDraft().tasks.push(blankTask());
   draftBaseline = editableSnapshot(draft);
-  el("edit-name").value = editorDraft().name;
+  el("edit-name").value = setName(editorDraft());
   el("edit-name").setCustomValidity("");
   el("bulk-panel").hidden = true;
   el("bulk-open").setAttribute("aria-expanded", "false");
@@ -301,7 +302,7 @@ function adoptEditorMachine(machine: CabinetSet) {
   if (!draft) return;
   draft = structuredClone(machine);
   draftBaseline = editableSnapshot(draft);
-  el("edit-name").value = draft.name;
+  el("edit-name").value = setName(draft);
   el("edit-name").setCustomValidity("");
   el("bulk-panel").hidden = true;
   el("bulk-open").setAttribute("aria-expanded", "false");
@@ -510,6 +511,10 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
     { testId: "locker-new-round", label: newLockerRound, onClick: resetRound },
   ];
   const machine = createMemo(active);
+  const lessonName = () => {
+    const set = machine();
+    return set && setName(set);
+  };
   const boxes = createMemo(() => machine()?.round?.boxes ?? []);
   const remaining = createMemo(() => boxes().filter((box) => !box.opened).length);
   const empty = () => !state().machines.length;
@@ -565,14 +570,14 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
             headingId="lesson-title"
             switchId="choose-set"
             library="Zestawy"
-            name={machine()?.name}
+            name={lessonName()}
             board
             navigation={props.navigation}
             phoneActions={setActions}
             onLibrary={browseSets}
           />
         </div>
-        <strong class="board-set-name">{machine()?.name}</strong>
+        <strong class="board-set-name">{lessonName()}</strong>
         <div
           class="columns locker-layout"
           style={{ "--door": COLORS[machine()?.color ?? 0].color }}
@@ -815,7 +820,7 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
       </Button>
       <p id={errorId()} data-testid="set-task-error" class="field-error" hidden />
       <details class="task-title-details" open={titleOpen}>
-        <summary data-testid="set-task-title-toggle">Nazwa i kolejność zadania</summary>
+        <summary data-testid="set-task-title-toggle">Nazwa zadania</summary>
         <label class="sr-only" for={titleId()}>
           Nazwa zadania {number()}
         </label>
@@ -831,34 +836,9 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
             updateDraftStatus();
           }}
         />
-        <div class="kl-actions">
-          <Button
-            variant="text"
-            disabled={props.index() === 0}
-            onClick={() => moveTask(props.index(), -1)}
-          >
-            W górę
-          </Button>
-          <Button
-            variant="text"
-            disabled={number() === tasks().length}
-            onClick={() => moveTask(props.index(), 1)}
-          >
-            W dół
-          </Button>
-        </div>
       </details>
     </div>
   );
-}
-function moveTask(index: number, direction: -1 | 1) {
-  const rows = editorDraft().tasks;
-  const next = index + direction;
-  if (!rows[next]) return;
-  [rows[index], rows[next]] = [rows[next], rows[index]];
-  renderTasks();
-  updateDraftStatus();
-  el("url-" + next).focus();
 }
 /** Remove a task row and offer undo until the notification closes. */
 function removeTask(index: number) {
@@ -942,7 +922,7 @@ function addBulkTasks() {
   if (!lines.length) message = "Wklej co najmniej jeden link.";
   else if (existing.length + lines.length > MAX_TASKS)
     message =
-      "W jednym Ocenomacie zmieszczą się 24 zadania. Pozostało miejsc: " +
+      "W zestawie zmieszczą się 24 zadania. Pozostało miejsc: " +
       (MAX_TASKS - existing.length) +
       ".";
   else {
@@ -1159,7 +1139,7 @@ async function openBox(id: string, opener: HTMLButtonElement) {
   if (!task) return;
   const qr = makeQR(task.url);
   if (!qr) {
-    showError("Nie udało się utworzyć kodu. Sprawdź link w edycji Ocenomatu.");
+    showError("Nie udało się utworzyć kodu. Sprawdź link w edycji zestawu.");
     return;
   }
   const number = m.round.boxes.indexOf(box) + 1;

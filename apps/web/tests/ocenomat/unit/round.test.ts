@@ -2,11 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   contentSignature,
+  initialState,
   makeRound,
   normalizeURL,
+  setName,
   validateState,
   validURL,
 } from "../../../src/features/ocenomat/model.ts";
+
+test("Paczkomat displays the new sample name without renaming saved sets", () => {
+  const sample = initialState().machines[0];
+  assert.equal(sample.name, "Przykładowy Paczkomat");
+  sample.name = "Przykładowy Ocenomat";
+  assert.equal(setName(sample), "Przykładowy Paczkomat");
+  assert.equal(sample.name, "Przykładowy Ocenomat");
+  assert.equal(setName({ ...sample, demo: false }), "Przykładowy Ocenomat");
+  assert.equal(setName({ ...sample, name: "Ułamki" }), "Ułamki");
+});
 
 const library = {
   activeId: "m",

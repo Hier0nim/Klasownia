@@ -48,11 +48,18 @@ export function blankTask(): CabinetTask {
     url: "",
   };
 }
+const sampleName = "Przykładowy Paczkomat";
+
+/** Show the current sample label without rewriting saved sets or backups. */
+export function setName(set: CabinetSet) {
+  return set.demo && set.name === "Przykładowy Ocenomat" ? sampleName : set.name;
+}
+
 /** Include a labelled example on first use. */
 export function initialState(): CabinetState {
   const m = {
     id: uid(),
-    name: "Przykładowy Ocenomat",
+    name: sampleName,
     color: 0,
     demo: true,
     tasks: Array.from({ length: 12 }, (_, i) => ({
@@ -104,7 +111,7 @@ function validID(value: unknown): value is string {
 /** Check that every imported link fits in a QR code. */
 export function validateState(data: unknown): CabinetState {
   if (!isRecord(data) || !Array.isArray(data.machines) || data.machines.length > MAX_MACHINES)
-    throw new Error("Ten plik nie jest poprawną kopią Ocenomatu.");
+    throw new Error("Ten plik nie jest poprawną kopią Paczkomatu.");
   const ids = new Set<string>();
   const machines = data.machines.map((m: unknown) => {
     if (
@@ -120,7 +127,7 @@ export function validateState(data: unknown): CabinetState {
       !Array.isArray(m.tasks) ||
       m.tasks.length > MAX_TASKS
     )
-      throw new Error("Kopia zawiera nieprawidłowy Ocenomat.");
+      throw new Error("Kopia zawiera nieprawidłowy zestaw zadań.");
     ids.add(m.id);
     const taskIds = new Set<string>();
     const tasks = m.tasks.map((t: unknown) => {

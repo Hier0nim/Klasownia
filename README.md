@@ -1,7 +1,7 @@
 # Klasownia
 
 Klasownia is a browser app for teachers. Use it to draw names, make teams,
-run matches and timers, and share tasks through Ocenomat lockers.
+run matches and timers, and share tasks through Paczkomat lockers.
 
 ## Run locally
 
