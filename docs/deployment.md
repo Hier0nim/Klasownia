@@ -11,7 +11,7 @@ Create `~/apps/klasownia/` with empty `data/` and `keys/` directories (all
 The rendered Compose config contains the Brevo key.
 
 - Proxy `https://api.klasownia.pl` to `127.0.0.1:$KLASOWNIA_PORT`. Preserve
-  `Origin`, cookies, preflight requests and WebSocket upgrades. Set
+  `Origin`, cookies and preflight requests. Set
   `X-Forwarded-For` and `X-Forwarded-Proto`. Omit query strings, cookies and
   bodies from logs.
 - Mount Cytrus outside the project. Test directory renames. Serve `klasownia/`

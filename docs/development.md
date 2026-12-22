@@ -7,6 +7,7 @@
 | [`apps/web/src/app/`](../apps/web/src/app/)                 | Routes, lesson controller and manual JSON transfer  |
 | [`apps/web/src/classroom/`](../apps/web/src/classroom/)     | Classroom records, rules and native backups         |
 | [`apps/web/src/storage/`](../apps/web/src/storage/)         | IndexedDB transactions and subscriptions            |
+| [`apps/web/src/sync/`](../apps/web/src/sync/)               | Background delivery and the HTTP contract           |
 | [`apps/web/src/features/`](../apps/web/src/features/)       | Tool commands, models, views, and styles            |
 | [`apps/web/src/ui/`](../apps/web/src/ui/)                   | Shared controls, dialogs, icons, and hints          |
 | [`apps/web/src/theme/`](../apps/web/src/theme/)             | CSS tokens and base styles                          |
@@ -29,9 +30,8 @@ profile per checkout. Browsers keep saves and cookies for `localhost` and
 Vite proxies the API and reloads web changes without the service worker.
 Restart `devenv up` after changing dependencies or process settings.
 
-Export a JSON backup before reloading or closing the page. The web app keeps
-classroom edits in memory. The [browser storage test](../apps/web/tests/storage/browser/classroom-storage.spec.ts)
-opens the classroom database separately in a disposable profile.
+The browser saves classroom changes in IndexedDB. Export a JSON backup in
+"Moje dane" before clearing site data. Finish editing open forms first.
 
 The API migrates SQLite at startup. Deleting the database alone leaves the
 keyring and browser data intact. For a full reset, back up any saves you need,
@@ -77,23 +77,24 @@ and look up linked email addresses.
 
 After pairing, read `GET /api/sync/` for the workspace ID, generation and
 cursor. `emailLinked` indicates a verified address without disclosing it.
-When the cursor is zero, only a device with `canInitialUpload: true` may call
-`POST /api/sync/teaching/initial-upload`. The other device waits for the
-first upload and cannot restore a backup into the shared workspace. Until
-then, commands return `409 workspaceNotInitialized`.
+Only a device with `canInitialUpload: true` can publish the first snapshot.
 
-A restore replaces all teaching data. Confirm the current workspace and cursor
-before calling `POST /api/sync/teaching/restore`. Both transfers take `deviceId`
-in the query. Send `workspaceId`, `generation`, `baseCursor`, `mutationId` and
-`documents` in the body. For each
-[local entry](../apps/web/src/app/teaching-documents.ts), include `key`,
-`version` and `contents`. The API validates the complete save and writes the
-rows in one transaction.
+**Replacement overwrites shared classroom data.** Export each device's
+local copy first. Check the generation and cursor the teacher reviewed before
+calling `POST /api/sync/replace`. A successful replacement assigns a fresh
+generation UUID. Devices using a previous generation must review their data.
 
-Use `GET /api/sync/teaching` with `workspaceId`, `deviceId` and `generation`.
-Omit `after` for a full read. Set it to the last applied cursor for changes,
-including deletions. Advance that cursor only after saving the entire result.
-A command receipt confirms one write, not every change up to its cursor.
+Use `POST /api/sync/write` for ordinary edits. Each batch carries the expected
+versions of the records it changes and guards for related reads. Retry with
+the same batch ID and exact bytes. The API returns the original receipt.
+
+Use `GET /api/sync/pull` with `workspaceId` and `cursor=0` for a snapshot.
+For changes, send the generation and the last fully installed cursor.
+Advance that cursor only after saving the entire response, including
+deletions. A write receipt can skip changes made by other devices.
+
+See [storage and recovery](sync.md) for the transaction boundaries and an
+isolated rehearsal.
 
 ### Device and request limits
 
@@ -102,34 +103,11 @@ The default is 20 sessions per workspace. Offline sessions count. First pairing
 needs two slots. If the API returns `409 deviceLimitExceeded`, sign out or
 revoke a device before connecting another.
 
-The API limits incoming requests, not stored data. A series of edits can make
-a save too large for initial upload or restore. Keep the original offline
-backup and pending edits. Do not rely on a successful edit as proof that the
-whole save will fit in a restore request.
-
-| HTTP 413 code      | What the API measures                        | Fixed limit         |
-| ------------------ | -------------------------------------------- | ------------------- |
-| `requestTooLarge`  | Command request body                         | 30 MiB + 4096 bytes |
-| `requestTooLarge`  | Initial upload or restore body               | 616 MiB             |
-| `tokenTooLarge`    | Encoded JSON token in a transfer             | 30 MiB              |
-| `entryTooLarge`    | UTF-8 bytes of one decoded `contents` string | 5 MiB               |
-| `transferTooLarge` | Sum of decoded `contents` byte lengths       | 100 MiB             |
-
-The API returns `code` and `limitBytes` and rejects the whole request without
-changing the workspace or advancing its cursor.
-
-### Sync limits and recovery
-
-The API uses the time it receives a timer command, so offline times are
-provisional. Selecting an Ocenomat set changes only the current tab.
-
-Sync rejects combined edits such as creating and selecting a lesson, copying
-and selecting a division, or applying timer settings and starting the clock.
-Generating a tournament schedule, editing several pupils at once and extending
-a running timer also fail without blocking later saves.
-
-Before reloading shared data, export unsent changes in Moje dane. Save or
-cancel drafts in other tabs before restoring a backup or signing out.
+The API returns HTTP 413 for a request over 16 MiB, a game over 7 MiB or
+workspace record values totaling over 16 MiB. A score edit includes the
+original game and its edited copy. A batch can include up to 50,000 changes
+and guards combined. Keep the original export if a replacement exceeds a
+limit. Rejection leaves the workspace cursor intact.
 
 ## Checks
 
@@ -138,6 +116,9 @@ From the repo root in `devenv shell`:
 - `npm run check` checks formatting and TypeScript and runs the Node tests.
 - `npm run build` builds the offline site in `apps/web/dist`.
 - `scripts/check-api.sh` builds, checks formatting and runs the API tests.
+- `scripts/contracts/check.sh` checks the generated HTTP types. Pass `--update`
+  after editing the API contract and inspect `apps/web/src/sync/contract.d.ts`.
+- `scripts/check-sync.sh` tests HTTPS pairing and delivery on temporary databases.
 - `npm run test:browser` builds and tests the site under `/school/`.
 
 Install browsers with `npx playwright install chromium firefox` or set

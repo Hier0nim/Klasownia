@@ -7,7 +7,7 @@ Run the checks from the repo root.
 - Use Node for web logic and xUnit for API rules. Cover edge cases here,
   such as copying a roster with two participants who share a name.
 - Use integration tests for storage with `fake-indexeddb`, file-backed SQLite,
-  migrations, authentication, HTTP contracts and SignalR messages.
+  migrations, authentication, HTTP contracts and delivery retries.
 - Use Playwright for real browser input, rendering, storage across reloads
   and journeys that span clients. When you move variants to lower levels,
   keep one representative path through the UI.

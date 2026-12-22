@@ -49,6 +49,7 @@ jobs:
           npm ci
           npm run check
           scripts/check-api.sh
+          scripts/contracts/check.sh
 
       - name: Test the frontend and browser storage in Chromium and Firefox
         shell: devenv shell -- bash -e {0}
@@ -57,6 +58,7 @@ jobs:
           export PATH="$DEVENV_PROFILE/bin:/usr/bin:$PATH"
           node_modules/.bin/playwright install --with-deps firefox chromium
           npm run test:browser -w apps/web -- --workers=2
+          scripts/check-sync.sh
 
       - run: bash infra/mikrus/test-upload.sh
       - run: bash infra/mikrus/test-deploy.sh
