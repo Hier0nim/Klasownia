@@ -93,6 +93,16 @@ For changes, send the generation and the last fully installed cursor.
 Advance that cursor only after saving the entire response, including
 deletions. A write receipt can skip changes made by other devices.
 
+Forward WebSocket upgrades for `/api/changes` to the same API instance and
+preserve the browser's `Origin` header. The SignalR connection uses the device
+cookie. A `changed` notification tells the browser to pull over HTTP. It
+contains no classroom data.
+
+One visible tab per workspace listens for notifications. It checks for missed
+changes every 20 seconds and pulls again on reconnect. If the socket cannot
+connect, the tab checks every 3 seconds. Set `VITE_SYNC_HINTS=false` when
+building the web app to use polling alone.
+
 See [storage and recovery](sync.md) for the transaction boundaries and an
 isolated rehearsal.
 

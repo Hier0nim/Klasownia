@@ -19,11 +19,30 @@ export async function shareClassroom(page: Page, other: Page) {
   await page.getByTestId("sync-upload").click();
   await expect(page.getByTestId("data-close")).toHaveCount(0);
   await other.bringToFront();
+  // Observe native frames because Firefox may omit Playwright's websocket event.
+  await other.addInitScript(() => {
+    const hints: string[] = [];
+    Object.assign(window, { hints });
+    window.WebSocket = class extends WebSocket {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args);
+        if (!this.url.endsWith("/api/changes")) return;
+        this.addEventListener("message", ({ data }) => {
+          for (const frame of String(data).split("\x1e")) {
+            if (!frame) continue;
+            const message = JSON.parse(frame);
+            if (message.type === 1 && message.arguments.length === 0) hints.push(message.target);
+          }
+        });
+      }
+    };
+  });
+  const hints = () => other.evaluate(() => (window as Window & { hints?: string[] }).hints ?? []);
   await other.getByTestId("sync-switch").click({ timeout: 15000 });
   await expect(other.getByTestId("data-close")).toHaveCount(0);
   await remote.open();
   await remote.expectClassVisible("7B · przykład");
-  await page.bringToFront();
+  await expect.poll(hints).toContain("ready");
   await classes.open();
   // Keep the browser's real upload and cookie handling. Lose only the first committed reply.
   const attempts = await page.evaluateHandle(() => {
@@ -43,10 +62,12 @@ export async function shareClassroom(page: Page, other: Page) {
   });
   await classes.add("5A", ["Ola", "Piotr"]);
   await classes.expectClassVisible("5A");
+  await expect.poll(hints).toContain("changed");
   await expect.poll(() => attempts.evaluate((rows) => rows.length), { timeout: 25000 }).toBe(2);
   const writes = await attempts.jsonValue();
   expect(writes[0].status).toBe(200);
   expect(writes[1]).toEqual(writes[0]);
+  expect((await hints()).filter((hint) => hint === "changed")).toHaveLength(1);
   await attempts.dispose();
   await other.bringToFront();
   await expect(other.getByTestId("class-name").filter({ hasText: "5A" })).toHaveCount(1, {
@@ -90,12 +111,10 @@ export async function shareClassroom(page: Page, other: Page) {
     timeout: 30000,
   });
   await page.getByTestId("data-close").click();
-  const pulled = other.waitForResponse(
-    (response) => response.url().includes("/api/sync/pull?") && response.ok(),
-    { timeout: 15000 },
-  );
   await other.bringToFront();
-  await pulled;
+  const remoteTimer = new CykPage(other);
+  await remoteTimer.open();
+  await remoteTimer.expectPaused();
   const receiving = new WorkspacePage(other);
   await receiving.open();
   await receiving.enableDarkTheme();

@@ -126,7 +126,8 @@ internal static class BrowserAccess
         app.Use(async (context, next) =>
         {
             var request = context.Request;
-            if ((request.Headers.ContainsKey("Origin") && request.Headers.Origin != webOrigin) ||
+            if (((request.Headers.ContainsKey("Origin") || request.Path.StartsWithSegments(ChangeHub.Path)) &&
+                 request.Headers.Origin != webOrigin) ||
                 (!request.IsHttps && request.Path != "/api/health"))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -138,11 +139,15 @@ internal static class BrowserAccess
         app.UseCors();
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseWebSockets();
         app.Use(async (context, next) =>
         {
             var request = context.Request;
+            // HTTP/2 upgrades use CONNECT. The hub requires a device cookie and the exact web origin.
+            var changeSocket = HttpMethods.IsConnect(request.Method) && request.Path == ChangeHub.Path &&
+                context.WebSockets.IsWebSocketRequest;
             if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) &&
-                !HttpMethods.IsOptions(request.Method))
+                !HttpMethods.IsOptions(request.Method) && !changeSocket)
             {
                 var antiforgery = context.RequestServices.GetRequiredService<IAntiforgery>();
                 if (request.Headers.Origin != webOrigin || !await antiforgery.IsRequestValidAsync(context))

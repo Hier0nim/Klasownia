@@ -38,10 +38,12 @@ internal static class ClassroomEndpoints
         sync.MapGet("/", HeadAsync).Produces<Head>();
         sync.MapGet("/pull", PullAsync).RequireRateLimiting("sync-read").Produces<Pull>();
         sync.MapPost("/write", (HttpContext http, KlasowniaDbContext db, DeviceSessions sessions,
-            TimeProvider clock, CancellationToken token) => WriteAsync(false, http, db, sessions, clock, token))
+            TimeProvider clock, ChangeNotifications changes, CancellationToken token) =>
+            WriteAsync(false, http, db, sessions, clock, changes, token))
             .RequireRateLimiting("sync-save").Accepts<Batch>("application/json").Produces<Receipt>();
         sync.MapPost("/replace", (HttpContext http, KlasowniaDbContext db, DeviceSessions sessions,
-            TimeProvider clock, CancellationToken token) => WriteAsync(true, http, db, sessions, clock, token))
+            TimeProvider clock, ChangeNotifications changes, CancellationToken token) =>
+            WriteAsync(true, http, db, sessions, clock, changes, token))
             .RequireRateLimiting("sync-transfer").Accepts<Replacement>("application/json").Produces<Receipt>();
     }
 
@@ -106,7 +108,7 @@ internal static class ClassroomEndpoints
     }
 
     private static async Task<IResult> WriteAsync(bool replacing, HttpContext http, KlasowniaDbContext db,
-        DeviceSessions sessions, TimeProvider clock, CancellationToken cancellationToken)
+        DeviceSessions sessions, TimeProvider clock, ChangeNotifications changes, CancellationToken cancellationToken)
     {
         var request = http.Request;
         if (!request.HasJsonContentType())
@@ -238,6 +240,7 @@ internal static class ClassroomEndpoints
         });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
+        changes.Committed(workspace.Id, sessions.Current.Id);
         return Results.Ok(new Receipt(workspace.Id, workspace.Generation, batch.BatchId, workspace.Cursor));
     }
 }

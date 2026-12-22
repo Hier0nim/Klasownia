@@ -18,7 +18,11 @@ import type { PendingEncodeInput, StoreAdmin, StoredPending } from "../storage/t
 
 export type { ReplicaSnapshot } from "../storage/replica.ts";
 
+export type ChangeEvent = "ready" | "changed" | "disconnected" | "waiting" | "polling";
+
 export interface DeliveryTransport {
+  /** Hints only. The pull response remains authoritative for cursor and generation. */
+  listen?(notify: (event: ChangeEvent) => void): () => void;
   write(bytes: Uint8Array): Promise<void>;
   pull(generation: string, cursor: number): Promise<ReplicaSnapshot>;
 }
@@ -130,6 +134,9 @@ export function startDelivery(
 ): () => void {
   let stopped = false;
   let attempting = false;
+  let trailingPull = false;
+  let slowPoll = false;
+  let stopHints: (() => void) | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let backoff = 250;
   let waitToLock: AbortController | undefined;
@@ -191,6 +198,7 @@ export function startDelivery(
   function stopInternal(): void {
     if (stopped) return;
     stopped = true;
+    stopHints?.();
     for (const onStop of [...stopWaiters]) onStop();
     stopWaiters.clear();
     clearRetry();
@@ -220,11 +228,14 @@ export function startDelivery(
   function schedulePeriodic(): void {
     clearPeriodic();
     if (stopped || !visible()) return;
-    periodicTimer = setTimeout(() => {
-      periodicTimer = undefined;
-      if (stopped || !visible()) return;
-      wake(false);
-    }, 3_000);
+    periodicTimer = setTimeout(
+      () => {
+        periodicTimer = undefined;
+        if (stopped || !visible()) return;
+        wake(false);
+      },
+      slowPoll ? 20_000 : 3_000,
+    );
     unrefTimer(periodicTimer);
   }
 
@@ -375,6 +386,7 @@ export function startDelivery(
   async function attempt(): Promise<void> {
     if (stopped || attempting) return;
     attempting = true;
+    trailingPull = false;
     try {
       let outcome: Outcome;
       try {
@@ -413,10 +425,23 @@ export function startDelivery(
         return;
       }
       backoff = 250;
-      schedulePeriodic();
+      if (trailingPull) scheduleContinue();
+      else schedulePeriodic();
     } finally {
       attempting = false;
     }
+  }
+
+  function onChange(event: ChangeEvent) {
+    if (stopped) return;
+    if (event !== "changed") slowPoll = event === "ready" || event === "waiting";
+    if (event === "polling" || event === "waiting") {
+      if (periodicTimer !== undefined) schedulePeriodic();
+      return;
+    }
+    // A commit can land after the server read but before local installation.
+    if (attempting) trailingPull = true;
+    else if (retryTimer === undefined && continueTimer === undefined) wake(false);
   }
 
   function wake(resetBackoff = true): void {
@@ -468,6 +493,7 @@ export function startDelivery(
     }
     throw error;
   }
+  stopHints = transport.listen?.(onChange);
   wake();
   return stopInternal;
 }

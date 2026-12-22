@@ -1,5 +1,8 @@
 import * as v from "valibot";
+import { listenForChanges } from "./changes.ts";
+import type { ChangeEvent } from "./delivery.ts";
 import {
+  apiOrigin,
   ApiError,
   counter,
   csrf,
@@ -108,6 +111,10 @@ export function transport(workspaceId: string) {
   }
 
   return {
+    listen(notify: (event: ChangeEvent) => void) {
+      if (import.meta.env.VITE_SYNC_HINTS === "false") return () => {};
+      return listenForChanges(apiOrigin, workspaceId, notify);
+    },
     snapshot: () => read(),
     pull: read,
     async write(bytes: Uint8Array) {

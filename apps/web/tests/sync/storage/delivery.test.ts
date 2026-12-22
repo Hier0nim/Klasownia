@@ -473,6 +473,48 @@ test("delivery shadows dirty scopes, preserves local export, reports durable att
   stopResolved();
 });
 
+test("notifications during a pull cause one trailing pull and stop with delivery", async (t) => {
+  const generation = crypto.randomUUID();
+  const admin = await openReplica(crypto.randomUUID(), generation);
+  t.after(() => admin.close());
+  await installSnapshot(admin, baselineSnapshot(generation, 0));
+  const first = deferred<ReplicaSnapshot>();
+  const cursors: number[] = [];
+  let hint!: (event: "ready" | "changed") => void;
+  let closed = false;
+  const stop = startDelivery(
+    admin,
+    {
+      async write() {
+        throw new Error("unexpected write");
+      },
+      async pull(_, cursor) {
+        cursors.push(cursor);
+        if (cursors.length === 1) return first.promise;
+        return { generation, cursor: 2, records: [], deleted: [] };
+      },
+      listen(notify) {
+        hint = notify;
+        return () => {
+          closed = true;
+        };
+      },
+    },
+    recordStates().notify,
+  );
+  t.after(stop);
+  await waitFor(() => cursors.length === 1, "initial pull");
+  hint("ready");
+  hint("changed");
+  hint("changed");
+  first.resolve({ generation, cursor: 1, records: [], deleted: [] });
+  await waitFor(() => cursors.length === 2, "trailing pull", 1500);
+  stop();
+  hint("changed");
+  assert.equal(closed, true);
+  assert.deepEqual(cursors, [0, 1]);
+});
+
 test("delivery pulls periodically while visible without local edits", async (t) => {
   const workspaceId = crypto.randomUUID();
   const generation = crypto.randomUUID();

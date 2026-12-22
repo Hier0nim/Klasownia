@@ -2,6 +2,7 @@ using System.Data.Common;
 using Klasownia.Api;
 using Klasownia.Api.Auth;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Http.Timeouts;
 using Microsoft.EntityFrameworkCore;
 
@@ -34,6 +35,9 @@ var webOrigin = builder.Configuration["WebOrigin"] ?? "https://klasownia.pl";
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.None);
 builder.Services.AddSingleton(SyncLimits.Read(builder.Configuration));
 builder.Services.AddBrowserAccess(webOrigin);
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<ChangeNotifications>();
+builder.Services.AddHostedService(services => services.GetRequiredService<ChangeNotifications>());
 if (builder.Environment.IsEnvironment("Contract"))
 {
     builder.Services.AddOpenApi("classroom", options =>
@@ -114,6 +118,11 @@ app.MapRecoveryEndpoints();
 app.MapEmailEndpoints();
 app.MapDeviceEndpoints();
 app.MapClassroom();
+app.MapHub<ChangeHub>(ChangeHub.Path, options =>
+{
+    options.Transports = HttpTransportType.WebSockets;
+    options.CloseOnAuthenticationExpiration = true;
+}).RequireAuthorization();
 if (app.Environment.IsEnvironment("Contract"))
 {
     app.MapOpenApi();
