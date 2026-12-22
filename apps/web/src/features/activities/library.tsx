@@ -1,7 +1,7 @@
 import { For, Show, createSignal, flush } from "solid-js";
 import { render, type JSX } from "@solidjs/web";
 import { trackDraft } from "../../ui/dismiss.ts";
-import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
+import { Button, DialogFrame, Options } from "../../ui/controls.tsx";
 import {
   activityLabels,
   activityName,
@@ -14,7 +14,9 @@ import type { SavedClass } from "../../app/workspace-schema.ts";
 import { ActivityDetails } from "./details.tsx";
 import "./library.css";
 
-/** Browse one tool's saved lessons. Props supply the tool, records and persistence callbacks. */
+type LibraryAction = "archive" | "remove" | "restore";
+
+/** Browse the current tool's lessons. */
 interface LibraryProps {
   tool: ActivityTool;
   classFilter?: string;
@@ -24,24 +26,13 @@ interface LibraryProps {
   live: () => boolean;
   canCopy: () => boolean;
   close: () => void;
-  /** Null while saving, an error on failure, otherwise empty. */
-  creationStatus: () => string | null;
-  resetCreation: () => void;
   create: (classId?: string) => void;
   copy: () => void;
   open: (record: Activity) => void;
-  rename: (
-    form: HTMLFormElement,
-    key: string,
-    name: string,
-    saved: () => void,
-    reload: () => void,
-  ) => void;
+  rename: (form: HTMLFormElement, record: Activity, name: string, saved: () => void) => void;
   renameActions: (cancel: () => void) => JSX.Element;
   resetRename: () => void;
-  archive: (record: Activity) => void;
-  remove: (record: Activity) => void;
-  restore: (record: Activity) => void;
+  change: (record: Activity, action: LibraryAction) => Promise<void>;
 }
 
 /** Class IDs are opaque, including literal "*". Only the select uses sentinel values. */
@@ -90,14 +81,7 @@ function ActivityLibrary(props: LibraryProps) {
     focusList(index);
   }
 
-  /** Refresh row summaries after a local edit. */
-  function refresh() {
-    props.resetCreation();
-    setRecords(props.records());
-  }
-
   function rename(record: Activity) {
-    props.resetCreation();
     setEditing(record.id);
     flush();
     trackDraft(nameInput.form!);
@@ -116,36 +100,28 @@ function ActivityLibrary(props: LibraryProps) {
     (trigger ?? layout.querySelector<HTMLElement>("#dialog-title"))?.focus();
   }
 
-  function saveName(event: SubmitEvent) {
+  function saveName(event: SubmitEvent, record: Activity) {
     event.preventDefault();
     const name = nameInput.value.trim();
     if (!name) return nameInput.focus();
-    const key = editing();
-    if (key === null) return;
-    if (!(event.currentTarget instanceof HTMLFormElement)) return;
-    props.rename(
-      event.currentTarget,
-      key,
-      name,
-      () => {
-        refresh();
-        finishRename(key);
-      },
-      () => {
-        refresh();
-        const latest = visible().find((record) => record.id === key && !record.archived);
-        if (latest) rename(latest);
-        else finishRename(key);
-      },
-    );
+    props.rename(nameInput.form!, record, name, () => {
+      setRecords(props.records());
+      finishRename(record.id);
+    });
   }
 
-  /** Move a record to the archive and focus a surviving row. @param record Activity to archive. */
-  function archive(record: Activity) {
+  /** Refresh from the saved list even when another tab changed the selected record. */
+  async function change(record: Activity, action: LibraryAction) {
     const index = visible().findIndex((item) => item.id === record.id);
-    props.archive(record);
-    refresh();
-    focusList(index);
+    await props.change(record, action);
+    if (!layout.isConnected) return;
+    const latest = props.records();
+    setRecords(latest);
+    if (action === "restore") {
+      const restored = latest.find((item) => item.id === record.id);
+      if (restored) setSection(activitySection(props.tool, restored));
+    }
+    inspect(null, action === "restore" ? undefined : index);
   }
 
   /** Switch the delete prompt and focus its non-destructive action. @param confirm Whether the prompt is open. */
@@ -157,14 +133,6 @@ function ActivityLibrary(props: LibraryProps) {
       ?.focus();
   }
 
-  /** Delete an archived record and return to its neighbors. @param record Activity to remove. */
-  function remove(record: Activity) {
-    const index = visible().findIndex((item) => item.id === record.id);
-    props.remove(record);
-    refresh();
-    inspect(null, index);
-  }
-
   function row(record: Activity) {
     const current = record.id === props.current();
     const name = activityName(props.tool, record);
@@ -174,7 +142,7 @@ function ActivityLibrary(props: LibraryProps) {
       label && name !== label && !name.startsWith(label + " (") && !name.startsWith(label + " · ");
     const actions = [
       { testId: "lesson-rename", label: "Zmień nazwę", onClick: () => rename(record) },
-      { testId: "lesson-archive", label: "Archiwizuj", onClick: () => archive(record) },
+      { testId: "lesson-archive", label: "Archiwizuj", onClick: () => change(record, "archive") },
     ];
     return (
       <li
@@ -211,7 +179,11 @@ function ActivityLibrary(props: LibraryProps) {
             </>
           }
         >
-          <form class="lesson-rename" data-key={record.id} onSubmit={saveName}>
+          <form
+            class="lesson-rename"
+            data-key={record.id}
+            onSubmit={(event) => saveName(event, record)}
+          >
             <label class="sr-only" for="lesson-name">
               Nazwa
             </label>
@@ -243,14 +215,6 @@ function ActivityLibrary(props: LibraryProps) {
             title={labels.title}
             actions={
               <>
-                {props.creationStatus() === null && (
-                  <span role="status" data-testid="lesson-saving">
-                    Zapisywanie…
-                  </span>
-                )}
-                {props.creationStatus() && (
-                  <FormMessage id="lesson-save-message" message={props.creationStatus() ?? ""} />
-                )}
                 <Button data-testid="lesson-close" onClick={props.close}>
                   Zamknij
                 </Button>
@@ -380,7 +344,7 @@ function ActivityLibrary(props: LibraryProps) {
                       <Button
                         variant="danger"
                         data-testid="lesson-confirm-delete"
-                        onClick={() => remove(record())}
+                        onClick={() => change(record(), "remove")}
                       >
                         Usuń trwale
                       </Button>
@@ -395,13 +359,8 @@ function ActivityLibrary(props: LibraryProps) {
                         Usuń
                       </Button>
                       <Button
-                        onClick={() => {
-                          const item = record();
-                          props.restore(item);
-                          refresh();
-                          setSection(activitySection(props.tool, item));
-                          inspect(null);
-                        }}
+                        data-testid="lesson-restore"
+                        onClick={() => change(record(), "restore")}
                       >
                         Przywróć
                       </Button>

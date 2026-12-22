@@ -1,20 +1,8 @@
 import { navigationLayout, type ToolNavigation } from "../app/navigation.ts";
 import { Illustration } from "./art.tsx";
 import { Button, BoardButton, Options, type OptionAction } from "./controls.tsx";
-import { tools, icon, type Tool } from "../app/tools.ts";
+import { tools, type Tool } from "../app/tools.ts";
 import type { JSX } from "@solidjs/web";
-
-/** Display a tool icon with its theme colour. */
-export function ToolMark(props: { tool: Tool; class: string }) {
-  const color = tools[props.tool][2];
-  return (
-    <span
-      class={props.class + (color ? " kl-activity" : "")}
-      style={{ "--kl-activity-color": color && "var(--kl-paint-" + color + ")" }}
-      innerHTML={icon(props.tool === "klasy" ? "classes" : props.tool)}
-    />
-  );
-}
 
 type ToolMenuProps = {
   tool: Tool;

@@ -19,11 +19,9 @@ internal sealed class Workspace
 
     [DatabaseGenerated(DatabaseGeneratedOption.None)]
     public Guid Id { get; private set; }
-    public long Generation { get; set; }
+    public Guid Generation { get; set; }
     public long Cursor { get; set; }
 
-    /// <summary>Highest pruned commit. Older baselines cannot safely identify retries.</summary>
-    public long MinimumCursor { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     public byte[]? EmailHash { get; set; }

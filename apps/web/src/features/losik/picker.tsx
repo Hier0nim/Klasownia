@@ -2,6 +2,7 @@ import { For, createMemo } from "solid-js";
 import { Button, Segmented } from "../../ui/controls.tsx";
 import { Illustration } from "../../ui/art.tsx";
 import { Roster } from "../classes/views.tsx";
+import { displayName, displayNames } from "../participants/names.ts";
 
 /** Display a single draw or an ordered queue for the current lesson. */
 export function Picker(
@@ -14,7 +15,10 @@ export function Picker(
   // Route focus follows this ID when the queue swaps its primary button.
   const queueActionId = "picker-queue-action";
   const picker = props.picker;
-  const names = createMemo(() => new Map(props.students.map((person) => [person.id, person.name])));
+  const labels = createMemo(() => displayNames([...props.roster.students, ...props.students]));
+  const names = createMemo(
+    () => new Map(props.students.map((person) => [person.id, displayName(person, labels())])),
+  );
   const queue = createMemo(() => picker.queue.filter((id) => names().has(id)));
   const queueMode = () => picker.mode === "queue";
   const winner = createMemo(() => names().get(queueMode() ? queue()[0] : picker.current));
@@ -125,6 +129,16 @@ export function Picker(
                         ? "Losuj następną osobę"
                         : "Losuj"}
                   </Button>
+                  {winner() && remaining() > 0 && (
+                    <Button
+                      variant="text"
+                      class="board-hide"
+                      data-action="redraw-person"
+                      title="Wróć z wylosowaną osobą do puli i wybierz inną"
+                    >
+                      Losuj ponownie
+                    </Button>
+                  )}
                   {winner() && (
                     <Button
                       variant="text"
@@ -132,7 +146,9 @@ export function Picker(
                       data-action="skip-person"
                       title="Pomiń tę osobę i losuj dalej"
                     >
-                      Oznacz nieobecność
+                      {props.students.find((person) => person.id === picker.current)?.temporary
+                        ? "Usuń gościa"
+                        : "Oznacz nieobecność"}
                     </Button>
                   )}
                 </>

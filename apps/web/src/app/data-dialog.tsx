@@ -1,26 +1,27 @@
 import { createSignal, flush, Show } from "solid-js";
 import { installBackdrop } from "../ui/backdrop.ts";
 import { Icon } from "../ui/icon.tsx";
-import { apiOrigin, logoutPending } from "../features/sync/transport/http.ts";
-import { SyncPanel, SyncStatus } from "../features/sync/sync-dialog.tsx";
 import { BackupPanel } from "./backup-dialog.tsx";
-import { enrolled, persistence } from "./browser-storage.ts";
-import { saveState } from "./save-state.ts";
+import { SyncPanel } from "../features/sync/account/panel.tsx";
+import { apiOrigin } from "../features/sync/transport/http.ts";
 import { focusNavigation } from "./navigation.ts";
+import { hasDurableWorkspace } from "./workspace.tsx";
 import "./data-dialog.css";
 
 const headings = {
   home: "Moje dane",
   restore: "Wczytać kopię?",
-  pin: "Kod do połączenia",
-  code: "Połącz urządzenia",
+  pin: "Dodaj urządzenie",
+  qr: "Zeskanuj ten kod",
+  code: "Wpisz kod",
+  scan: "Dodaj urządzenie",
   comparing: "Czekamy na zgodę",
-  review: "Połączyć urządzenie?",
+  review: "Kody się zgadzają?",
   waiting: "Czekamy na dane",
   switch: "Wspólne dane",
   upload: "Co udostępnić?",
   key: "Plik odzyskiwania",
-  email: enrolled ? "Dodaj e-mail" : "Zaloguj się",
+  email: "Zaloguj się",
   collision: "Adres jest już zajęty",
   devices: "Połączone urządzenia",
   logout: "Wylogować się?",
@@ -30,6 +31,7 @@ const headings = {
 /** Shared navigation and transaction guard for the current dialog visit. */
 export interface DataFlow {
   invitationId?: string;
+  close: () => void;
   page: () => keyof typeof headings;
   go: (page: keyof typeof headings) => void;
   busy: () => boolean;
@@ -41,10 +43,8 @@ export interface DataFlow {
   active: () => boolean;
 }
 
-/** Match reading order to the available actions when a save needs immediate attention. */
 function DataBody(props: { flow: DataFlow; dirty: boolean }) {
   const { flow, dirty } = props;
-  const backupFirst = saveState() !== "saved";
   return (
     <div class="dialog-body data-body">
       {flow.locked() && (
@@ -60,10 +60,8 @@ function DataBody(props: { flow: DataFlow; dirty: boolean }) {
       >
         {flow.status().text}
       </p>
-      {enrolled && flow.page() === "home" && <SyncStatus detail />}
-      {backupFirst && <BackupPanel flow={flow} dirty={dirty} />}
-      {apiOrigin && persistence.damaged === null && !dirty && <SyncPanel flow={flow} />}
-      {!backupFirst && <BackupPanel flow={flow} dirty={dirty} />}
+      {apiOrigin && !dirty && hasDurableWorkspace() && <SyncPanel flow={flow} />}
+      <BackupPanel flow={flow} dirty={dirty} />
     </div>
   );
 }
@@ -78,14 +76,12 @@ export function createDataDialog(hasDraft: () => boolean) {
     const [locked, setLocked] = createSignal(false);
     const [status, setStatus] = createSignal<ReturnType<DataFlow["status"]>>({
       kind: "sync",
-      text:
-        apiOrigin && logoutPending()
-          ? "Wylogowano lokalnie. Po połączeniu z internetem zakończymy sesję na serwerze."
-          : "",
+      text: "",
     });
     let focusPending = false;
     const flow: DataFlow = {
       invitationId,
+      close,
       page,
       busy,
       locked,
@@ -139,6 +135,8 @@ export function createDataDialog(hasDraft: () => boolean) {
     openInvitation(id: string) {
       if (
         !apiOrigin ||
+        !hasDurableWorkspace() ||
+        hasDraft() ||
         document.querySelector("dialog[open]") ||
         document.body.classList.contains("board")
       )
@@ -146,13 +144,7 @@ export function createDataDialog(hasDraft: () => boolean) {
       opener = document.querySelector<HTMLElement>(".data-link")!;
       const flow = reset(id);
       dialog.showModal();
-      if (enrolled || hasDraft() || persistence.damaged !== null || logoutPending()) {
-        flow.notify(
-          "sync",
-          enrolled ? "To urządzenie jest już połączone." : "Nie można teraz połączyć urządzeń.",
-        );
-        flow.focus();
-      } else flow.go("code");
+      flow.go("scan");
     },
     Dialog: () => (
       <dialog

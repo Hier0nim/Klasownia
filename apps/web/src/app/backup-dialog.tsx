@@ -1,15 +1,18 @@
 import { DataSummary } from "./data-summary.tsx";
-import { saveState } from "./save-state.ts";
 import { createSignal } from "solid-js";
 import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/icon.tsx";
 import type { DataFlow } from "./data-dialog.tsx";
-import { parseBackup, type ParsedBackup } from "./backup.ts";
-import { otherDraft } from "../features/sync/transport/draft-lock.ts";
-import { restoreShared } from "../features/sync/transport/transfer.ts";
-import { enrolled, persistence } from "./browser-storage.ts";
+import {
+  exportSession,
+  importSession,
+  previewSession,
+  restoreRequiresReload,
+  storageDescription,
+} from "./workspace.tsx";
+import { isShared } from "./account-store.ts";
+import { ApiError } from "../features/sync/transport/http.ts";
 
-/** Download JSON or the original bytes of a damaged save. */
 function download(contents: string, prefix: string) {
   const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
   const link = document.createElement("a");
@@ -19,19 +22,16 @@ function download(contents: string, prefix: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Export current work or a specific rejected save only for the active view. */
-export async function downloadCopy(flow: DataFlow, rejectedId?: string) {
+export async function downloadCopy(flow: DataFlow) {
   if (!flow.active() || flow.busy()) return;
-  const page = flow.page();
   flow.setBusy(true);
   flow.notify("backup", "");
   try {
-    const contents = rejectedId
-      ? await persistence.sync.recovery(rejectedId)
-      : JSON.stringify(await persistence.exportBackup());
-    if (!flow.active() || flow.page() !== page) return;
-    download(contents, rejectedId ? "klasownia-odzyskiwanie" : "klasownia");
+    const copy = await exportSession();
+    if (!flow.active()) return;
+    download(JSON.stringify(copy), "klasownia");
     flow.notify("backup", "Rozpoczęto pobieranie kopii.");
+    return true;
   } catch {
     flow.notify("backup", "Nie udało się pobrać kopii. Sprawdź dostęp przeglądarki do zapisu.");
     flow.focus();
@@ -43,12 +43,12 @@ export async function downloadCopy(flow: DataFlow, rejectedId?: string) {
 /** Draft inputs are not in the file. Keep export available, but don't replace their workspace. */
 export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
   const { flow } = props;
-  const damaged = persistence.damaged;
-  const [backup, setBackup] = createSignal<ParsedBackup>();
+  const notice = storageDescription();
+  const reload = restoreRequiresReload();
+  const [backup, setBackup] = createSignal<Awaited<ReturnType<typeof previewSession>>>();
   const setMessage = (text: string) => flow.notify("backup", text);
   let fileField!: HTMLInputElement;
   let revision = 0;
-  let cursor = 0;
   const current = (request: number) =>
     request === revision && flow.active() && flow.page() === "home";
 
@@ -61,17 +61,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
     const request = ++revision;
     setMessage("");
     try {
-      const result = parseBackup(await file.text());
-      if (enrolled) {
-        const state = await persistence.sync.read();
-        if (!current(request)) return;
-        if (state.first || state.replica.blocked || state.replica.restore) {
-          setMessage("Przed zastąpieniem danych rozwiąż oczekujące zmiany w synchronizacji.");
-          flow.focus();
-          return;
-        }
-        cursor = state.cursor;
-      }
+      const result = await previewSession(await file.text());
       if (!current(request)) return;
       setBackup(result);
       flow.go("restore");
@@ -89,46 +79,26 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
     }
   }
 
-  /** Replace the confirmed data and restart the app from the restored records. */
   async function restore() {
     const selected = backup();
-    if (flow.busy() || !selected) return;
+    if (!selected || !flow.active() || flow.busy() || props.dirty) return;
     flow.setBusy(true, true);
-    setMessage("");
     try {
-      const saved = enrolled
-        ? await restoreShared(enrolled, persistence, selected, cursor)
-        : await persistence.restore(selected);
-      if (saved === "draft") return setMessage(otherDraft);
-      if (saved === "saved") {
-        location.reload();
-        return;
-      }
-      if (saved === "stale") {
-        setMessage("Inna karta zapisała nowsze dane. Odśwież stronę przed wczytaniem kopii.");
-        return;
-      }
-      if (saved === "invalid") {
+      if (!(await importSession(selected))) {
         setMessage("Kopia zawiera nieprawidłowy czas odliczania. Wybierz inną kopię.");
         return;
       }
+    } catch (error) {
       setMessage(
-        "Nie udało się wczytać kopii. Sprawdź dostęp przeglądarki do zapisu i spróbuj ponownie.",
+        error instanceof ApiError && error.status === 413
+          ? "Kopia jest za duża. Wspólne dane pozostały bez zmian."
+          : "Nie udało się wczytać kopii. Sprawdź bieżące dane i wybierz plik ponownie.",
       );
-    } catch {
-      if (enrolled) {
-        setMessage(
-          "Nie potwierdzono wczytania. Sprawdź połączenie i stan synchronizacji przed następną próbą.",
-        );
-        return;
-      }
-      setMessage(
-        "Brak miejsca lub dostępu do zapisu. Sprawdź ustawienia przeglądarki i spróbuj ponownie.",
-      );
+      return;
     } finally {
       flow.setBusy(false);
-      flow.focus();
     }
+    flow.close();
   }
 
   return (
@@ -136,47 +106,20 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
       {flow.page() === "home" && (
         <section class="data-group">
           <h3>Kopia zapasowa</h3>
-          {damaged !== null && (
-            <p class="kl-error">
-              Nie można odczytać zapisu. Pobierz oryginał, zanim wczytasz kopię.
-            </p>
-          )}
-          {saveState() === "unavailable" && (
-            <p class="kl-error">Nie zapisano zmian. Pobierz kopię i zostaw tę kartę otwartą.</p>
-          )}
-          {saveState() === "stale" && (
-            <p class="kl-error">
-              Inna karta ma nowsze dane. Pobierz kopię tej karty przed odświeżeniem.
-            </p>
-          )}
-          {props.dirty && (
-            <p class="muted">
-              Kopia zawiera tylko zapisane dane. Zapisz lub odrzuć zmiany w narzędziu, aby
-              skorzystać z pozostałych opcji.
-            </p>
-          )}
+          {notice && <p class="muted">{notice}</p>}
+          {props.dirty && <p class="muted">Kopia pomija niezapisane zmiany.</p>}
           <div class="data-pair">
-            {damaged !== null ? (
-              <Button
-                data-testid="backup-download-damaged"
-                onClick={() => download(damaged, "klasownia-odzyskiwanie")}
-              >
-                <Icon name="download" />
-                Pobierz uszkodzony zapis
-              </Button>
-            ) : (
-              <Button
-                data-testid="backup-download"
-                disabled={flow.busy()}
-                onClick={() => downloadCopy(flow)}
-              >
-                <Icon name="download" />
-                Pobierz kopię
-              </Button>
-            )}
+            <Button
+              data-testid="backup-download"
+              disabled={reload || flow.busy()}
+              onClick={() => downloadCopy(flow)}
+            >
+              <Icon name="download" />
+              Pobierz kopię
+            </Button>
             <Button
               data-testid="backup-choose-file"
-              disabled={props.dirty || flow.busy()}
+              disabled={reload || props.dirty || flow.busy()}
               onClick={() => fileField.click()}
             >
               <Icon name="upload" />
@@ -187,6 +130,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
             ref={fileField}
             type="file"
             accept=".json,application/json"
+            disabled={reload || props.dirty}
             hidden
             onChange={chooseFile}
           />
@@ -194,14 +138,25 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
       )}
       {flow.page() === "restore" && (
         <section class="sync-steps">
-          <DataSummary icon="upload" title="Zawartość kopii" warning>
-            Klasy: {backup()?.workspace.classes.length} · Zestawy:{" "}
-            {backup()?.ocenomat.machines.length}
+          <DataSummary icon="upload" title="Zawartość kopii">
+            {backup()?.replacement
+              ? `Klasy i listy: ${backup()?.replacement?.preview.groups} · Osoby: ${backup()?.replacement?.preview.people}`
+              : `Klasy: ${backup()?.classes}`}{" "}
+            · Zestawy: {backup()?.sets}
           </DataSummary>
+          {backup()?.migrated && (
+            <p>
+              W Losiku i Składach wczytamy wyniki do bieżących list. Pominiemy puste lekcje, nazwy
+              lekcji, oznaczenia archiwum i osobne listy uczestników z tych lekcji. Zachowaj
+              oryginalny plik.
+            </p>
+          )}
           <p>
-            Kopia zastąpi klasy, aktywności i zestawy Ocenomatu
-            {enrolled ? " na wszystkich urządzeniach" : " w tej przeglądarce"}. Motyw się nie
-            zmieni.
+            {isShared()
+              ? "Kopia zastąpi dane wspólne na wszystkich połączonych urządzeniach. Motyw zostanie bez zmian."
+              : backup()?.classroom
+                ? "Kopia zastąpi dane w tej przeglądarce."
+                : "Starszą kopię otworzysz tylko w tej karcie do odświeżenia strony. Zapisane klasy i listy pozostaną bez zmian."}
           </p>
           <Button
             variant="danger"
@@ -209,7 +164,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
             data-testid="backup-restore"
             onClick={restore}
           >
-            {enrolled ? "Zastąp dane na wszystkich urządzeniach" : "Wczytaj kopię"}
+            {isShared() ? "Zastąp dane na wszystkich urządzeniach" : "Wczytaj kopię"}
           </Button>
         </section>
       )}

@@ -64,5 +64,22 @@ export function createAttendance(students: Student[], selected: Set<string>) {
     );
   }
 
-  return { students, present, guests, pending, setPending, names, select, stage, read, changed };
+  function newLesson() {
+    setPresent(new Set(students.filter((person) => !person.temporary).map((person) => person.id)));
+    setGuests([]);
+    setPending("");
+  }
+  return {
+    students,
+    present,
+    guests,
+    pending,
+    setPending,
+    names,
+    select,
+    stage,
+    read,
+    changed,
+    newLesson,
+  };
 }

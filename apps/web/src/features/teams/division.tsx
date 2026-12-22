@@ -5,6 +5,7 @@ import { Panel } from "../../ui/patterns.tsx";
 import { Roster } from "../classes/views.tsx";
 import { teamPaint } from "./team-colors.ts";
 import { divisionPreview } from "./division-model.ts";
+import { displayName, displayNames } from "../participants/names.ts";
 import "./division.css";
 
 /** Configure a team draw and present its results. */
@@ -21,6 +22,9 @@ export function Division(
   const key = () => (countMode() ? "group-count" : "group-size");
   const ready = createMemo(() => groups.teams.length > 0 && props.count > 0);
   const preview = createMemo(() => divisionPreview(groups, props.students));
+  const names = createMemo(() =>
+    displayNames([...props.roster.students, ...props.groups.teams.flatMap((team) => team.members)]),
+  );
   const changed = () => ready() && preview().count !== groups.teams.length;
   const drawLabel = () =>
     changed() ? "Losuj nowy podział" : ready() ? "Losuj ponownie" : "Losuj składy";
@@ -182,7 +186,9 @@ export function Division(
                     {team.members.length ? (
                       <ul>
                         <For each={team.members}>
-                          {(person) => <li data-testid="team-member">{person.name}</li>}
+                          {(person) => (
+                            <li data-testid="team-member">{displayName(person, names())}</li>
+                          )}
                         </For>
                       </ul>
                     ) : (

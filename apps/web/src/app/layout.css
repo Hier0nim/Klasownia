@@ -631,9 +631,6 @@ main:focus {
   gap: 6px 16px;
   padding-block: 6px;
 }
-.local-tools [data-warning] {
-  color: var(--kl-error);
-}
 .local-tools .data-link {
   min-height: var(--kl-target-compact);
   padding: 8px 12px;
@@ -655,11 +652,5 @@ main:focus {
   .app-footer .shell > span {
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  .local-tools > span {
-    order: -1;
-    width: 100%;
-    justify-content: center;
-    text-align: center;
   }
 }

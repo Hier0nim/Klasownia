@@ -1,6 +1,7 @@
 import { Show, createMemo } from "solid-js";
 import type { LockerSession } from "../../app/workspace-schema.ts";
 import { Button } from "../../ui/controls.tsx";
+import { displayName, displayNames } from "../participants/names.ts";
 
 type TurnActions = { draw: () => void; next: () => void; defer: () => void; queue: () => void };
 
@@ -8,8 +9,17 @@ type TurnActions = { draw: () => void; next: () => void; defer: () => void; queu
 export function LockerTurns(props: { session?: LockerSession; actions: TurnActions }) {
   const session = () => props.session;
   let host!: HTMLDivElement;
+  const labels = createMemo(() => {
+    const saved = session();
+    return displayNames([
+      ...(saved?.roster ?? []),
+      ...(saved?.students ?? []),
+      ...(saved?.guests ?? []),
+    ]);
+  });
   const names = createMemo(
-    () => new Map(session()?.students.map((student) => [student.id, student.name])),
+    () =>
+      new Map(session()?.students.map((student) => [student.id, displayName(student, labels())])),
   );
   const queue = () => session()?.queue ?? [];
   const inQueue = () => session()?.mode === "queue";

@@ -11,8 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 using static Klasownia.Api.Tests.Support.BrowserRequests;
 using static Klasownia.Api.Tests.Support.PairingRequests;
-using static Klasownia.Api.Tests.Support.SaveData;
-using static Klasownia.Api.Tests.Support.SyncRequests;
 
 namespace Klasownia.Api.Tests.Auth;
 
@@ -63,24 +61,14 @@ public sealed class PairingTests : IAsyncDisposable
         Assert.Equal(2, devices.Length);
         var requesterId = Assert.Single(devices, d => !d.IsCurrent).Id;
         Assert.Equal(requesterId, Assert.Single(await ListAsync(requester), d => d.IsCurrent).Id);
-        Assert.False(await db.Classes.AnyAsync(Token));
         Assert.False(await db.Pairings.AnyAsync(Token));
+        var workspace = await db.Workspaces.SingleAsync(Token);
+        Assert.Equal(Guid.Empty, workspace.Generation);
+        Assert.Equal(0, workspace.Cursor);
         _app.AssertNotLogged(request.Code, cookie.Value, review.ComparisonCode);
 
         requester.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(requester));
         var teacherId = Assert.Single(devices, d => d.IsCurrent).Id;
-        var head = await SyncJsonAsync(teacher.GetAsync(SyncPath, Token));
-        Assert.True(head.GetProperty("canInitialUpload").GetBoolean());
-        Assert.False(head.GetProperty("emailLinked").GetBoolean());
-        var peerHead = await SyncJsonAsync(requester.GetAsync(SyncPath, Token));
-        Assert.False(peerHead.GetProperty("canInitialUpload").GetBoolean());
-        var workspaceId = head.GetProperty("workspaceId").GetGuid();
-        foreach (var path in new[] { Upload, Restore })
-        {
-            var error = await SyncJsonAsync(requester.PostAsJsonAsync(Transfer(path, requesterId), TeachingData(workspaceId), Token),
-                HttpStatusCode.Conflict);
-            Assert.Equal("initialUploadForbidden", error.GetProperty("code").GetString());
-        }
         using var rename = await requester.PostAsJsonAsync($"{Devices}/{teacherId}/name", new { name = "peer" }, Token);
         Assert.Equal(HttpStatusCode.Conflict, rename.StatusCode);
         using var ownName = await requester.PostAsJsonAsync($"{Devices}/{requesterId}/name", new { name = "mine" }, Token);
@@ -92,8 +80,8 @@ public sealed class PairingTests : IAsyncDisposable
         using var link = await requester.PostAsJsonAsync("/api/auth/email/request",
             new { email = "peer@example.invalid", purpose = "link" }, Token);
         Assert.Equal(HttpStatusCode.Conflict, link.StatusCode);
-        teacher.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(teacher));
-        await InitializeTeachingAsync(teacher, workspaceId);
+        workspace.Cursor = 1;
+        await db.SaveChangesAsync(Token);
         using var renamed = await requester.PostAsJsonAsync($"{Devices}/{teacherId}/name", new { name = "peer" }, Token);
         Assert.Equal(HttpStatusCode.NoContent, renamed.StatusCode);
         using var revoked = await requester.DeleteAsync($"{Devices}/{teacherId}", Token);
@@ -306,17 +294,25 @@ public sealed class PairingTests : IAsyncDisposable
         using var first = await origin.PostAsync(Logout, null, Token);
         Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
         Assert.Equal(2, (await ListAsync(satellite)).Length);
-        var head = await SyncJsonAsync(satellite.GetAsync(SyncPath, Token));
-        Assert.False(head.GetProperty("canInitialUpload").GetBoolean());
+        await using (var scope = _app.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            var stored = await db.Workspaces.SingleAsync(Token);
+            Assert.Equal(0, stored.Cursor);
+            Assert.Equal(Guid.Empty, stored.Generation);
+            Assert.Equal(2, await db.DeviceSessions.CountAsync(Token));
+        }
 
         using var last = await publisher.PostAsync(Logout, null, Token);
         Assert.Equal(HttpStatusCode.NoContent, last.StatusCode);
-        using var denied = await satellite.GetAsync(SyncPath, Token);
+        using var denied = await satellite.GetAsync(Devices, Token);
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
-        await using var scope = _app.Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
-        Assert.False(await db.DeviceSessions.AnyAsync(Token));
-        Assert.Equal(workspace, (await db.Workspaces.SingleAsync(Token)).Id);
+        await using (var scope = _app.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            Assert.False(await db.DeviceSessions.AnyAsync(Token));
+            Assert.Equal(workspace, (await db.Workspaces.SingleAsync(Token)).Id);
+        }
     }
 
     [Fact]
@@ -331,7 +327,7 @@ public sealed class PairingTests : IAsyncDisposable
         using var logout = await origin.PostAsync(Logout, null, Token);
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
         Assert.Contains(await completion, new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound });
-        using var denied = await satellite.GetAsync(SyncPath, Token);
+        using var denied = await satellite.GetAsync(Devices, Token);
         Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
     }
 
@@ -343,9 +339,12 @@ public sealed class PairingTests : IAsyncDisposable
         var review = await RequestAsync(browser, first);
         await PostAsync(browser, "approve", review.Body);
         await PostAsync(first, "complete", new { review.RequestId });
-        var head = await SyncJsonAsync(browser.GetAsync(SyncPath, Token));
-        browser.DefaultRequestHeaders.Add(CsrfHeader, await CsrfAsync(browser));
-        await InitializeTeachingAsync(browser, head.GetProperty("workspaceId").GetGuid());
+        await using (var scope = _app.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
+            (await db.Workspaces.SingleAsync(Token)).Cursor = 1;
+            await db.SaveChangesAsync(Token);
+        }
         browser.DefaultRequestHeaders.Remove(CsrfHeader);
         using var logout = new HttpRequestMessage(HttpMethod.Post, Logout);
         logout.Headers.Add(CsrfHeader, await CsrfAsync(browser));

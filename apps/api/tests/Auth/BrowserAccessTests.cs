@@ -14,6 +14,31 @@ public sealed class BrowserAccessTests : IAsyncDisposable
     public ValueTask DisposeAsync() => _app.DisposeAsync();
 
     [Theory]
+    [InlineData(null, HttpStatusCode.Forbidden)]
+    [InlineData("https://other.example", HttpStatusCode.Forbidden)]
+    [InlineData(WebOrigin, HttpStatusCode.Unauthorized)]
+    public async Task ChangeStreamRequiresWebOriginAndDeviceAsync(string? origin, HttpStatusCode expected)
+    {
+        using var client = _app.Client();
+        client.DefaultRequestHeaders.Remove("Origin");
+        if (origin is not null)
+        {
+            client.DefaultRequestHeaders.Add("Origin", origin);
+        }
+        using var response = await client.GetAsync("/api/changes", Token);
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PlainConnectCannotBypassAntiforgeryAsync()
+    {
+        using var client = _app.Client(await _app.IssueAsync(await _app.CreateWorkspaceAsync()));
+        using var request = new HttpRequestMessage(HttpMethod.Connect, "/api/changes");
+        using var response = await client.SendAsync(request, Token);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Theory]
     [InlineData("192.0.2.1", "192.0.2.1", HttpStatusCode.OK)]
     [InlineData("192.0.2.1", "127.0.0.1", HttpStatusCode.Forbidden)]
     [InlineData(null, "192.0.2.1", HttpStatusCode.Forbidden)]

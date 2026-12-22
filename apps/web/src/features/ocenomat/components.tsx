@@ -2,7 +2,7 @@ import { createMemo, createSignal, For } from "solid-js";
 import { Button, DialogFrame } from "../../ui/controls.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import { normalized } from "../classes/roster-model.ts";
-import { COLORS, taskCount } from "./model.ts";
+import { COLORS, setName, taskCount } from "./model.ts";
 import type { CabinetSet, CabinetRound } from "./types.ts";
 
 /** List saved sets with separate controls for opening and editing. */
@@ -17,7 +17,7 @@ export function MachineList(props: {
   const filtered = createMemo(() => {
     const term = searchable() && normalized(query());
     return term
-      ? props.machines.filter((machine) => normalized(machine.name).includes(term))
+      ? props.machines.filter((machine) => normalized(setName(machine)).includes(term))
       : props.machines;
   });
   let list!: HTMLDivElement;
@@ -80,7 +80,7 @@ export function MachineList(props: {
                   <rect x="3" y="3" width="30" height="29" rx="4" />
                   <path d="M3 11h30M3 21h30M18 11v21M13 16v1m15-1v1m-15 9v1m15-1v1M8 7h6" />
                 </svg>
-                <strong data-testid="set-name">{machine().name}</strong>
+                <strong data-testid="set-name">{setName(machine())}</strong>
                 <span data-testid="set-count">
                   {opened()
                     ? "Otwarte skrytki: " + opened() + " z " + count()
@@ -96,7 +96,7 @@ export function MachineList(props: {
               </button>
               <Button
                 variant="text"
-                aria-label={"Edytuj zestaw " + machine().name}
+                aria-label={"Edytuj zestaw " + setName(machine())}
                 data-testid="set-edit"
                 onClick={() => props.edit(machine().id)}
               >

@@ -1,6 +1,6 @@
 ---
 name: klasownia-backup
-description: Generate or edit a Klasownia version 1 backup with class rosters, Ocenomat sets, or tool settings.
+description: Generate or edit a Klasownia version 1 backup with class rosters, Paczkomat sets, or tool settings.
 ---
 
 # Klasownia backups
@@ -19,7 +19,7 @@ examples. Do not invent assignment links.
 - **Classes:** Add `{ "id": "...", "name": "...", "students": [...] }` to
   `workspace.classes`. Each student has `id` and `name`. Give new classes and
   students unique IDs. Keep each existing student's ID when renaming them.
-- **Ocenomat:** Add a set with `id`, `name`, `color`, `demo`, `tasks`, and `round`
+- **Paczkomat:** Add a set with `id`, `name`, `color`, `demo`, `tasks`, and `round`
   to `ocenomat.machines`. Use `color: 0`, `demo: false`, and `round: null` for a new
   set unless the user asks for another color. Each task has `id`, `title`, and
   `url`. Use up to 30 sets, 24 tasks per set, 45 characters per set name, and
@@ -27,7 +27,7 @@ examples. Do not invent assignment links.
   fit in a QR code. IDs must be nonempty strings of at most 128 characters.
   Task IDs must be unique within a set. Keep `activeId` as an existing set ID,
   or `null` if there are no sets.
-- **Existing Ocenomat sets:** Keep the round for a name, color, or task title
+- **Existing Paczkomat sets:** Keep the round for a name, color, or task title
   edit. Ask before an edit that would discard progress. When adding, removing,
   or changing a task link, set that set's `round` to `null` and remove its entry
   from `workspace.lockerSessions`, if present.
@@ -51,7 +51,7 @@ when one exists.
 
 ## Example backup
 
-This backup contains one fictional class and one Ocenomat set. Replace the
+This backup contains one fictional class and one Paczkomat set. Replace the
 sample records with the requested ones. To start empty, set `classes` and
 `machines` to `[]` and `activeId` to `null`. Use the current UTC date and time
 for `savedAt` if known.

@@ -7,15 +7,22 @@ import type { ActivityTool } from "../activities/model.ts";
 import { Icon } from "../../ui/icon.tsx";
 import { Illustration } from "../../ui/art.tsx";
 import { selectClasses } from "./directory.ts";
+import { RosterSelect } from "./roster-select.tsx";
 import "./directory.css";
 import "./roster.css";
 
 const polishCount = new Intl.PluralRules("pl");
 
 /** Inflect the pupil count. @param count Number of pupils on the list. */
-function personCount(count: number) {
+export function personCount(count: number) {
   const form = polishCount.select(count);
   return `${count} ${form === "one" ? "osoba" : form === "few" ? "osoby" : "osób"}`;
+}
+
+/** Inflect the guest count. @param count Number of guests on the list. */
+export function guestCount(count: number) {
+  const form = polishCount.select(count);
+  return `${count} ${form === "one" ? "gość" : "gości"}`;
 }
 
 /** Class-list actions use stable IDs to address the saved roster. */
@@ -191,33 +198,20 @@ export function Roster(props: RosterProps) {
   const id = "roster-" + props.tool;
   const list = props.roster;
   const choices = createMemo(() => props.classes.filter((entry) => !entry.archived));
-  const activeClass = () => choices().some((entry) => entry.id === list.classId);
+  const selected = () => choices().find((entry) => entry.id === list.classId);
+  const activeClass = () => selected() && !selected()?.scope;
   const fields = (
     <div class="roster-fields">
-      <Field id={id} label="Wybierz klasę">
+      <Field id={id} label="Lista">
         <span class="select-wrap">
-          <select
-            class="kl-field"
-            data-testid="roster-class-select"
+          <RosterSelect
+            testId="roster-class-select"
             id={id}
-            data-change="roster"
-            data-tool={props.tool}
-          >
-            <option value="" selected={!list.classId}>
-              Wybierz klasę
-            </option>
-            <For each={choices()}>
-              {(entry) => (
-                <option
-                  value={entry.id}
-                  data-testid="roster-class-option"
-                  selected={entry.id === list.classId}
-                >
-                  {entry.name}
-                </option>
-              )}
-            </For>
-          </select>
+            tool={props.tool}
+            selected={list.classId}
+            options={choices()}
+            empty="Wybierz listę"
+          />
         </span>
       </Field>
       <div class="kl-actions">
@@ -239,6 +233,11 @@ export function Roster(props: RosterProps) {
         >
           {list.students.length ? "Nowa lista" : "Wpisz lub wklej listę"}
         </Button>
+        {selected()?.scope === "quick" && (
+          <Button variant="text" data-action="name-list" data-tool={props.tool}>
+            Nazwij listę
+          </Button>
+        )}
         {!!list.students.length && !activeClass() && (
           <Button
             variant="text"

@@ -37,6 +37,7 @@ export function DeviceName(props: { initial?: string | null; editing?: boolean; 
 
 /** Keep one inline decision open. Recheck both the caller and the named target before a write. */
 export function DeviceList(props: {
+  canManage: boolean;
   initial: Device[];
   flow: DataFlow;
   run: (work: () => Promise<void>) => Promise<void>;
@@ -116,7 +117,7 @@ export function DeviceList(props: {
                     })}
                   </small>
                 </div>
-                {!selected() && (
+                {!selected() && (device.isCurrent || props.canManage) && (
                   <div class="sync-device-actions">
                     <Button
                       variant="icon"
@@ -171,7 +172,7 @@ export function DeviceList(props: {
                     <p>
                       Odłączyć urządzenie „
                       <bdi data-testid="sync-remove-name">{device.name ?? "Bez nazwy"}</bdi>”?
-                      Straci dostęp do wspólnych danych, ale zachowa kopię offline.
+                      Straci dostęp do wspólnych danych. Dane lokalne pozostaną na urządzeniu.
                     </p>
                   ) : (
                     <DeviceName initial={device.name} editing busy={flow.busy()} />

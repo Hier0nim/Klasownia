@@ -1,6 +1,5 @@
 import { defineConfig } from "@playwright/test";
 
-// Set only for a disposable HTTPS build with a synthetic API and separate browser profiles.
 const sync = process.env.KLASOWNIA_SYNC_WEB;
 if (sync && !/^https:\/\/localhost:\d+$/.test(sync))
   throw new Error("Expected an HTTPS localhost origin");
@@ -9,10 +8,10 @@ const chromium = process.env.KLASOWNIA_CHROMIUM;
 const firefox = process.env.KLASOWNIA_FIREFOX;
 
 export default defineConfig({
-  testDir: "./tests/browser",
+  testDir: "./tests",
   retries: 0,
-  testMatch: sync ? "**/sync*.spec.ts" : "**/*.spec.ts",
-  testIgnore: sync ? [] : ["**/sync*.spec.ts"],
+  testMatch: sync ? "**/sync/browser/*.spec.ts" : "**/browser/*.spec.ts",
+  testIgnore: sync ? [] : ["**/sync/browser/*.spec.ts"],
   use: {
     baseURL: origin,
     reducedMotion: "reduce",

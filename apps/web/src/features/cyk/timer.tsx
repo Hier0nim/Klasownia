@@ -1,4 +1,4 @@
-import { For, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, createMemo, onCleanup } from "solid-js";
 import { Button, FormMessage } from "../../ui/controls.tsx";
 import { Panel, Field } from "../../ui/patterns.tsx";
 import { phaseSeconds, timerFeedback } from "./timing.ts";
@@ -12,7 +12,7 @@ type TimerState = import("../../app/workspace-schema.ts").Timer;
 function Duration(props: {
   phase: TimerState["phase"];
   label: string;
-  timer: TimerState;
+  value: (key: "work" | "workSeconds" | "rest" | "restSeconds") => string;
   max: number;
 }) {
   const phase = props.phase;
@@ -27,7 +27,7 @@ function Duration(props: {
             data-testid={`timer-${phase}-minutes`}
             name={phase}
             type="number"
-            value={props.timer[phase]}
+            value={props.value(phase)}
             min="0"
             max={props.max}
             required
@@ -41,7 +41,7 @@ function Duration(props: {
             data-testid={`timer-${phase}-seconds`}
             name={phase + "Seconds"}
             type="number"
-            value={props.timer[`${phase}Seconds`]}
+            value={props.value(`${phase}Seconds`)}
             min="0"
             max="59"
             required
@@ -62,14 +62,10 @@ export function Timer(props: {
   const timer = props.timer;
   let form!: HTMLFormElement;
   let trigger!: HTMLButtonElement;
-  const [pending, setPending] = createSignal<ReturnType<typeof props.commands.draft>>();
-  const invalid = () => pending()?.invalid || Boolean(pending()?.emptyPhase);
-
-  /** Preview only valid edits. The stage always shows the actual clock. */
-  function previewTime() {
-    const draft = props.commands.draft(form);
-    setPending(draft.changed ? draft : undefined);
-  }
+  const { pending, conflict } = props.commands;
+  const invalid = () => conflict() || pending()?.invalid || Boolean(pending()?.emptyPhase);
+  const value = (key: "work" | "workSeconds" | "rest" | "restSeconds" | "rounds") =>
+    String(pending()?.values.get(key) ?? timer[key]);
 
   function previewLabel() {
     const draft = pending();
@@ -84,7 +80,10 @@ export function Timer(props: {
   }
 
   const settingsListeners = new AbortController();
-  onCleanup(() => settingsListeners.abort());
+  onCleanup(() => {
+    settingsListeners.abort();
+    props.commands.clearDraft();
+  });
 
   /** Change presentation without replacing or blurring an edited field. */
   function bindSettings(element: HTMLElement) {
@@ -121,7 +120,7 @@ export function Timer(props: {
     phone.addEventListener("change", sync, { signal: settingsListeners.signal });
   }
 
-  const interval = () => timer.mode === "interval";
+  const interval = () => (conflict() ? pending()?.interval : timer.mode === "interval");
   const reading = createMemo(() => secondsLeft(timer.clock, props.now()));
   return (
     <div class="columns running-layout timer-layout">
@@ -152,7 +151,7 @@ export function Timer(props: {
             id="timer-form"
             data-testid="timer-settings"
             ref={form}
-            onInput={previewTime}
+            onInput={() => props.commands.edit(form)}
             onSubmit={(event) => {
               event.preventDefault();
               props.commands.apply(event.currentTarget);
@@ -161,7 +160,6 @@ export function Timer(props: {
             <div class="timer-modes" role="group" aria-label="Tryb minutnika">
               <Button
                 data-testid="timer-mode-single"
-                aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                 aria-pressed={!interval() ? "true" : "false"}
                 onClick={() => props.commands.mode(form, "single")}
               >
@@ -169,7 +167,6 @@ export function Timer(props: {
               </Button>
               <Button
                 data-testid="timer-mode-interval"
-                aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                 aria-pressed={interval() ? "true" : "false"}
                 onClick={() => props.commands.mode(form, "interval")}
               >
@@ -177,14 +174,14 @@ export function Timer(props: {
               </Button>
             </div>
             <Duration
-              timer={timer}
+              value={value}
               phase="work"
               label={interval() ? "Praca" : "Czas odliczania"}
               max={120}
             />
             {interval() ? (
               <>
-                <Duration timer={timer} phase="rest" label="Przerwa" max={60} />
+                <Duration value={value} phase="rest" label="Przerwa" max={60} />
                 <Field id="rounds" label="Liczba rund">
                   <input
                     class="kl-field"
@@ -194,7 +191,7 @@ export function Timer(props: {
                     type="number"
                     min="1"
                     max="30"
-                    value={timer.rounds}
+                    value={value("rounds")}
                     required
                   />
                 </Field>
@@ -205,7 +202,6 @@ export function Timer(props: {
                   {(seconds) => (
                     <Button
                       data-testid={`timer-preset-${seconds}`}
-                      aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
                       onClick={() => props.commands.preset(form, seconds)}
                       aria-pressed={phaseSeconds(timer, "work") === seconds ? "true" : "false"}
                     >
@@ -222,14 +218,16 @@ export function Timer(props: {
               role="alert"
               hidden
             />
-            <FormMessage id="timer-save-message" message={props.commands.settingsMessage()} />
-            <Button
-              type="submit"
-              variant="primary"
-              data-testid="timer-apply"
-              aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
-              aria-describedby={props.commands.settingsMessage() ? "timer-save-message" : undefined}
-            >
+            <FormMessage
+              id="timer-save-error"
+              message={conflict() ? "Odliczanie się zmieniło." : props.commands.message()}
+            />
+            {conflict() && (
+              <Button data-testid="timer-reload" onClick={() => props.commands.restoreFields(form)}>
+                Wczytaj aktualne ustawienia
+              </Button>
+            )}
+            <Button type="submit" variant="primary" data-testid="timer-apply" disabled={conflict()}>
               Zastosuj
             </Button>
           </form>
@@ -241,11 +239,6 @@ export function Timer(props: {
             Wyjdź z tablicy i popraw ustawienia czasu.
           </p>
         )}
-        {props.commands.settingsMessage() && (
-          <p role="status" class="kl-error timer-stage-error" data-testid="timer-stage-error">
-            {props.commands.settingsMessage()}
-          </p>
-        )}
         <section
           class="instrument kl-activity cyk-stage"
           data-testid="timer-stage"
@@ -253,7 +246,7 @@ export function Timer(props: {
           data-feedback={timerFeedback(timer, reading())}
         >
           <strong data-testid={`timer-phase-${timer.phase}`}>
-            {interval()
+            {timer.mode === "interval"
               ? (timer.phase === "rest" ? "Przerwa" : "Praca") +
                 " · Runda " +
                 timer.round +
@@ -285,9 +278,6 @@ export function Timer(props: {
               <>
                 <Button
                   variant="primary"
-                  aria-disabled={
-                    !timer.clock.ends && props.commands.settingsBlocked() ? "true" : undefined
-                  }
                   data-testid={
                     timer.clock.ends
                       ? "timer-pause"
@@ -322,7 +312,6 @@ export function Timer(props: {
             <Button
               variant="text"
               data-testid="timer-reset"
-              aria-disabled={props.commands.settingsBlocked() ? "true" : undefined}
               onClick={() => props.commands.reset(form)}
             >
               Od początku

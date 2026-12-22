@@ -1,4 +1,3 @@
-import type { CabinetAction } from "../sync/replica/cabinet-actions.ts";
 import { createMemo, createSignal, flush, For } from "solid-js";
 import { Button, DialogFrame, FormMessage, Options } from "../../ui/controls.tsx";
 import { focusNavigation, navigationLayout, type ToolNavigation } from "../../app/navigation.ts";
@@ -6,6 +5,8 @@ import { Illustration } from "../../ui/art.tsx";
 import { Icon } from "../../ui/icon.tsx";
 import { Field, PageHeading, ToolMenu } from "../../ui/patterns.tsx";
 import {
+  initialState,
+  setName,
   uid,
   blankTask,
   makeQR,
@@ -18,18 +19,18 @@ import {
   COLORS,
   MAX_MACHINES,
 } from "./model.ts";
-import { saveNotices } from "../../app/save-state.ts";
-import { persistence, recheckStorage } from "../../app/browser-storage.ts";
 import { installBackdrop } from "../../ui/backdrop.ts";
 import { requireId } from "../../ui/dom.ts";
-import { lockerTurnPicker, publishWorkspace } from "../../app/workspace.tsx";
+import { lockerTurnPicker } from "../../app/workspace.tsx";
 import { Lockers, MachineList, RevealDialog, type RevealedTask } from "./components.tsx";
 import { LockerTurns } from "./locker-turns.tsx";
+import { hasTurnProgress } from "./turn-settings.ts";
 import type { CabinetSet, CabinetState } from "./types.ts";
 
 type View = "library" | "editor" | "lesson";
 type DialogId = "sets-dialog" | "reveal-dialog" | "confirm-dialog";
 const newLockerRound = "Nowa runda skrytek";
+const conflictMessage = "Ten zestaw zmienił się w innej karcie. Wczytaj nowszy zapis.";
 type ElementFor<Id extends string> = Id extends DialogId
   ? HTMLDialogElement
   : Id extends "add-task" | "bulk-open"
@@ -41,9 +42,9 @@ type ElementFor<Id extends string> = Id extends DialogId
         : Id extends "editor-form"
           ? HTMLFormElement
           : HTMLElement;
-/** Saved application state, current screen, isolated editor, and baseline for unsaved edits. */
-const storage = persistence.cabinet;
-const [state, setState] = createSignal(storage.state);
+const [state, setState] = createSignal<CabinetState>(initialState());
+let saveCabinet: ((id: string, machine?: CabinetSet) => Promise<void> | undefined) | undefined;
+let saving = false;
 const selectionKey = "klasownia-ocenomat-set";
 const [selectedId, setSelectedId] = createSignal(initialSelection());
 const [view, setView] = createSignal<View>("library");
@@ -54,19 +55,7 @@ let draftBaseline = "";
 const [color, setColor] = createSignal(0);
 const [tasks, setTasks] = createSignal<CabinetSet["tasks"]>([]);
 const [editor, setEditor] = createSignal({ creating: true, fromLesson: false });
-const editorWarnings = {
-  "": "",
-  conflict: "Ten zestaw zmienił się w innej karcie. Nie zapisano zmian.",
-  stale: "W innej karcie wczytano kopię. Nie zapisano zmian.",
-  damaged: "Zapis jest uszkodzony. Wczytaj kopię zapasową.",
-  unsupported: saveNotices.unsupported,
-  offline: "Zapis jest niedostępny. Odśwież stronę.",
-  unavailable: "Nie udało się zapisać. Spróbuj ponownie.",
-  limit: "Możesz mieć maksymalnie 30 zestawów.",
-  "load-failed": "Nie udało się wczytać zapisu. Spróbuj ponownie.",
-};
-const [saveProblem, setSaveProblem] = createSignal<keyof typeof editorWarnings | null>(null);
-const [editorBusy, setEditorBusy] = createSignal<"saving" | "loading" | null>(null);
+const [editorProblem, setEditorProblem] = createSignal<"conflict" | null>(null);
 const [confirmation, setConfirmation] = createSignal({
   title: "",
   description: "",
@@ -76,8 +65,7 @@ const [confirmation, setConfirmation] = createSignal({
 });
 const [revealed, setRevealed] = createSignal<RevealedTask>();
 /** Opening guard, feedback timer, and pending confirmation callback. */
-let opening = false,
-  saving = false;
+let opening = false;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let confirmResolver: ((accepted: boolean) => void) | null = null;
 /** Optional undo callback for the last row deletion. */
@@ -89,7 +77,7 @@ function el<Id extends string>(id: Id): ElementFor<Id> {
 }
 /** Return the draft while an editor action is active. */
 function editorDraft(): CabinetSet {
-  if (!draft) throw new Error("Ocenomat editor is closed");
+  if (!draft) throw new Error("Paczkomat editor is closed");
   return draft;
 }
 /** Draw the editor icons. @param props Icon path. */
@@ -111,23 +99,12 @@ const trashPath = "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7";
 function active() {
   return state().machines.find((machine) => machine.id === selectedId());
 }
-function canReloadDraft() {
-  const problem = saveProblem();
-  return problem === "conflict" || problem === "stale" || problem === "load-failed";
-}
-
-function isEditorSaveBlocked() {
-  const problem = saveProblem();
-  return (
-    Boolean(editorBusy()) || canReloadDraft() || problem === "damaged" || problem === "offline"
-  );
-}
 /** Use this tab's last set when reloading, with the backup's default on first entry. */
 function initialSelection() {
   try {
-    return sessionStorage.getItem(selectionKey) ?? storage.state.activeId;
+    return sessionStorage.getItem(selectionKey) ?? state().activeId;
   } catch {
-    return storage.state.activeId;
+    return state().activeId;
   }
 }
 
@@ -140,70 +117,39 @@ function selectSet(id: string | null) {
     /* The selection still works until the page is reloaded. */
   }
 }
-/** Publish a single set only after its edit has committed. */
-async function commit(
-  id: string,
-  before: CabinetSet | undefined,
-  after: CabinetSet | undefined,
-  edit: CabinetAction["edit"],
-  boxId?: string,
-) {
+/** Keep the current round and editor intact until the write succeeds. */
+async function persistChange(id: string, next: CabinetState) {
   if (saving) return false;
   saving = true;
-  const form = el("editor-form");
-  const activeElement = document.activeElement;
-  const focus =
-    activeElement instanceof HTMLElement && form.contains(activeElement) ? activeElement : null;
-  const fromEditor = view() === "editor";
-  if (fromEditor) {
-    setSaveProblem(null);
-    setEditorBusy("saving");
-  }
-  form.inert = true;
   try {
-    const saved = await storage.saveSet(id, before, after, {
-      kind: "cabinet",
-      setId: id,
-      edit,
-      boxId,
-    });
-    if (saved !== "saved" && fromEditor) {
-      setSaveProblem(saved);
-      return false;
-    }
-    if (saved === "unsupported") {
-      showError(saveNotices.unsupported);
-      return false;
-    }
-    if (saved === "stale" || saved === "conflict") {
-      el("app-error").hidden = true;
-      toast("Inna karta zapisała nowsze dane. Nie zapisano zmian w tej karcie.");
-      return false;
-    }
-    if (saved !== "saved") {
-      showError(
-        saved === "damaged"
-          ? "Pobierz uszkodzony zapis przez „Moje dane”, a potem wczytaj poprawną kopię."
-          : "Nie udało się zapisać zestawów. Sprawdź dostęp przeglądarki do zapisu i spróbuj ponownie.",
-      );
-      return false;
-    }
-    setState(storage.state);
-    if (!after && selectedId() === id) selectSet(null);
+    await saveCabinet?.(
+      id,
+      next.machines.find((machine) => machine.id === id),
+    );
+    setState(next);
     flush();
-    el("app-error").hidden = true;
     return true;
+  } catch {
+    return false;
   } finally {
-    form.inert = false;
-    if (fromEditor) setEditorBusy(null);
-    focus?.focus({ preventScroll: true });
     saving = false;
-    recheckStorage();
   }
 }
+async function updateSet(set: CabinetSet) {
+  const { machines, activeId } = state();
+  const previous = machines.find((item) => item.id === set.id);
+  return persistChange(set.id, {
+    activeId: activeId ?? set.id,
+    machines: previous
+      ? machines.map((item) => (item.id === set.id ? set : item))
+      : [...machines, set],
+  });
+}
+
 function showError(text: string) {
-  el("app-error").textContent = text;
-  el("app-error").hidden = false;
+  const banner = el("app-error");
+  banner.textContent = text;
+  banner.hidden = !text;
 }
 /** Show brief feedback with an optional undo action for row deletion. */
 function toast(text: string, undo: (() => void) | null = null) {
@@ -240,11 +186,9 @@ function showView(name: View, focus?: string) {
   closeMenu();
   if (visible) window.scrollTo(0, 0);
   if (focus && visible) el(focus).focus({ preventScroll: true });
-  recheckStorage();
 }
 /** Show saved sets without leaving the current round. */
 function browseSets() {
-  if (saving) return;
   // A quick reopen can precede the queued close event. Unmount the old filter first.
   if (browsing()) {
     setBrowsing(false);
@@ -266,7 +210,7 @@ function chooseSet(action: (id: string) => void, id: string) {
 function enterTool() {
   const machine =
     active() ?? state().machines.find(({ id }) => id === state().activeId) ?? state().machines[0];
-  if (machine?.tasks.length && persistence.damaged === null) openLesson(machine.id);
+  if (machine?.tasks.length) openLesson(machine.id);
   else showView("library", "library-title");
 }
 
@@ -300,7 +244,6 @@ function updateDraftStatus() {
 }
 /** Open a saved set or an empty draft. @param id Saved set to edit, if any. */
 function openEditor(id: string | null = null, fromLesson = view() === "lesson") {
-  if (saving) return;
   if (!id && state().machines.length >= MAX_MACHINES) {
     toast("Możesz mieć maksymalnie 30 zestawów.");
     return;
@@ -308,11 +251,9 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
   const existing = id ? state().machines.find((m) => m.id === id) : null;
   if (id && !existing) return;
   dismissTaskUndo();
+  setEditorProblem(null);
   originalSet = existing ? structuredClone(existing) : undefined;
   setEditor({ creating: !id, fromLesson });
-  setSaveProblem(
-    persistence.damaged !== null ? "damaged" : persistence.readable ? null : "offline",
-  );
   draft = existing
     ? structuredClone(existing)
     : {
@@ -325,7 +266,7 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
       };
   if (!editorDraft().tasks.length) editorDraft().tasks.push(blankTask());
   draftBaseline = editableSnapshot(draft);
-  el("edit-name").value = editorDraft().name;
+  el("edit-name").value = setName(editorDraft());
   el("edit-name").setCustomValidity("");
   el("bulk-panel").hidden = true;
   el("bulk-open").setAttribute("aria-expanded", "false");
@@ -337,31 +278,11 @@ function openEditor(id: string | null = null, fromLesson = view() === "lesson") 
   updateDraftStatus();
 }
 
-/** Start a saved-set draft from IndexedDB, even when the current round cannot refresh in place. */
-async function editSavedSet(id: string) {
-  const screen = view();
-  if (saving || opening || screen === "editor") return;
-  const hash = location.hash;
-  const canEdit = () =>
-    view() === screen && location.hash === hash && !document.querySelector("dialog[open]");
-  saving = true;
-  try {
-    if (!(await refreshSavedData(canEdit)) && (await persistence.hasNewerSave())) {
-      if (canEdit()) toast("Nie udało się wczytać zestawu. Spróbuj ponownie.");
-      return;
-    }
-  } finally {
-    saving = false;
-    recheckStorage();
-  }
-  if (!canEdit()) return;
-  if (state().machines.some((machine) => machine.id === id)) {
-    openEditor(id, screen === "lesson");
-  } else {
-    showView("library", "library-title");
-    toast("Tego zestawu nie ma w nowszym zapisie.");
-  }
+function editSavedSet(id: string) {
+  if (opening || view() === "editor") return;
+  openEditor(id, view() === "lesson");
 }
+
 /** Publish structural edits before an add or remove action restores focus. */
 function renderTasks() {
   setTasks([...editorDraft().tasks]);
@@ -372,8 +293,24 @@ function clearDraft() {
   dismissTaskUndo();
   draft = null;
   originalSet = undefined;
-  setSaveProblem(null);
+  setEditorProblem(null);
   setTasks([]);
+}
+
+/** Replace a clean editor draft with the latest committed machine. */
+function adoptEditorMachine(machine: CabinetSet) {
+  if (!draft) return;
+  draft = structuredClone(machine);
+  draftBaseline = editableSnapshot(draft);
+  el("edit-name").value = setName(draft);
+  el("edit-name").setCustomValidity("");
+  el("bulk-panel").hidden = true;
+  el("bulk-open").setAttribute("aria-expanded", "false");
+  el("bulk-links").value = "";
+  clearBulkError();
+  setColor(draft.color);
+  renderTasks();
+  updateDraftStatus();
 }
 
 /** Mount the draft form and keep row edits beside their controls. */
@@ -519,7 +456,6 @@ function Editor(props: { navigation: ToolNavigation }) {
             class="danger"
             id="delete-machine"
             data-testid="set-delete"
-            aria-disabled={isEditorSaveBlocked() ? "true" : undefined}
             onClick={deleteMachine}
           >
             <EditorIcon path={trashPath} />
@@ -527,15 +463,14 @@ function Editor(props: { navigation: ToolNavigation }) {
           </Button>
         </div>
         <footer class="save-bar">
-          <FormMessage id="editor-save-warning" message={editorWarnings[saveProblem() ?? ""]} />
+          <FormMessage id="editor-save-warning" message={editorProblem() ? conflictMessage : ""} />
           <span id="draft-status" aria-live="polite">
             Bez zmian
           </span>
           <div class="save-bar-actions">
             <Button
-              hidden={!canReloadDraft()}
-              aria-disabled={editorBusy() ? "true" : undefined}
-              data-testid={saveProblem() === "conflict" ? "set-reload-conflict" : "set-reload"}
+              hidden={!editorProblem()}
+              data-testid={editorProblem() ? "set-reload-conflict" : "set-reload"}
               onClick={loadEditor}
             >
               Wczytaj nowszy zapis
@@ -545,16 +480,10 @@ function Editor(props: { navigation: ToolNavigation }) {
               variant="primary"
               id="save-machine"
               data-testid="set-save"
-              aria-disabled={isEditorSaveBlocked() ? "true" : undefined}
-              aria-describedby={saveProblem() ? "editor-save-warning" : undefined}
+              disabled={!!editorProblem()}
+              aria-describedby={editorProblem() ? "editor-save-warning" : undefined}
             >
-              {editorBusy() === "saving"
-                ? "Zapisywanie…"
-                : editorBusy() === "loading"
-                  ? "Wczytywanie…"
-                  : editor().creating
-                    ? "Utwórz zestaw"
-                    : "Zapisz zmiany"}
+              {editor().creating ? "Utwórz zestaw" : "Zapisz zmiany"}
             </Button>
           </div>
         </footer>
@@ -582,6 +511,10 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
     { testId: "locker-new-round", label: newLockerRound, onClick: resetRound },
   ];
   const machine = createMemo(active);
+  const lessonName = () => {
+    const set = machine();
+    return set && setName(set);
+  };
   const boxes = createMemo(() => machine()?.round?.boxes ?? []);
   const remaining = createMemo(() => boxes().filter((box) => !box.opened).length);
   const empty = () => !state().machines.length;
@@ -637,14 +570,14 @@ export function Ocenomat(props: { navigation: ToolNavigation }) {
             headingId="lesson-title"
             switchId="choose-set"
             library="Zestawy"
-            name={machine()?.name}
+            name={lessonName()}
             board
             navigation={props.navigation}
             phoneActions={setActions}
             onLibrary={browseSets}
           />
         </div>
-        <strong class="board-set-name">{machine()?.name}</strong>
+        <strong class="board-set-name">{lessonName()}</strong>
         <div
           class="columns locker-layout"
           style={{ "--door": COLORS[machine()?.color ?? 0].color }}
@@ -887,7 +820,7 @@ function TaskRow(props: { task: CabinetSet["tasks"][number]; index: () => number
       </Button>
       <p id={errorId()} data-testid="set-task-error" class="field-error" hidden />
       <details class="task-title-details" open={titleOpen}>
-        <summary data-testid="set-task-title-toggle">Nazwa zadania (opcjonalnie)</summary>
+        <summary data-testid="set-task-title-toggle">Nazwa zadania</summary>
         <label class="sr-only" for={titleId()}>
           Nazwa zadania {number()}
         </label>
@@ -917,7 +850,7 @@ function removeTask(index: number) {
   el("url-" + Math.min(index, editing.tasks.length - 1)).focus();
   if (removed.url || removed.title)
     toast("Usunięto zadanie.", () => {
-      if (saving || view() !== "editor" || draft !== editing) return;
+      if (view() !== "editor" || draft !== editing) return;
       const onlyBlank =
         editing.tasks.length === 1 && !editing.tasks[0].url && !editing.tasks[0].title;
       if (onlyBlank) editing.tasks = [];
@@ -989,7 +922,7 @@ function addBulkTasks() {
   if (!lines.length) message = "Wklej co najmniej jeden link.";
   else if (existing.length + lines.length > MAX_TASKS)
     message =
-      "W jednym Ocenomacie zmieszczą się 24 zadania. Pozostało miejsc: " +
+      "W zestawie zmieszczą się 24 zadania. Pozostało miejsc: " +
       (MAX_TASKS - existing.length) +
       ".";
   else {
@@ -1041,7 +974,7 @@ function validatedDraftTasks() {
 /** Ask before saving task changes that reset opened lockers. */
 async function saveEditor(event: SubmitEvent) {
   event.preventDefault();
-  if (saving || isEditorSaveBlocked()) return;
+  if (editorProblem()) return;
   const name = el("edit-name").value.trim();
   if (!name) {
     el("edit-name").setCustomValidity("Wpisz nazwę zestawu.");
@@ -1055,14 +988,17 @@ async function saveEditor(event: SubmitEvent) {
     changed = !previous || contentSignature(tasks) !== contentSignature(previous.tasks);
   if (
     changed &&
-    previous?.round?.boxes.some((b) => b.opened) &&
+    previous &&
+    (previous.round?.boxes.some((b) => b.opened) ||
+      hasTurnProgress(lockerTurnPicker.forSet(previous.id))) &&
     !(await askConfirm(
       "Zapisać zmiany?",
-      "Zapis zamknie otwarte skrytki i wyzeruje postęp rundy.",
+      "Zapis zamknie skrytki i wyczyści wyniki losowania uczestników oraz kolejkę.",
       "Zapisz zmiany",
     ))
   )
     return;
+  if (editorProblem()) return;
   const saved = {
     ...editorDraft(),
     name,
@@ -1072,8 +1008,7 @@ async function saveEditor(event: SubmitEvent) {
   };
   if (saved.tasks.length && !saved.round) saved.round = makeRound(saved);
   const { creating } = editor();
-  if (!(await commit(saved.id, previous, saved, creating ? "create" : "editor"))) return;
-  await refreshEditorSave();
+  if (!(await updateSet(saved))) return;
   selectSet(saved.id);
   flush();
   clearDraft();
@@ -1081,38 +1016,9 @@ async function saveEditor(event: SubmitEvent) {
   toast(creating ? "Utworzono zestaw." : "Zapisano zmiany.");
 }
 
-/** Adopt the saved version while the editor is locked. The caller decides what to do with its draft. */
-async function refreshEditorSave() {
-  const form = el("editor-form");
-  const focused = document.activeElement;
-  const editing = draft;
-  saving = true;
-  setEditorBusy("loading");
-  form.inert = true;
-  try {
-    return await refreshSavedData(
-      () => draft === editing && view() === "editor" && !document.querySelector("dialog[open]"),
-    );
-  } finally {
-    form.inert = false;
-    saving = false;
-    setEditorBusy(null);
-    if (focused instanceof HTMLElement && form.contains(focused))
-      focused.focus({ preventScroll: true });
-  }
-}
-
-function refreshSavedData(canAdopt: () => boolean) {
-  return persistence.adoptNewerSave(canAdopt, (next) => {
-    publishWorkspace();
-    setState(next);
-    flush();
-  });
-}
-
 /** Replace the draft on request and continue editing the same set. */
 async function loadEditor() {
-  if (saving || !canReloadDraft()) return;
+  if (!editorProblem()) return;
   const { creating, fromLesson } = editor();
   const id = editorDraft().id;
   if (
@@ -1126,11 +1032,9 @@ async function loadEditor() {
     ))
   )
     return;
-  if (!(await refreshEditorSave())) {
-    setSaveProblem("load-failed");
-    return;
-  }
-  if (creating || state().machines.some((machine) => machine.id === id)) {
+  setEditorProblem(null);
+  const machine = state().machines.find((item) => item.id === id);
+  if (creating || machine) {
     openEditor(creating ? null : id, fromLesson);
   } else {
     clearDraft();
@@ -1181,7 +1085,7 @@ function settleConfirm(accepted: boolean) {
 }
 /** Remove a saved set after confirmation; the last set may also be removed. */
 async function deleteMachine() {
-  if (saving || isEditorSaveBlocked()) return;
+  if (editorProblem()) return;
   const { id, name } = editorDraft();
   if (
     !(await askConfirm(
@@ -1192,15 +1096,19 @@ async function deleteMachine() {
     ))
   )
     return;
-  if (!(await commit(id, originalSet, undefined, "delete"))) return;
-  await refreshEditorSave();
+  if (editorProblem()) return;
+  const before = state();
+  const machines = before.machines.filter((item) => item.id !== id);
+  const activeId = before.activeId === id ? (machines[0]?.id ?? null) : before.activeId;
+  if (!(await persistChange(id, { machines, activeId }))) return;
+  if (selectedId() === id) selectSet(null);
+  lockerTurnPicker.remove(id);
   clearDraft();
   showView("library", "library-title");
   toast("Usunięto zestaw.");
 }
 /** Open a saved set without resetting the round. */
 async function openLesson(id: string) {
-  if (saving) return;
   const selected = state().machines.find((m) => m.id === id);
   if (!selected) return;
   if (!selected.tasks.length) {
@@ -1208,10 +1116,7 @@ async function openLesson(id: string) {
     return;
   }
   if (!selected.round) {
-    if (!(await commit(id, selected, { ...selected, round: makeRound(selected) }, "shuffle"))) {
-      showView("library", "library-title");
-      return;
-    }
+    if (!(await updateSet({ ...selected, round: makeRound(selected) }))) return;
   }
   selectSet(id);
   flush();
@@ -1226,7 +1131,7 @@ function syncLockerTurns() {
 }
 /** Show a locker task. Save the first opening before displaying its QR. */
 async function openBox(id: string, opener: HTMLButtonElement) {
-  if (opening || saving) return;
+  if (opening) return;
   const m = active(),
     box = m?.round?.boxes.find((b) => b.id === id);
   if (!m?.round || !box) return;
@@ -1234,40 +1139,55 @@ async function openBox(id: string, opener: HTMLButtonElement) {
   if (!task) return;
   const qr = makeQR(task.url);
   if (!qr) {
-    showError("Nie udało się utworzyć kodu. Sprawdź link w edycji Ocenomatu.");
+    showError("Nie udało się utworzyć kodu. Sprawdź link w edycji zestawu.");
     return;
   }
   const number = m.round.boxes.indexOf(box) + 1;
-  if (!box.opened) {
-    const round = {
-      ...m.round,
-      boxes: m.round.boxes.map((item) => (item.id === id ? { ...item, opened: true } : item)),
-    };
-    if (!(await commit(m.id, m, { ...m, round }, "open", id))) return;
-  }
+  const firstOpening = !box.opened;
   opening = true;
-  if (!box.opened && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    opener.classList.add("opening");
-    await Promise.allSettled(
-      opener.getAnimations({ subtree: true }).map((animation) => animation.finished),
-    );
+  try {
+    if (firstOpening) {
+      const round = {
+        ...m.round,
+        boxes: m.round.boxes.map((item) => (item.id === id ? { ...item, opened: true } : item)),
+      };
+      if (!(await updateSet({ ...m, round }))) return;
+    }
+    if (firstOpening && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      opener.classList.add("opening");
+      await Promise.allSettled(
+        opener.getAnimations({ subtree: true }).map((animation) => animation.finished),
+      );
+      opener.classList.remove("opening");
+    }
+    // Another tab can replace the round while the door is opening.
+    const current = active();
+    const opened = current?.round?.boxes[number - 1];
+    const latest = current?.tasks.find((item) => item.id === task.id);
+    if (
+      view() !== "lesson" ||
+      current?.id !== m.id ||
+      opened?.id !== id ||
+      !opened.opened ||
+      opened.taskId !== task.id ||
+      latest?.url !== task.url ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    setRevealed({
+      number,
+      title: latest.title,
+      url: task.url,
+      qr: qr.createSvgTag({ cellSize: 7, margin: 28, scalable: true }),
+    });
+    flush();
+    showDialog("reveal-dialog");
+    dialogOpeners.set("reveal-dialog", opener);
+    el("reveal-done").focus();
+  } finally {
+    opening = false;
     opener.classList.remove("opening");
   }
-  opening = false;
-  if (view() !== "lesson" || active()?.id !== m.id) {
-    recheckStorage();
-    return;
-  }
-  setRevealed({
-    number,
-    title: task.title,
-    url: task.url,
-    qr: qr.createSvgTag({ cellSize: 7, margin: 28, scalable: true }),
-  });
-  flush();
-  showDialog("reveal-dialog");
-  dialogOpeners.set("reveal-dialog", opener);
-  el("reveal-done").focus();
 }
 /** Hide the contextual lesson options. */
 function closeMenu() {
@@ -1275,7 +1195,6 @@ function closeMenu() {
 }
 /** Start a fresh randomized round after confirmation. */
 async function resetRound() {
-  if (saving) return;
   closeMenu();
   if (
     !(await askConfirm(
@@ -1288,16 +1207,55 @@ async function resetRound() {
   const m = active();
   if (!m) return;
   const round = makeRound(m, (m.round?.number || 0) + 1);
-  if (!(await commit(m.id, m, { ...m, round }, "shuffle"))) return;
+  if (!(await updateSet({ ...m, round }))) return;
   syncLockerTurns();
   el("lesson-title").focus();
 }
+/** Apply a committed snapshot without echoing changes or replacing a dirty editor draft. */
+function refresh(next: CabinetState) {
+  const machines = structuredClone(next.machines);
+  const activeId = machines.some(({ id }) => id === next.activeId)
+    ? next.activeId
+    : (machines[0]?.id ?? null);
+  const editing = view() === "editor" && draft ? draft : null;
+  const dirty = editing ? isDirty() : false;
+  const creating = editing ? editor().creating : false;
+  const committed = editing ? machines.find(({ id }) => id === editing.id) : undefined;
+  setState({ activeId, machines });
+  if (editing) {
+    if (creating) {
+      /* Keep a new set draft until the teacher saves it. */
+    } else if (!committed) {
+      if (dirty) setEditorProblem("conflict");
+      else {
+        clearDraft();
+        showView("library", "library-title");
+        toast("Tego zestawu nie ma w nowszym zapisie.");
+      }
+    } else {
+      const changedEditable =
+        !!originalSet && editableSnapshot(originalSet) !== editableSnapshot(committed);
+      const changedMachine =
+        !originalSet || JSON.stringify(originalSet) !== JSON.stringify(committed);
+      originalSet = structuredClone(committed);
+      if (dirty) {
+        if (changedEditable) setEditorProblem("conflict");
+      } else {
+        setEditorProblem(null);
+        if (changedMachine) adoptEditorMachine(committed);
+      }
+    }
+  }
+  if (!machines.some(({ id }) => id === selectedId())) selectSet(activeId);
+  flush();
+  if (view() === "lesson" && !el("ocenomat-view").hidden) {
+    if (active()?.round) syncLockerTurns();
+    else enterTool();
+  }
+}
+
 /** Connect the mounted view to browser-level dialog and navigation events. */
 export function initialize() {
-  if (persistence.damaged !== null)
-    showError("Nie można odczytać zestawów. Pobierz oryginał lub wczytaj kopię przez „Moje dane”.");
-  else if (!persistence.readable)
-    showError("Przeglądarka nie udostępniła zapisanych zestawów. Sprawdź dostęp do zapisu.");
   installBackdrop(el("sets-dialog"), () => el("sets-dialog").close());
   installBackdrop(el("reveal-dialog"), () => el("reveal-dialog").close());
   installBackdrop(el("confirm-dialog"), () => settleConfirm(false));
@@ -1332,7 +1290,7 @@ export function initialize() {
     if (el("ocenomat-view").hidden) return;
     if (view() === "editor" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
-      if (!saving && !document.querySelector("dialog[open]")) el("editor-form").requestSubmit();
+      if (!document.querySelector("dialog[open]")) el("editor-form").requestSubmit();
     }
   });
   window.addEventListener("beforeunload", (e) => {
@@ -1345,29 +1303,22 @@ export function initialize() {
     enter: enterTool,
     canLeave,
     leave: leaveOcenomat,
-    isSaving: () => saving,
+    cabinets: state,
+    active,
+    saving: () => saving,
     isDirty,
-    discardDraft: clearDraft,
-    isEditing: () => view() === "editor",
-    isOpening: () => opening,
+    onChange(save: NonNullable<typeof saveCabinet>) {
+      saveCabinet = save;
+    },
+    refresh,
+    showError,
     publish(next: CabinetState, visible: boolean) {
-      const focused = document.activeElement;
-      const restoreFocus = visible && focused && el("ocenomat-view").contains(focused);
+      clearDraft();
       setState(next);
-      el("app-error").hidden = true;
-      if (visible && view() === "lesson") {
-        const machine = next.machines.find(({ id }) => id === selectedId());
-        const first = machine?.round?.boxes[0];
-        if (!machine || !first) {
-          if (!machine) selectSet(null);
-          showView("library", restoreFocus ? "library-title" : undefined);
-          return;
-        }
-        lockerTurnPicker.show(machine.id, first.id);
-      }
+      if (!next.machines.some(({ id }) => id === selectedId())) selectSet(next.activeId);
       flush();
-      if (restoreFocus && !focused.isConnected)
-        el(view() === "lesson" ? "lesson-title" : "library-title").focus({ preventScroll: true });
+      showError("");
+      if (visible) enterTool();
     },
   };
 }
@@ -1378,7 +1329,7 @@ function editActiveLesson() {
 }
 /** Ask before discarding the draft; an open confirmation keeps control until it closes. */
 async function canLeave() {
-  if (saving || confirmResolver) return false;
+  if (confirmResolver) return false;
   if (view() !== "editor") return true;
   if (
     isDirty() &&
@@ -1390,7 +1341,6 @@ async function canLeave() {
     ))
   )
     return false;
-  await refreshEditorSave();
   return true;
 }
 

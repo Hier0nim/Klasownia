@@ -8,6 +8,8 @@ namespace Klasownia.Api.Auth;
 internal static class PairingEndpoints
 {
     private const string RequestCookie = "__Host-Klasownia-Pairing";
+    // Browser keys are SHA-256 hex strings, so an empty key marks a reverse-QR request with no invitation yet.
+    private const string UnattachedOrigin = "";
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CompletionGrace = TimeSpan.FromSeconds(15);
     // Never store a key for enumerating six-digit codes alongside their hashes.
@@ -23,6 +25,8 @@ internal static class PairingEndpoints
         });
         pairing.MapPost("/start", StartAsync).RequireRateLimiting("auth-write");
         pairing.MapPost("/join", JoinAsync).RequireRateLimiting("auth-write");
+        pairing.MapPost("/qr", QrAsync).RequireRateLimiting("auth-write");
+        pairing.MapPost("/scan", ScanAsync).RequireRateLimiting("auth-write");
         pairing.MapPost("/pending", PendingAsync).RequireRateLimiting("pairing-poll");
         pairing.MapPost("/approve", ApproveAsync).RequireRateLimiting("auth-write");
         pairing.MapPost("/cancel", CancelAsync).RequireRateLimiting("auth-write");
@@ -65,7 +69,6 @@ internal static class PairingEndpoints
         db.Pairings.Add(invitation);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        // Only the public invitation ID belongs in the QR URL fragment.
         return Results.Ok(new { invitationId = invitation.Id, code, expiresAt, createsWorkspace = current is null });
     }
 
@@ -108,16 +111,117 @@ internal static class PairingEndpoints
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         var expiresAt = DateTime.SpecifyKind(invitation.ExpiresUtc, DateTimeKind.Utc);
+        AppendRequestCookie(context, secret, expiresAt, now);
+        return Results.Ok(new { requestId, comparisonCode, expiresAt });
+    }
+
+    private static async Task<IResult> QrAsync(QrInput input, HttpContext context, KlasowniaDbContext db,
+        IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (context.User.Identity?.IsAuthenticated == true)
+        {
+            return Results.Conflict();
+        }
+        if (!DeviceName.TryNormalize(input.DeviceName, out var name))
+        {
+            return Results.BadRequest();
+        }
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var now = clock.GetUtcNow();
+        await db.Pairings.Where(p => p.ExpiresUtc <= now.UtcDateTime).ExecuteDeleteAsync(cancellationToken);
+        var browser = BrowserAccess.BrowserKey(context);
+        // A new request replaces this browser's previous request, including an unscanned QR code.
+        await db.Pairings.Where(p => p.RequesterBrowser == browser).ExecuteDeleteAsync(cancellationToken);
+        byte[] hash;
+        do
+        {
+            hash = RandomNumberGenerator.GetBytes(32);
+        } while (await db.Pairings.AnyAsync(p => p.CodeHash == hash, cancellationToken));
+        var requestId = Guid.NewGuid();
+        var secret = RandomNumberGenerator.GetHexString(64);
+        var comparisonCode = OneTimeCode.Generate();
+        var expiresAt = now + Lifetime;
+        var request = new Pairing
+        {
+            CodeHash = hash,
+            OriginBrowser = UnattachedOrigin,
+            ExpiresUtc = expiresAt.UtcDateTime,
+            RequestId = requestId,
+            RequesterBrowser = browser,
+            RequesterHash = Digest(secret),
+            ProtectedComparison = Comparison(keys, requestId).Protect(comparisonCode),
+            ProtectedName = name is null ? null : DeviceName.ForPairing(keys, requestId).Protect(name),
+        };
+        db.Pairings.Add(request);
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        AppendRequestCookie(context, secret, expiresAt.UtcDateTime, now);
+        // Only the public request ID belongs in the QR URL fragment.
+        return Results.Ok(new { requestId, comparisonCode, expiresAt });
+    }
+
+    private static async Task<IResult> ScanAsync(ScanInput input, HttpContext context, KlasowniaDbContext db,
+        DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        if (input.InvitationId == Guid.Empty || input.RequestId == Guid.Empty)
+        {
+            return Results.BadRequest();
+        }
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var browser = BrowserAccess.BrowserKey(context);
+        var invitation = await Owned(db, context, sessions, clock)
+            .SingleOrDefaultAsync(p => p.Id == input.InvitationId && p.RequestId == null, cancellationToken);
+        if (invitation is null)
+        {
+            return Results.NotFound();
+        }
+        var request = await db.Pairings.AsNoTracking().SingleOrDefaultAsync(p =>
+            p.RequestId == input.RequestId && p.OriginBrowser == UnattachedOrigin &&
+            p.ExpiresUtc > now && p.ApprovedById == null &&
+            p.RequesterBrowser != null && p.RequesterBrowser != browser &&
+            p.RequesterHash != null && p.ProtectedComparison != null, cancellationToken);
+        if (request is null)
+        {
+            return Results.NotFound();
+        }
+        var requestId = request.RequestId!.Value;
+        var removed = await db.Pairings.Where(p => p.Id == request.Id && p.RequestId == requestId &&
+            p.OriginBrowser == UnattachedOrigin && p.ExpiresUtc > now).ExecuteDeleteAsync(cancellationToken);
+        if (removed != 1)
+        {
+            return Results.NotFound();
+        }
+        invitation.RequestId = requestId;
+        invitation.RequesterBrowser = request.RequesterBrowser;
+        invitation.RequesterHash = request.RequesterHash;
+        invitation.ProtectedComparison = request.ProtectedComparison;
+        invitation.ProtectedName = request.ProtectedName;
+        if (request.ExpiresUtc < invitation.ExpiresUtc)
+        {
+            invitation.ExpiresUtc = request.ExpiresUtc;
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Results.Ok(new
+        {
+            requestId,
+            comparisonCode = Comparison(keys, requestId).Unprotect(invitation.ProtectedComparison!),
+            deviceName = ReadName(keys, invitation, requestId),
+            expiresAt = DateTime.SpecifyKind(invitation.ExpiresUtc, DateTimeKind.Utc),
+        });
+    }
+
+    private static void AppendRequestCookie(HttpContext context, string secret, DateTime expiresAtUtc,
+        DateTimeOffset now) =>
         context.Response.Cookies.Append(RequestCookie, secret, new CookieOptions
         {
             Secure = true,
             HttpOnly = true,
             SameSite = SameSiteMode.Lax,
             Path = "/",
-            MaxAge = TimeSpan.FromSeconds(Math.Ceiling((expiresAt + CompletionGrace - now).TotalSeconds)),
+            MaxAge = TimeSpan.FromSeconds(Math.Ceiling((expiresAtUtc + CompletionGrace - now).TotalSeconds)),
         });
-        return Results.Ok(new { requestId, comparisonCode, expiresAt });
-    }
 
     private static async Task<IResult> PendingAsync(InvitationInput input, HttpContext context, KlasowniaDbContext db,
         DeviceSessions sessions, IDataProtectionProvider keys, TimeProvider clock, CancellationToken cancellationToken)
@@ -218,7 +322,7 @@ internal static class PairingEndpoints
         }
         if (request.ApprovedBy is null)
         {
-            return Waiting(context);
+            return Waiting(context, request.OriginBrowser != UnattachedOrigin);
         }
         db.Pairings.Remove(request);
         var device = new DeviceSession { WorkspaceId = request.ApprovedBy.WorkspaceId, IsPaired = true };
@@ -262,10 +366,10 @@ internal static class PairingEndpoints
             p.RequesterHash == hash && p.ExpiresUtc > now);
     }
 
-    private static IResult Waiting(HttpContext context)
+    private static IResult Waiting(HttpContext context, bool readyToCompare = false)
     {
         context.Response.Headers.RetryAfter = "5";
-        return Results.Accepted();
+        return Results.Json(new { readyToCompare }, statusCode: StatusCodes.Status202Accepted);
     }
 
     private static string? ReadName(IDataProtectionProvider keys, Pairing request, Guid requestId) =>
@@ -278,6 +382,8 @@ internal static class PairingEndpoints
     private static byte[] CodeHash(string code) => HMACSHA256.HashData(CodeKey, Encoding.ASCII.GetBytes(code));
 
     private sealed record JoinInput(string? Code, Guid? InvitationId, string? DeviceName);
+    private sealed record QrInput(string? DeviceName);
+    private sealed record ScanInput(Guid InvitationId, Guid RequestId);
     private sealed record InvitationInput(Guid InvitationId);
     private sealed record ApprovalInput(Guid InvitationId, Guid RequestId);
     private sealed record CancelInput(Guid? InvitationId, Guid? RequestId);

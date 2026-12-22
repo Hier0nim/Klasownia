@@ -19,6 +19,26 @@ internal static class PairingRequests
     internal static async Task<Approval> RequestAsync(HttpClient origin, HttpClient requester) =>
         await JoinAsync(requester, await StartAsync(origin));
 
+    internal static async Task<Joined> QrAsync(HttpClient device, string? deviceName = null)
+    {
+        using var response = await PairAsync(device, "qr", new { deviceName });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<Joined>(Token))!;
+        Assert.Matches("^[0-9]{6}$", result.ComparisonCode);
+        return result;
+    }
+
+    internal static async Task<Pending> ScanAsync(HttpClient origin, Started invitation, Joined request)
+    {
+        using var response = await PairAsync(origin, "scan",
+            new { invitation.InvitationId, requestId = request.RequestId });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var result = (await response.Content.ReadFromJsonAsync<Pending>(Token))!;
+        Assert.Equal(request.RequestId, result.RequestId);
+        Assert.Equal(request.ComparisonCode, result.ComparisonCode);
+        return result;
+    }
+
     internal static async Task<Approval> JoinAsync(HttpClient client, Started invitation, string? deviceName = null,
         bool qr = false)
     {

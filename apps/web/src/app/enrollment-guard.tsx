@@ -1,80 +1,80 @@
+import { render } from "@solidjs/web";
 import { Button, DialogFrame } from "../ui/controls.tsx";
 import { hasDialogDraft } from "../ui/dismiss.ts";
-import { render } from "@solidjs/web";
-import { enrolled, persistence, watchStorage } from "./browser-storage.ts";
-import { current, enrollment } from "../features/sync/transport/http.ts";
-import { markDraft } from "../features/sync/transport/draft-lock.ts";
+import { requireId } from "../ui/dom.ts";
+import { current } from "../features/sync/transport/http.ts";
+import { activeSession, hasPendingSession, stopDelivery } from "./account-store.ts";
 
-/** Protect edits before a local replacement, and fence a late restore or revocation. */
+/** Hide shared data when a revocation or another tab's logout wins a race with a draft. */
 export function guardEnrollment(unsaved: () => boolean) {
-  const scope = enrolled;
-  if (!scope) return;
-  const dirty = () =>
-    unsaved() ||
-    persistence.hasUnsavedWorkspace() ||
-    Array.from(document.querySelectorAll<HTMLDialogElement>("dialog[open]")).some(hasDialogDraft);
-  let release: (() => void) | undefined;
+  const session = activeSession();
+  if (!session || session.kind !== "shared") return;
+  const shared = session;
   let stale = false;
-  function update() {
-    if (stale) return;
-    if (!dirty()) {
-      release?.();
-      release = undefined;
-    } else release ??= markDraft(scope!);
-  }
-  for (const event of ["input", "change", "click"]) document.addEventListener(event, update);
-  // A revocation in this tab changes the binding without a storage event.
-  watchStorage(() => {
-    check();
-    update();
-  });
+  let checking = false;
 
-  function check() {
-    if (current(enrolled)) return;
-    const signedOut = enrollment()?.enrollmentId !== enrolled?.enrollmentId;
-    const app = document.getElementById("app")!;
-    if (signedOut) app.hidden = true;
-    if (stale) return;
-    stale = true;
-    release?.();
-    if (!dirty() && !persistence.hasPendingWrite()) return location.reload();
-    // The change won the race with a new draft. The old database binding is no longer writable.
-    let dialog!: HTMLDialogElement;
-    render(
-      () => (
-        <dialog
-          ref={dialog}
-          class="kl-dialog dialog"
-          aria-labelledby="stale-title"
-          data-testid="stale-dialog"
-          onCancel={(event) => event.preventDefault()}
-        >
-          <div class="dialog-layout">
-            <DialogFrame
-              id="stale-title"
-              title="Wspólne dane są już niedostępne"
-              actions={
-                <Button
-                  variant="danger"
-                  data-testid="stale-reload"
-                  onClick={() => location.reload()}
-                >
-                  Odrzuć zmiany i odśwież
-                </Button>
-              }
-            >
-              <p>
-                W innej karcie zmieniono dane lub zakończono sesję. Nie można zapisać zmian z tej
-                karty.
-              </p>
-            </DialogFrame>
-          </div>
-        </dialog>
-      ),
-      document.body.appendChild(document.createElement("div")),
-    );
-    dialog.showModal();
+  async function check() {
+    if (stale || checking) return;
+    if (current(shared.scope)) return;
+    checking = true;
+    try {
+      const hasOpenDraft = Array.from(
+        document.querySelectorAll<HTMLDialogElement>("dialog[open]"),
+      ).some(hasDialogDraft);
+      const pending = await hasPendingSession().catch(() => true);
+      if (!unsaved() && !hasOpenDraft && !pending) {
+        location.reload();
+        return;
+      }
+      stale = true;
+      stopDelivery();
+      const app = requireId("app");
+      app.hidden = true;
+      let dialog!: HTMLDialogElement;
+      render(
+        () => (
+          <dialog
+            ref={(node) => {
+              dialog = node;
+            }}
+            class="kl-dialog dialog"
+            aria-labelledby="stale-title"
+            data-testid="stale-dialog"
+            onCancel={(event) => event.preventDefault()}
+          >
+            <div class="dialog-layout">
+              <DialogFrame
+                id="stale-title"
+                title="Wspólne dane są już niedostępne"
+                actions={
+                  <Button
+                    variant="danger"
+                    data-testid="stale-reload"
+                    onClick={() => location.reload()}
+                  >
+                    Wróć do danych lokalnych
+                  </Button>
+                }
+              >
+                <p>
+                  Sesja się zmieniła. Po odświeżeniu niezapisane wpisy z tej karty znikną.
+                  {pending &&
+                    " Aby sprawdzić niewysłane zmiany, połącz się ponownie z tym samym kontem."}
+                </p>
+              </DialogFrame>
+            </div>
+          </dialog>
+        ),
+        document.body.appendChild(document.createElement("div")),
+      );
+      dialog.showModal();
+    } finally {
+      checking = false;
+    }
   }
+
   window.addEventListener("storage", check);
   window.addEventListener("pageshow", check);
+  window.addEventListener("klasownia-enrollment-changed", check);
+  void check();
 }

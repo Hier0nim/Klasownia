@@ -1,8 +1,8 @@
-const local = /^https:\/\/localhost:\d+$/;
+const local = /^https:\/\/localhost(?::\d+)?$/;
 
-/** An empty origin disables both sign-in controls and sync requests. */
-export function syncApiOrigin(web: string, configured: string | undefined, production: boolean) {
-  if (production && web === "https://klasownia.pl" && configured === "https://api.klasownia.pl")
-    return configured;
-  return configured && local.test(web) && local.test(configured) ? configured : "";
+/** Only HTTPS localhost tests can override the local development proxy. */
+export function syncApiOrigin(web: string, configured?: string) {
+  if (web === "https://klasownia.pl") return "https://api.klasownia.pl";
+  if (!local.test(web)) return "";
+  return configured && local.test(configured) ? configured : web;
 }

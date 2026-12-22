@@ -1,4 +1,3 @@
-using Klasownia.Api.Sync.Live;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
@@ -30,9 +29,9 @@ internal static class DeviceEndpoints
         });
         auth.MapPost("/devices/{id:guid}/name", RenameAsync);
         auth.MapDelete("/devices/{id:guid}", RevokeAsync);
-        auth.MapPost("/logout", (HttpContext context, DeviceSessions sessions, KlasowniaDbContext db,
-            LiveDevices live, CancellationToken cancellationToken) =>
-            RevokeAsync(sessions.Current.Id, context, sessions, db, live, cancellationToken));
+        auth.MapPost("/logout", (HttpContext context, DeviceSessions sessions, KlasowniaDbContext db, ChangeNotifications changes,
+            CancellationToken cancellationToken) =>
+            RevokeAsync(sessions.Current.Id, context, sessions, db, changes, cancellationToken));
     }
 
     // A peer may have revoked the caller since cookie validation.
@@ -63,7 +62,7 @@ internal static class DeviceEndpoints
     private sealed record NameInput(string? Name);
 
     private static async Task<IResult> RevokeAsync(Guid id, HttpContext context, DeviceSessions sessions,
-        KlasowniaDbContext db, LiveDevices live, CancellationToken cancellationToken)
+        KlasowniaDbContext db, ChangeNotifications changes, CancellationToken cancellationToken)
     {
         var current = sessions.Current;
         if (id != current.Id && sessions.WaitingForUpload)
@@ -78,24 +77,20 @@ internal static class DeviceEndpoints
             return Results.NotFound();
         }
 
-        List<Guid> stranded = [];
+        List<Guid> revoked = [id];
         if (id == current.Id && !current.IsPaired)
         {
             var peers = db.DeviceSessions.Where(d => d.WorkspaceId == current.WorkspaceId);
-            stranded = await peers.Where(d => d.IsPaired && !peers.Any(p => !p.IsPaired) &&
-                db.Workspaces.Any(w => w.Id == d.WorkspaceId && w.Cursor == 0 && w.Generation == 0))
-                .Select(d => d.Id).ToListAsync(cancellationToken);
-            if (stranded.Count > 0)
-            {
-                await peers.Where(d => stranded.Contains(d.Id)).ExecuteDeleteAsync(cancellationToken);
-            }
+            var orphaned = peers.Where(d => d.IsPaired && !peers.Any(p => !p.IsPaired) &&
+                db.Workspaces.Any(w => w.Id == d.WorkspaceId && w.Cursor == 0 && w.Generation == Guid.Empty));
+            revoked.AddRange(await orphaned.Select(d => d.Id).ToListAsync(cancellationToken));
+            await orphaned.ExecuteDeleteAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
-        foreach (var satellite in stranded)
+        foreach (var device in revoked)
         {
-            live.Revoke(satellite);
+            changes.Revoke(device);
         }
-        live.Revoke(id);
         if (id == current.Id)
         {
             await context.SignOutAsync();

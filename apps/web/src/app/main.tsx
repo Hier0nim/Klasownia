@@ -1,7 +1,5 @@
-import { invitationFromUrl } from "../features/sync/pairing/invitation.ts";
-import { saveLabel } from "./save-state.ts";
 import { createDataDialog } from "./data-dialog.tsx";
-import { SyncStatus } from "../features/sync/sync-dialog.tsx";
+import { invitationFromUrl } from "../features/sync/pairing/invitation.ts";
 import { Icon } from "../ui/icon.tsx";
 import { installHints } from "../ui/hints.ts";
 import { requireId } from "../ui/dom.ts";
@@ -11,16 +9,13 @@ import { Header, toggleTheme } from "./header.tsx";
 import { initialize as initializeOcenomat, Ocenomat } from "../features/ocenomat/ocenomat.tsx";
 import { watchNavigationLayout, type ToolNavigation } from "./navigation.ts";
 import { initialize, goToTool, startBoard, hasInlineDraft } from "./workspace.tsx";
-import { enrolled } from "./browser-storage.ts";
-import { SaveNotice } from "./save-notice.tsx";
+import { guardEnrollment } from "./enrollment-guard.tsx";
 import "../theme/base.css";
 import "./layout.css";
 import "./launcher.css";
 import "../features/ocenomat/ocenomat.css";
 
-import { guardEnrollment } from "./enrollment-guard.tsx";
-
-const hasDraft = () => hasInlineDraft() || ocenomat.isDirty() || ocenomat.isSaving();
+const hasDraft = () => hasInlineDraft() || ocenomat.isDirty();
 const data = createDataDialog(hasDraft);
 const navigation: ToolNavigation = {
   goTo: goToTool,
@@ -35,7 +30,6 @@ function App() {
   return (
     <>
       <Header />
-      <SaveNotice />
       <BoardButton exit class="board-exit" data-action="board" />
       <main class="shell" data-testid="workspace-main" id="main" tabindex="-1">
         <div id="activity-view"></div>
@@ -56,12 +50,6 @@ function App() {
             </a>
           </span>
           <div class="local-tools">
-            {saveLabel() && (
-              <span role="status" data-warning="" data-testid="save-warning">
-                {saveLabel()}
-              </span>
-            )}
-            {enrolled && <SyncStatus />}
             <button
               class="data-link kl-button"
               data-testid="data-open"
@@ -95,7 +83,7 @@ function App() {
 
 render(() => <App />, requireId("app"));
 const ocenomat = initializeOcenomat();
-// Consume the public fragment once. A same-document invitation must not leave a draft.
+// A public pairing link must not navigate away from an unfinished lesson.
 function invitation(previous = "#/") {
   const id = invitationFromUrl(location.href, location.href);
   if (id) history.replaceState(history.state, "", previous || "#/");
@@ -108,9 +96,14 @@ window.addEventListener("hashchange", (event) => {
   event.stopImmediatePropagation();
   data.openInvitation(id);
 });
-initialize(ocenomat, navigation);
-guardEnrollment(hasDraft);
-if (initialInvitation) data.openInvitation(initialInvitation);
+const root = requireId("app");
+root.inert = true;
+void initialize(ocenomat, navigation)
+  .then(() => guardEnrollment(hasDraft))
+  .finally(() => {
+    root.inert = false;
+    if (initialInvitation) data.openInvitation(initialInvitation);
+  });
 installHints(document);
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {

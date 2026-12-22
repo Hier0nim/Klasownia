@@ -2,9 +2,9 @@ import { createSignal, onCleanup } from "solid-js";
 import * as v from "valibot";
 import qrcode from "qrcode-generator";
 import { Button } from "../../../ui/controls.tsx";
+import { Icon } from "../../../ui/icon.tsx";
 import type { DataFlow } from "../../../app/data-dialog.tsx";
 import { DataSummary } from "../../../app/data-summary.tsx";
-import { enrolled } from "../../../app/browser-storage.ts";
 import { Countdown, type createClock, rememberLimit } from "../shared/countdown.tsx";
 import { retryDeadline } from "../shared/deadlines.ts";
 import { DataRow } from "../shared/data-row.tsx";
@@ -12,10 +12,11 @@ import { DeviceName } from "../account/devices.tsx";
 import { ApiError, devices, exclusive, head, post } from "../transport/http.ts";
 import { invitationUrl } from "./invitation.ts";
 import { PairingCode } from "./pairing-code.tsx";
-import { uuid } from "../replica/rows.ts";
+import { uuid, type Enrollment } from "../transport/http.ts";
 import { Scanner } from "./scanner.tsx";
 
 const digits = v.pipe(v.string(), v.regex(/^\d{6}$/));
+const waiting = v.object({ readyToCompare: v.boolean() });
 const expiresAt = v.pipe(
   v.string(),
   v.check((value) => Number.isFinite(Date.parse(value))),
@@ -50,15 +51,17 @@ const route = (action: string) => `auth/pairing/${action}`;
 
 /** Only an open invitation or a submitted request has a polling lifetime. */
 export function Pairing(props: {
+  scope?: Enrollment;
+  canManage: boolean;
   flow: DataFlow;
   clock: ReturnType<typeof createClock>;
   run: (work: () => Promise<void>) => Promise<void>;
   join: (owner: boolean) => Promise<void>;
 }) {
-  const { flow, clock, run } = props;
+  const { flow, clock, run, scope: enrolled } = props;
   const { page, busy, active } = flow;
   const cooldown = (action: string) => clock.cooldown(route(action));
-  const [selected, setSelected] = createSignal(flow.invitationId);
+  const [qr, setQr] = createSignal("");
   const [deadline, setDeadline] = createSignal(0);
   const remaining = () => clock.remaining(deadline());
   let origin: v.InferOutput<typeof invitation> | undefined;
@@ -78,7 +81,7 @@ export function Pairing(props: {
   function finish(message: string) {
     clear();
     if (!active()) return;
-    setSelected(undefined);
+    setQr("");
     flow.go("home");
     flow.notify("sync", message);
   }
@@ -92,7 +95,9 @@ export function Pairing(props: {
   // A completion can issue the session cookie while the dialog is being closed.
   // Wait for that response before deciding whether the request is still cancellable.
   let completing = false;
+  const checks = new AbortController();
   onCleanup(() => {
+    checks.abort();
     clearTimeout(pollTimer);
     clearTimeout(expiryTimer);
     if (!completing) abandon();
@@ -106,13 +111,25 @@ export function Pairing(props: {
     const expires = Date.parse(at);
     end = expires + ("requestId" in body ? completionGrace : 0);
     setDeadline(expires);
+    scheduleExpiry();
+    return true;
+  }
+  function scheduleExpiry() {
+    clearTimeout(expiryTimer);
     expiryTimer = window.setTimeout(
       () => {
         if (!flow.locked() && !completing) finish(expiredMessage);
       },
       Math.max(0, end - Date.now()),
     );
-    return true;
+  }
+  function review(result: v.InferOutput<typeof request>) {
+    peer = result;
+    end = Math.min(end, Date.parse(result.expiresAt));
+    if (!live()) return finish(expiredMessage);
+    setDeadline(end);
+    scheduleExpiry();
+    flow.go("review");
   }
   function live() {
     return active() && !!cancel && Date.now() < end;
@@ -123,11 +140,13 @@ export function Pairing(props: {
   async function checkOrigin() {
     if (
       enrolled &&
-      !(await devices()).some((item) => item.isCurrent && item.id === enrolled?.deviceId)
+      !(await devices(checks.signal)).some(
+        (item) => item.isCurrent && item.id === enrolled?.deviceId,
+      )
     )
       throw new Error("Different session");
   }
-  async function start() {
+  async function start(scanned?: string) {
     await checkOrigin();
     const result = v.parse(invitation, await (await send("start", {})).json());
     origin = result;
@@ -137,11 +156,27 @@ export function Pairing(props: {
       throw new ApiError(409, undefined, route("start"));
     }
     flow.go("pin");
+    if (scanned) return scan(scanned);
     schedule();
   }
+  async function scan(requestId: string) {
+    if (!origin || !live() || cooldown("scan")) return;
+    clearTimeout(pollTimer);
+    try {
+      await checkOrigin();
+      const response = await send("scan", { invitationId: origin.invitationId, requestId }, live);
+      const result = v.parse(request, await response.json());
+      if (!live()) return;
+      if (result.requestId !== requestId) throw new Error("Different request");
+      review(result);
+    } catch (error) {
+      if (live()) schedule();
+      throw error;
+    }
+  }
   /** A replacement may be issued only after the previous invitation is unusable. */
-  async function withdraw(reissue: boolean) {
-    if (!cancel || !live() || cooldown("cancel") || (reissue && cooldown("start"))) return;
+  async function withdraw(next: "home" | "pin" | "code") {
+    if (!cancel || !live() || cooldown("cancel") || (next === "pin" && cooldown("start"))) return;
     clearTimeout(pollTimer);
     flow.setBusy(true, true);
     try {
@@ -153,18 +188,38 @@ export function Pairing(props: {
         throw error;
       }
     }
-    finish(reissue ? "" : "Anulowano prośbę o połączenie.");
-    if (reissue && active()) {
+    if (next === "code") {
+      clear();
+      setQr("");
+      flow.go("code");
+      return;
+    }
+    finish(next === "home" ? "Anulowano prośbę o połączenie." : "");
+    if (next === "pin" && active()) {
       flow.setBusy(true);
       await start();
     }
   }
-  async function join(input: object) {
-    const result = v.parse(request, await (await send("join", input)).json());
+  async function join(deviceName: string, code?: string) {
+    const response =
+      code === undefined
+        ? await send("qr", { deviceName })
+        : await send("join", { code, deviceName });
+    const result = v.parse(request, await response.json());
     peer = result;
     if (!track({ requestId: result.requestId }, result.expiresAt)) return;
-    flow.go("comparing");
+    if (code === undefined) setQr(qrImage(result.requestId));
+    flow.go(code === undefined ? "qr" : "comparing");
     schedule();
+  }
+  async function showQr(name: string) {
+    if (cooldown("qr")) return flow.go("code");
+    try {
+      await join(name);
+    } catch (error) {
+      if (active() && !cancel) flow.go("code");
+      throw error;
+    }
   }
   const pollAction = () => (page() === "pin" ? "pending" : "complete");
   function schedule(at = Date.now() + 5000) {
@@ -227,6 +282,10 @@ export function Pairing(props: {
       }
       if (finalCheck || !live()) return finish(expiredMessage);
       schedule(retryDeadline(response.headers.get("Retry-After")));
+      if (page() === "qr" && v.parse(waiting, await response.json()).readyToCompare && live()) {
+        setQr("");
+        flow.go("comparing");
+      }
       return;
     }
     if (action === "complete") {
@@ -236,8 +295,7 @@ export function Pairing(props: {
     }
     const result = v.parse(request, await response.json());
     if (!live()) return;
-    peer = result;
-    flow.go("review");
+    review(result);
   }
   async function decide(accept: boolean) {
     if (!origin || !peer || !live()) return;
@@ -276,31 +334,43 @@ export function Pairing(props: {
   }
   return (
     <>
-      {(page() === "home" || page() === "devices") && (
+      {props.canManage && (page() === "home" || page() === "devices") && (
         <section class="data-group">
           {page() === "home" && <h3>Synchronizacja</h3>}
           <div class="data-rows">
             <DataRow
               icon="code"
               label="Dodaj urządzenie"
-              detail="Pokaż sześć cyfr i kod QR"
+              detail="Tu mam swoje dane"
               testId="sync-pair-start"
               disabled={busy()}
               cooldown={cooldown("start")}
-              action={() => run(start)}
+              action={() => run(() => start())}
             />
             {!enrolled && (
               <DataRow
                 icon="devices"
-                label="Połącz z innym urządzeniem"
-                detail="Wpisz sześć cyfr lub zeskanuj kod QR"
+                label="Połącz to urządzenie"
+                detail="To moje nowe urządzenie"
                 testId="sync-add-device"
                 disabled={busy()}
-                action={() => flow.go("code")}
+                action={() => run(() => showQr(suggestedName()))}
               />
             )}
           </div>
         </section>
+      )}
+      {page() === "scan" && (
+        <div class="sync-steps">
+          <Button
+            variant="primary"
+            data-testid="sync-scan-request"
+            disabled={busy() || !!cooldown("start") || !!cooldown("scan")}
+            onClick={() => run(() => start(flow.invitationId))}
+          >
+            Porównaj kody
+          </Button>
+        </div>
       )}
       {page() === "code" && (
         <form
@@ -310,57 +380,23 @@ export function Pairing(props: {
             if (busy() || cooldown("join")) return;
             const data = new FormData(event.currentTarget);
             const deviceName = String(data.get("deviceName")).trim();
-            const input = selected()
-              ? { invitationId: selected(), deviceName }
-              : { code: String(data.get("code")), deviceName };
-            void run(() => join(input));
+            void run(() => join(deviceName, String(data.get("code"))));
           }}
         >
-          {selected() ? (
-            <>
-              <DataSummary icon="code" title="Zaproszenie z kodu QR">
-                Połącz tylko własne urządzenia.
-              </DataSummary>
-              <Button
-                data-testid="sync-manual"
-                variant="text"
-                disabled={busy()}
-                onClick={() => {
-                  setSelected(undefined);
-                  flow.focus();
-                }}
-              >
-                Wpisz kod ręcznie
-              </Button>
-            </>
-          ) : (
-            <>
-              <label class="sync-label">
-                Kod z drugiego urządzenia
-                <input
-                  class="kl-field sync-code-field"
-                  data-testid="sync-code"
-                  name="code"
-                  inputmode="numeric"
-                  autocomplete="off"
-                  required
-                  disabled={busy()}
-                  pattern="[0-9]{6}"
-                  maxlength={6}
-                />
-              </label>
-              {!busy() && (
-                <Scanner
-                  select={(id) => {
-                    if (active() && !busy()) {
-                      setSelected(id);
-                      flow.focus();
-                    }
-                  }}
-                />
-              )}
-            </>
-          )}
+          <label class="sync-label">
+            6 cyfr z drugiego urządzenia
+            <input
+              class="kl-field sync-code-field"
+              data-testid="sync-code"
+              name="code"
+              inputmode="numeric"
+              autocomplete="off"
+              required
+              disabled={busy()}
+              pattern="[0-9]{6}"
+              maxlength={6}
+            />
+          </label>
           <DeviceName initial={suggestedName()} busy={busy()} />
           {!!cooldown("join") && <Countdown seconds={cooldown("join")} />}
           <Button
@@ -371,41 +407,75 @@ export function Pairing(props: {
           >
             Poproś o połączenie
           </Button>
+          <Button
+            variant="text"
+            data-testid="sync-show-qr"
+            disabled={busy() || !!cooldown("qr")}
+            onClick={(event) => {
+              const field = event.currentTarget.form?.elements.namedItem("deviceName");
+              if (field instanceof HTMLInputElement && field.reportValidity())
+                void run(() => showQr(field.value.trim()));
+            }}
+          >
+            <Icon name="code" /> Pokaż kod QR
+          </Button>
+          {!!cooldown("qr") && <Countdown seconds={cooldown("qr")} />}
         </form>
       )}
       {page() === "pin" && (
-        <>
-          <div class="sync-invite">
-            <PairingCode code={origin!.code} seconds={remaining()} />
-            <img
-              class="sync-qr"
-              data-testid="sync-qr"
-              alt="Kod QR do połączenia urządzeń"
-              src={qrImage(origin!.invitationId)}
-            />
-          </div>
+        <div class="sync-steps">
+          <p class="sync-hint">
+            Na nowym urządzeniu: <strong>Moje dane → Połącz to urządzenie</strong>
+          </p>
+          {typeof navigator.mediaDevices?.getUserMedia === "function" && (
+            <>
+              <Scanner
+                select={(id) => {
+                  if (!active() || busy() || cooldown("scan")) return false;
+                  void run(() => scan(id));
+                  return true;
+                }}
+              />
+              <div class="sync-divider">lub</div>
+            </>
+          )}
+          <PairingCode code={origin!.code} seconds={remaining()} />
+          {!!cooldown("scan") && <Countdown seconds={cooldown("scan")} />}
           {!!cooldown("start") && <Countdown seconds={cooldown("start")} />}
           <Button
+            variant="text"
             data-testid="sync-reissue"
             disabled={busy() || !!cooldown("cancel") || !!cooldown("start") || !remaining()}
-            onClick={() => run(() => withdraw(true))}
+            onClick={() => run(() => withdraw("pin"))}
           >
-            Wygeneruj nowy kod
+            <Icon name="sync" /> Nowy kod
           </Button>
-        </>
+        </div>
       )}
-      {(page() === "review" || page() === "comparing") && (
+      {(page() === "review" || page() === "comparing" || page() === "qr") && (
         <div class="sync-steps">
-          {remaining() > 0 ? (
-            <PairingCode reviewing code={peer!.comparisonCode} seconds={remaining()} />
-          ) : (
+          {!remaining() ? (
             <p role="status">Kończymy łączenie…</p>
+          ) : page() === "qr" ? (
+            <div class="sync-qr-view">
+              <img
+                class="sync-qr"
+                data-testid="sync-qr"
+                alt="Kod QR do zeskanowania na pierwszym urządzeniu"
+                src={qr()}
+              />
+              <Countdown seconds={remaining()} label="Ważny jeszcze" testId="sync-pin-time" />
+              <p class="sync-hint">
+                Na drugim urządzeniu: <strong>Moje dane → Dodaj urządzenie</strong>
+              </p>
+            </div>
+          ) : (
+            <PairingCode reviewing code={peer!.comparisonCode} seconds={remaining()} />
           )}
           {page() === "review" ? (
             <>
               <DataSummary icon="devices" title={peer!.deviceName || "Nowe urządzenie"}>
-                Połącz tylko wtedy, gdy kody się zgadzają. Urządzenie zachowa dostęp do wspólnych
-                danych do czasu odłączenia.
+                To urządzenie uzyska pełny dostęp do wspólnych danych.
               </DataSummary>
               {!!cooldown("approve") && <Countdown seconds={cooldown("approve")} />}
               {!!cooldown("cancel") && <Countdown seconds={cooldown("cancel")} />}
@@ -427,18 +497,26 @@ export function Pairing(props: {
                 </Button>
               </div>
             </>
+          ) : page() === "qr" && remaining() > 0 ? (
+            <Button
+              data-testid="sync-use-code"
+              disabled={busy() || !!cooldown("cancel")}
+              onClick={() => run(() => withdraw("code"))}
+            >
+              Wpisz kod ręcznie
+            </Button>
           ) : (
             <Button
               data-testid="sync-cancel"
               disabled={busy() || !!cooldown("cancel")}
-              onClick={() => run(() => withdraw(false))}
+              onClick={() => run(() => withdraw("home"))}
             >
               Anuluj
             </Button>
           )}
         </div>
       )}
-      {(page() === "pin" || page() === "comparing") && (
+      {(page() === "pin" || page() === "comparing" || page() === "qr") && (
         <>
           {!!cooldown("cancel") && <Countdown seconds={cooldown("cancel")} />}
           {!!cooldown(pollAction()) && <Countdown seconds={cooldown(pollAction())} />}

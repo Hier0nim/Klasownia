@@ -4,7 +4,7 @@ export const tools = {
   gramy: ["Gramy", "Mecze i turnieje", "peach"],
   losik: ["Losik", "Losowanie osób i kolejki", "lilac"],
   cyk: ["Cyk", "Minutnik i interwały", "sage"],
-  ocenomat: ["Ocenomat", "Zadania w skrytkach", "locker"],
+  ocenomat: ["Paczkomat", "Zadania w skrytkach", "locker"],
   klasy: ["Moje klasy", "Listy uczniów", ""],
 } as const;
 export type Tool = keyof typeof tools;

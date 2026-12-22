@@ -1,24 +1,47 @@
-import { enrollmentSchema } from "../../../app/pending-edits.ts";
 import { retryDeadline } from "../shared/deadlines.ts";
 import * as v from "valibot";
 import { parseSavedJson } from "../../../app/workspace-data.ts";
-import { sameJson, splitDocuments, type TeachingData } from "../../../app/teaching-documents.ts";
-import type { Enrollment } from "../replica/commands.ts";
-import { counter, headSchema, readSnapshot, uuid, type Snapshot } from "../replica/rows.ts";
 import { syncApiOrigin } from "./origin.ts";
 
-export const apiOrigin = syncApiOrigin(
-  location.origin,
-  import.meta.env.VITE_SYNC_API_ORIGIN,
-  import.meta.env.PROD,
-);
+export const apiOrigin = syncApiOrigin(location.origin, import.meta.env.VITE_SYNC_API_ORIGIN);
 export const key = "klasownia-enrollment";
 const adoptionKey = "klasownia-adoption";
 const pendingLogout = "klasownia-logout";
+export const counter = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
+export const uuid = v.pipe(
+  v.string(),
+  v.uuid(),
+  v.notValue("00000000-0000-0000-0000-000000000000"),
+);
+/** The server uses a zero UUID before the first authoritative upload. */
+export const generation = v.pipe(v.string(), v.uuid());
+export const headSchema = v.object({ workspaceId: uuid, generation, cursor: counter });
 const scopeSchema = v.strictObject({
-  ...enrollmentSchema.entries,
+  workspaceId: uuid,
+  generation,
+  deviceId: uuid,
+  enrollmentId: uuid,
   origin: v.literal(apiOrigin),
 });
+/** Durable shared logout marker. Revision fences erase recovery from newer edits. */
+const logoutScopeSchema = v.strictObject({
+  ...scopeSchema.entries,
+  revision: counter,
+  lifetime: uuid,
+});
+export type Enrollment = v.InferOutput<typeof scopeSchema>;
+
+/** Bindings contain only primitive fields. JSON field order can vary between tabs. */
+function sameBinding(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+) {
+  if (!a || !b) return a === b;
+  return (
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((key) => a[key] === b[key])
+  );
+}
 export function enrollment(): Enrollment | undefined {
   if (!apiOrigin) return;
   try {
@@ -30,7 +53,7 @@ export function enrollment(): Enrollment | undefined {
   }
 }
 export function current(scope: Enrollment | undefined) {
-  return !logoutPending() && sameJson(enrollment(), scope);
+  return !logoutPending() && sameBinding(enrollment(), scope);
 }
 /** Publish the binding. The caller owns navigation, including draft checks after replay. */
 export function activate(scope: Enrollment, previous?: Enrollment) {
@@ -39,20 +62,16 @@ export function activate(scope: Enrollment, previous?: Enrollment) {
   localStorage.removeItem(adoptionKey);
 }
 
-// Only the lock holder issues HTTP requests. Local logout can invalidate its work mid-fetch.
+// Local logout can invalidate an authentication flow while its request is in flight.
 let active: { scope?: Enrollment } | undefined;
 function checkActive() {
   if (active && !current(active.scope)) throw new Error("Enrollment changed");
 }
 
-/** Serialize cookie changes and one outstanding immutable attempt across tabs. */
-export async function exclusive<T>(scope: Enrollment | undefined, work: () => Promise<T>) {
+async function withAccountLock<T>(work: () => Promise<T>) {
   // Firefox reports exceptions escaping a lock callback as uncaught page errors.
   const result = await navigator.locks.request("klasownia-sync", async () => {
     try {
-      if (!scope) await finishLogout();
-      active = { scope };
-      checkActive();
       return { ok: true, value: await work() } as const;
     } catch (error) {
       return { ok: false, error } as const;
@@ -62,6 +81,24 @@ export async function exclusive<T>(scope: Enrollment | undefined, work: () => Pr
   });
   if (!result.ok) throw result.error;
   return result.value;
+}
+
+/** Serialize account changes and the start of submissions using that enrollment. */
+export function exclusive<T>(scope: Enrollment | undefined, work: () => Promise<T>) {
+  return withAccountLock(async () => {
+    if (!scope) await finishLogout();
+    active = { scope };
+    checkActive();
+    return work();
+  });
+}
+
+/** Read the logout marker only after any initiating tab has committed or rolled back. */
+export function resumeLogout(recoverLocal: () => Promise<void>) {
+  return withAccountLock(async () => {
+    await recoverLocal();
+    await finishLogout();
+  });
 }
 export class ApiError extends Error {
   status: number;
@@ -78,7 +115,10 @@ export class ApiError extends Error {
 }
 export async function request(path: string, options: RequestInit = {}) {
   if (!apiOrigin) throw new Error("Sync disabled");
+  if (navigator.onLine === false) throw new TypeError("Offline");
   checkActive();
+  const timeout = AbortSignal.timeout(120000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   // A grant can set a cookie even if its response is lost. Resume via the server head,
   // never infer upload permission from this local marker.
   const authenticating =
@@ -97,7 +137,7 @@ export async function request(path: string, options: RequestInit = {}) {
     credentials: "include",
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(120000),
+    signal,
   });
   checkActive();
   if (authenticating && (!response.ok || response.status === 202)) {
@@ -119,8 +159,9 @@ export async function request(path: string, options: RequestInit = {}) {
   }
   return response;
 }
-export async function csrf() {
-  return v.parse(v.object({ token: v.string() }), await (await request("auth/csrf")).json()).token;
+export async function csrf(signal?: AbortSignal) {
+  const response = await request("auth/csrf", signal ? { signal } : {});
+  return v.parse(v.object({ token: v.string() }), await response.json()).token;
 }
 export async function post(path: string, body?: string, active?: () => boolean) {
   const token = await csrf();
@@ -131,7 +172,7 @@ export async function post(path: string, body?: string, active?: () => boolean) 
     headers: { "X-CSRF-Token": token, "Content-Type": "application/json" },
   });
 }
-export async function devices() {
+export async function devices(signal?: AbortSignal) {
   return v.parse(
     v.array(
       v.object({
@@ -141,7 +182,7 @@ export async function devices() {
         name: v.nullable(v.string()),
       }),
     ),
-    await (await request("auth/devices")).json(),
+    await (await request("auth/devices", { signal })).json(),
   );
 }
 /** These permissions are session-specific and never part of a teaching snapshot. */
@@ -158,57 +199,6 @@ export async function destination() {
   return { workspaceId, generation, cursor, canInitialUpload, deviceId: current[0].id };
 }
 export type Destination = Awaited<ReturnType<typeof destination>>;
-export async function pull(scope: Enrollment, previous?: Snapshot) {
-  const { workspaceId, deviceId, generation } = scope;
-  const query = new URLSearchParams({ workspaceId, deviceId, generation: String(generation) });
-  if (previous) query.set("after", String(previous.cursor));
-  const response = await request(`sync/teaching?${query}`);
-  const input = parseSavedJson(await response.text());
-  try {
-    return readSnapshot(input, scope, previous);
-  } catch (error) {
-    // An accepted no-op (for example unchanged attendance) advances only the head.
-    if (previous && v.parse(headSchema, input).cursor > previous.cursor) {
-      const full = await pullFull(scope);
-      if (full.rows.cursor >= v.parse(headSchema, input).cursor) return full;
-    }
-    throw error;
-  }
-  async function pullFull(scope: Enrollment) {
-    query.delete("after");
-    const full = await request(`sync/teaching?${query}`);
-    return readSnapshot(parseSavedJson(await full.text()), scope);
-  }
-}
-export async function send(path: string, body: string, mutationId: string, generation: number) {
-  const response = await post("sync/" + path, body);
-  return v.parse(
-    v.strictObject({
-      mutationId: v.literal(mutationId),
-      generation: v.literal(generation),
-      cursor: counter,
-    }),
-    await response.json(),
-  ).cursor;
-}
-/** The full-transfer endpoint alone accepts the split offline save. */
-export function transferBody(
-  target: Destination,
-  data: TeachingData,
-  mutationId = crypto.randomUUID(),
-) {
-  const { workspaceId, generation, cursor } = target;
-  const documents = Array.from(splitDocuments(data), ([key, contents]) => ({
-    key,
-    version: 1,
-    contents,
-  }));
-  return {
-    mutationId,
-    body: JSON.stringify({ workspaceId, generation, baseCursor: cursor, mutationId, documents }),
-  };
-}
-
 const adoptionSchema = v.strictObject({
   origin: v.literal(apiOrigin),
   adoptionId: uuid,
@@ -227,24 +217,59 @@ export function rememberAdoption(owner: boolean, deviceId?: string) {
 }
 /** A 401 ends an incomplete login, not a newer login in another tab. */
 export function expireAdoption(expected: NonNullable<ReturnType<typeof adoption>>) {
-  if (current(undefined) && sameJson(adoption(), expected)) localStorage.removeItem(adoptionKey);
+  if (current(undefined) && sameBinding(adoption(), expected)) localStorage.removeItem(adoptionKey);
 }
-export function cancelAdoption(expected: NonNullable<ReturnType<typeof adoption>>) {
-  if (!expected.deviceId || !current(undefined) || !sameJson(adoption(), expected))
+export function fenceAdoptionLogout(expected: NonNullable<ReturnType<typeof adoption>>) {
+  if (!expected.deviceId || !current(undefined) || !sameBinding(adoption(), expected))
     throw new Error("Different session");
   localStorage.setItem(pendingLogout, JSON.stringify(expected));
-  location.reload();
 }
 
-/** The cookie is HttpOnly. A durable device fence takes effect before network logout. */
-export function clearEnrollment(scope: Enrollment, logout: boolean) {
-  if (!sameJson(enrollment(), scope)) return false;
-  if (logout) localStorage.setItem(pendingLogout, JSON.stringify(scope));
+/** Write durable shared logout intent before erasure; the marker stays until network logout. */
+export function fenceEnrollmentLogout(
+  scope: Enrollment,
+  revision: number,
+  lifetime: string,
+): string {
+  if (!current(scope)) throw new Error("Enrollment changed");
+  const value = JSON.stringify(v.parse(logoutScopeSchema, { ...scope, revision, lifetime }));
+  localStorage.setItem(pendingLogout, value);
+  return value;
+}
+
+/** Drop only the marker written by a failed logout attempt so the binding stays usable. */
+export function releaseLogoutMarker(expected: string) {
+  if (localStorage.getItem(pendingLogout) === expected) localStorage.removeItem(pendingLogout);
+}
+
+/** A matching binding means the browser stopped before completing local logout. */
+export function pendingEnrollmentLogout() {
+  const value = localStorage.getItem(pendingLogout);
+  if (!value) return;
+  const result = v.safeParse(logoutScopeSchema, parseSavedJson(value));
+  if (result.success && matchesEnrollment(result.output)) return result.output;
+}
+
+type EnrollmentIdentity = Pick<Enrollment, "workspaceId" | "deviceId" | "enrollmentId">;
+function matchesEnrollment(expected: EnrollmentIdentity) {
+  const value = localStorage.getItem(key);
+  if (!value) return false;
+  const saved = v.parse(
+    v.object({ workspaceId: uuid, deviceId: uuid, enrollmentId: uuid }),
+    parseSavedJson(value),
+  );
+  return (
+    saved.workspaceId === expected.workspaceId &&
+    saved.deviceId === expected.deviceId &&
+    saved.enrollmentId === expected.enrollmentId
+  );
+}
+
+/** Another tab may already have connected a different account. */
+export function clearEnrollment(scope: EnrollmentIdentity) {
+  if (!matchesEnrollment(scope)) return false;
   localStorage.removeItem(key);
   return true;
-}
-export function forget(scope: Enrollment, logout: boolean) {
-  if (clearEnrollment(scope, logout)) location.reload();
 }
 export function logoutPending() {
   try {
@@ -253,11 +278,22 @@ export function logoutPending() {
     return false;
   }
 }
+// A pending logout written by the old numeric-generation build only needs its
+// device session closed; it never enables database or queue compatibility.
+const legacyLogoutScopeSchema = v.strictObject({
+  ...scopeSchema.entries,
+  generation: counter,
+});
+
 async function finishLogout() {
   const value = localStorage.getItem(pendingLogout);
   if (!value) return;
-  const old = v.parse(v.union([scopeSchema, adoptionSchema]), parseSavedJson(value));
-  if ("adoptionId" in old && !sameJson(old, adoption())) throw new Error("Different session");
+  const old = v.parse(
+    v.union([logoutScopeSchema, scopeSchema, legacyLogoutScopeSchema, adoptionSchema]),
+    parseSavedJson(value),
+  );
+  if ("adoptionId" in old && !sameBinding(old, adoption())) throw new Error("Different session");
+  if ("lifetime" in old && matchesEnrollment(old)) throw new Error("Local logout incomplete");
   try {
     const current = (await devices()).find((device) => device.isCurrent);
     if (current && current.id === old.deviceId) await post("auth/logout");
@@ -265,7 +301,8 @@ async function finishLogout() {
     if (!(error instanceof ApiError && error.status === 401)) throw error;
   }
   if (localStorage.getItem(pendingLogout) === value) {
-    localStorage.removeItem(pendingLogout);
     if ("adoptionId" in old) localStorage.removeItem(adoptionKey);
+    else clearEnrollment(old);
+    localStorage.removeItem(pendingLogout);
   }
 }

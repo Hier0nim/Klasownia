@@ -5,74 +5,50 @@ import { Countdown, type createClock } from "../shared/countdown.tsx";
 import type { DataFlow } from "../../../app/data-dialog.tsx";
 import { DataRow } from "../shared/data-row.tsx";
 import { Icon } from "../../../ui/icon.tsx";
-import { clearUpload } from "../transport/transfer.ts";
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { Button } from "../../../ui/controls.tsx";
-import { downloadCopy } from "../../../app/backup-dialog.tsx";
-import { persistence } from "../../../app/browser-storage.ts";
-import { anotherTabHasDraft, otherDraft } from "../transport/draft-lock.ts";
-import { ApiError, devices, forget, exclusive, head } from "../transport/http.ts";
+import { ApiError, current, devices, head } from "../transport/http.ts";
 import { downloadKey, useKey } from "./access.ts";
-import type { Enrollment } from "../replica/commands.ts";
+import type { Enrollment } from "../transport/http.ts";
 
 type Run = (work: () => Promise<void>) => Promise<void>;
 
 /** Keep OTPs and recovery credentials in the dialog only, never in the saved workspace. */
 export function Account(props: {
   scope?: Enrollment;
+  canManage: boolean;
+  setCanManage: (allowed: boolean) => void;
   flow: DataFlow;
   clock: ReturnType<typeof createClock>;
   run: Run;
   join: (owner: boolean) => Promise<void>;
   message: (text: string) => void;
+  devices: Awaited<ReturnType<typeof devices>>;
+  showDevices: () => void;
 }) {
   const { page, go: setPage } = props.flow;
   const { cooldown } = props.clock;
   const [linked, setLinked] = createSignal<boolean | undefined>(props.scope ? undefined : false);
-  const [list, setList] = createSignal<Awaited<ReturnType<typeof devices>>>([]);
-  const [rejected, setRejected] = createSignal(false);
-  const [pending, setPending] = createSignal(false);
-  let revision: number | undefined;
-  let copies: string[] = [];
   let file!: HTMLInputElement;
   const scope = props.scope;
+  const checks = new AbortController();
+  onCleanup(() => checks.abort());
   async function checkSession() {
-    const all = await devices();
+    const all = await devices(checks.signal);
     if (!scope || !all.some((d) => d.id === scope.deviceId && d.isCurrent))
       throw new Error("Different session");
     return all;
   }
-  async function signOut() {
-    const current = await persistence.sync.read();
-    revision = current.revision;
-    copies = current.replica.rejected?.map((item) => item.id) ?? [];
-    setRejected(!!copies.length);
-    setPending(
-      Boolean(current.first || current.replica.restore || persistence.hasUnsavedWorkspace()),
-    );
-    setPage("logout");
-  }
-  async function confirmLogout() {
-    if (!scope || !revision) return;
-    props.flow.setBusy(true, true);
-    try {
-      await clearUpload(scope.deviceId);
-      if (await anotherTabHasDraft(scope)) return props.message(otherDraft);
-      if (await persistence.sync.clear(revision, copies)) forget(scope, true);
-      else {
-        await signOut();
-        props.message("W innej karcie zapisano zmiany. Sprawdź je przed wylogowaniem.");
-      }
-    } catch {
-      props.message("Nie udało się wylogować. Sprawdź dostęp do pamięci przeglądarki.");
-    }
-  }
-  if (scope)
-    void exclusive(scope, async () => {
-      const status = await head();
-      if (status.workspaceId === scope.workspaceId && props.flow.active())
-        setLinked(status.emailLinked);
-    }).catch(() => {}); // Offline access to the local copy and logout must still work.
+  // A slow status read must not hold the authentication lock needed for logout.
+  if (scope && current(scope))
+    void head()
+      .then((status) => {
+        if (status.workspaceId === scope.workspaceId && props.flow.active() && current(scope)) {
+          props.setCanManage(status.cursor > 0 || status.canInitialUpload);
+          setLinked(status.emailLinked);
+        }
+      })
+      .catch(() => {}); // The local copy stays available offline.
   return (
     <>
       {page() === "home" && (
@@ -86,15 +62,10 @@ export function Account(props: {
                   label="Połączone urządzenia"
                   testId="sync-devices"
                   disabled={props.flow.busy()}
-                  action={() =>
-                    props.run(async () => {
-                      setList(await checkSession());
-                      setPage("devices");
-                    })
-                  }
+                  action={props.showDevices}
                 />
               )}
-              {linked() === undefined ? null : linked() ? (
+              {linked() === undefined || !props.canManage ? null : linked() ? (
                 <div class="sync-linked" data-testid="sync-email-linked">
                   <Icon name="check" />
                   E-mail potwierdzony
@@ -112,16 +83,18 @@ export function Account(props: {
                 />
               )}
               {scope ? (
-                <DataRow
-                  icon="key"
-                  label="Pobierz plik odzyskiwania"
-                  testId="sync-key"
-                  disabled={props.flow.busy()}
-                  action={() => {
-                    props.message("");
-                    setPage("key");
-                  }}
-                />
+                props.canManage && (
+                  <DataRow
+                    icon="key"
+                    label="Pobierz plik odzyskiwania"
+                    testId="sync-key"
+                    disabled={props.flow.busy()}
+                    action={() => {
+                      props.message("");
+                      setPage("key");
+                    }}
+                  />
+                )
               ) : (
                 <>
                   <input
@@ -168,7 +141,7 @@ export function Account(props: {
                 variant="text"
                 data-testid="sync-logout"
                 disabled={props.flow.busy()}
-                onClick={() => props.run(signOut)}
+                onClick={() => setPage("logout")}
               >
                 <Icon name="logout" />
                 Wyloguj
@@ -225,7 +198,7 @@ export function Account(props: {
           <Button
             data-testid="sync-separate-login"
             disabled={props.flow.busy()}
-            onClick={() => props.run(signOut)}
+            onClick={() => setPage("logout")}
           >
             Przejdź do wylogowania
           </Button>
@@ -233,45 +206,12 @@ export function Account(props: {
       )}
       {page() === "devices" && (
         <DeviceList
-          initial={list()}
+          canManage={props.canManage}
+          initial={props.devices}
           flow={props.flow}
           checkSession={checkSession}
           run={props.run}
         />
-      )}
-      {page() === "logout" && (
-        <>
-          <DataSummary icon="logout" title="Tylko w tej przeglądarce">
-            Usuniemy stąd wspólne dane. Dane lokalne i motyw zostaną.
-          </DataSummary>
-          <p class="muted">
-            Bez internetu sesja na serwerze zakończy się po odzyskaniu połączenia.
-          </p>
-          {pending() && (
-            <>
-              <p class="kl-error">Masz niewysłane zmiany. Pobierz kopię lub poczekaj na zapis.</p>
-              <Button
-                data-testid="sync-export"
-                disabled={props.flow.busy()}
-                onClick={() => downloadCopy(props.flow)}
-              >
-                Pobierz kopię zmian
-              </Button>
-            </>
-          )}
-          <Button
-            data-testid="sync-logout-confirm"
-            variant="danger"
-            disabled={props.flow.busy()}
-            onClick={() => props.run(confirmLogout)}
-          >
-            {rejected()
-              ? "Usuń niewysłane kopie i wyloguj"
-              : pending()
-                ? "Odrzuć zmiany i wyloguj"
-                : "Wyloguj"}
-          </Button>
-        </>
       )}
     </>
   );

@@ -1,7 +1,6 @@
 import * as v from "valibot";
 import { csrf, current, post, request } from "../transport/http.ts";
-import type { Enrollment } from "../replica/commands.ts";
-import { uuid } from "../replica/rows.ts";
+import { uuid, type Enrollment } from "../transport/http.ts";
 
 /** A recovery key is a single-use credential, not an offline teaching backup. */
 export async function useKey(file: File, begin: () => boolean) {

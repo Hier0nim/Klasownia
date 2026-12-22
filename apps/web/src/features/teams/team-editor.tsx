@@ -1,6 +1,7 @@
 import { splitNames } from "../classes/roster-model.ts";
 import "./team-editor.css";
-import { For, Show, createSignal, flush } from "solid-js";
+import { For, Show, createMemo, createSignal, flush } from "solid-js";
+import { displayNames } from "../participants/names.ts";
 import { render, type JSX } from "@solidjs/web";
 import { trackDraft } from "../../ui/dismiss.ts";
 import { Icon } from "../../ui/icon.tsx";
@@ -9,6 +10,7 @@ import { teamPaint } from "./team-colors.ts";
 import type { Student, Team } from "../../app/workspace-schema.ts";
 
 type TeamEditorProps = {
+  roster: Student[];
   teams: Team[];
   locked: string[];
   mode: "session" | "groups";
@@ -22,6 +24,10 @@ type Drag = { x: number; y: number; target: number; name: string };
 /** Keep team edits in the dialog draft until the teacher saves. */
 function TeamEditor(props: TeamEditorProps) {
   const [teams, setTeams] = createSignal(structuredClone(props.teams));
+  const names = createMemo(() =>
+    displayNames([...props.roster, ...teams().flatMap((team) => team.members)]),
+  );
+  const nameOf = (person: Student) => names().get(person.id) ?? person.name;
   const [locked, setLocked] = createSignal(new Set(props.locked));
   const [selection, select] = createSignal<string | null>(null);
   const [drag, setDrag] = createSignal<Drag | null>(null);
@@ -58,8 +64,7 @@ function TeamEditor(props: TeamEditorProps) {
 
   /** Resolve the name displayed above the destination buttons. */
   function selectedName() {
-    return teams()[teamOf(selection())]?.members.find((student) => student.id === selection())
-      ?.name;
+    return names().get(selection() ?? "");
   }
 
   // Dragging, unlocking and changing team count need not produce any form input.
@@ -134,7 +139,7 @@ function TeamEditor(props: TeamEditorProps) {
       setLocked(new Set([...locked(), id]));
     showTeam(target);
     setMessage(
-      student.name + " → " + teams()[target].name + (session ? "" : " · Miejsce przypięte"),
+      nameOf(student) + " → " + teams()[target].name + (session ? "" : " · Miejsce przypięte"),
     );
     flush();
     focusMember(id);
@@ -173,7 +178,7 @@ function TeamEditor(props: TeamEditorProps) {
       .elementFromPoint(event.clientX, event.clientY)
       ?.closest<HTMLElement>("[data-team-target]");
     const target = team && host.contains(team) ? Number(team.dataset.teamTarget) : -1;
-    setDrag({ x: event.clientX, y: event.clientY, target, name: pointer.student.name });
+    setDrag({ x: event.clientX, y: event.clientY, target, name: nameOf(pointer.student) });
     const pane = host.querySelector(".dialog-body");
     if (!pane) return;
     const bounds = pane.getBoundingClientRect();
@@ -225,7 +230,7 @@ function TeamEditor(props: TeamEditorProps) {
     host.querySelector<HTMLElement>("#rename-" + index)?.focus({ preventScroll: true });
   }
 
-  /** Use the roster delimiters, but keep guests local to this activity. */
+  /** Stage guests until the entire lineup is saved. */
   function guestsFrom(text: string) {
     return splitNames(text).map((name) => ({ id: props.newId(), name, temporary: true }));
   }
@@ -491,7 +496,7 @@ function TeamEditor(props: TeamEditorProps) {
                               class="team-attendance"
                               data-testid="team-editor-attendance"
                               checked={!student.absent}
-                              aria-label={"Obecność: " + student.name}
+                              aria-label={"Obecność: " + nameOf(student)}
                               onChange={(event) =>
                                 markAttendance(index(), student.id, !event.currentTarget.checked)
                               }
@@ -526,7 +531,7 @@ function TeamEditor(props: TeamEditorProps) {
                               ?.focus({ preventScroll: true });
                           }}
                         >
-                          <span>{student.name}</span>
+                          <span>{nameOf(student)}</span>
                           <span class="move-icon" aria-hidden="true" />
                         </button>
                         {locked().has(student.id) && (
@@ -535,7 +540,7 @@ function TeamEditor(props: TeamEditorProps) {
                             data-testid="team-editor-unlock"
                             type="button"
                             data-hint="Zwolnij miejsce przy kolejnym losowaniu"
-                            aria-label={"Odblokuj miejsce: " + student.name}
+                            aria-label={"Odblokuj miejsce: " + nameOf(student)}
                             onClick={() => {
                               setLocked(new Set([...locked()].filter((id) => id !== student.id)));
                               setMessage("");

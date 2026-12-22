@@ -11,13 +11,13 @@ export function shuffle<T>(items: readonly T[]) {
 }
 
 /** Draw without repeats until everyone present has had a turn. */
-export function pickStudent(picker: Picker, students: Student[]) {
+export function pickStudent(picker: Picker, students: Student[], random = Math.random()) {
   let choices = students.filter((student) => !picker.drawn.includes(student.id));
   if (!choices.length) {
     picker.drawn = [];
     choices = students;
   }
-  const drawn = choices[Math.floor(Math.random() * choices.length)];
+  const drawn = choices[Math.floor(random * choices.length)];
   picker.current = drawn?.id || "";
   if (drawn) picker.drawn.push(drawn.id);
 }
@@ -43,8 +43,16 @@ export function deferPickerTurn(queue: string[]) {
 export function updateAttendance(picker: Picker, students: Student[]) {
   const ids = new Set(students.map((student) => student.id));
   if (!ids.has(picker.current)) picker.current = "";
-  if (!picker.queue.length && !picker.served.length) return;
-  const waiting = picker.queue.filter((id) => ids.has(id));
-  const accounted = new Set([...waiting, ...picker.served]);
-  picker.queue = [...waiting, ...[...ids].filter((id) => !accounted.has(id))];
+  picker.queue = attendanceQueue(picker.queue, picker.served, ids);
+}
+
+export function attendanceQueue(
+  queue: readonly string[],
+  served: readonly string[],
+  present: ReadonlySet<string>,
+) {
+  if (!queue.length && !served.length) return [];
+  const waiting = queue.filter((id) => present.has(id));
+  const accounted = new Set([...waiting, ...served]);
+  return [...waiting, ...[...present].filter((id) => !accounted.has(id))];
 }

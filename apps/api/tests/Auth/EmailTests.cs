@@ -3,7 +3,6 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Klasownia.Api.Classes;
 using Klasownia.Api.Tests.Support;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -83,9 +82,9 @@ public sealed class EmailTests : IAsyncDisposable
         var session = await db.DeviceSessions.SingleAsync(Token);
         Assert.NotNull(session.ProtectedName);
         Assert.DoesNotContain(name, session.ProtectedName);
-        var head = await browser.GetFromJsonAsync<JsonElement>(SyncRequests.SyncPath, Token);
-        Assert.True(head.GetProperty("emailLinked").GetBoolean());
-        Assert.DoesNotContain(Email, head.GetRawText());
+        var workspace = await db.Workspaces.SingleAsync(Token);
+        Assert.Equal(32, workspace.EmailHash!.Length);
+        Assert.DoesNotContain(Email, Encoding.ASCII.GetString(workspace.EmailHash));
         var link = await RequestCodeAsync(browser, Email, "link");
         using var denied = await EmailPostAsync(browser, EmailVerify, new { link.Id, link.Code, deviceName = "rename" });
         Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
@@ -139,21 +138,21 @@ public sealed class EmailTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task LinkingPreservesExistingDevicesAndEncryptedClassesAndCannotChangeAddressAsync()
+    public async Task LinkingPreservesExistingDevicesAndWorkspaceEnvelopeAndCannotChangeAddressAsync()
     {
         var id = await _app.CreateWorkspaceAsync();
         using var teacher = _app.Client(await _app.IssueAsync(id));
         using var peer = _app.Client(await _app.IssueAsync(id));
         var before = await ListAsync(teacher);
+        byte[] envelope;
         await using (var scope = _app.Factory.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
             var workspace = await db.Workspaces.SingleAsync(Token);
             var stamp = WriteStamp.Advance(workspace, TimeProvider.System);
             using var protector = db.ProtectRows(workspace, firstWrite: stamp.Revision == 1);
-            new ClassWrites(db, TimeProvider.System).Create(workspace.Id, protector, stamp, Guid.NewGuid(), 0, null,
-                "synthetic payload", "class", null, []);
             await db.SaveChangesAsync(Token);
+            envelope = workspace.WrappedKey!.ToArray();
         }
         await VerifyAsync(teacher, await RequestCodeAsync(teacher, Email, "link"));
         Assert.Equal(before.OrderBy(d => d.Id), (await ListAsync(teacher)).OrderBy(d => d.Id));
@@ -166,9 +165,10 @@ public sealed class EmailTests : IAsyncDisposable
         var stored = check.ServiceProvider.GetRequiredService<KlasowniaDbContext>();
         var owner = await stored.Workspaces.SingleAsync(Token);
         Assert.Equal(id, owner.Id);
+        Assert.Equal(envelope, owner.WrappedKey);
         using var keys = stored.ProtectRows(owner);
-        var row = await stored.Classes.SingleAsync(Token);
-        Assert.Equal("synthetic payload", keys.ForClass(row.RowId).Read("name", row.NameCipher!));
+        var cells = keys.For("probe");
+        Assert.Equal("synthetic payload", cells.Read("name", cells.Protect("name", "synthetic payload")));
     }
 
     [Fact]

@@ -7,9 +7,11 @@
   "scripts": {
     "dev": "vite",
     "start": "vite",
-    "test": "node --test \"tests/**/*.test.cts\"",
+    "test": "node --test --test-timeout=30000 \"tests/**/*.test.cts\" \"tests/**/*.test.ts\"",
+    "test:unit": "node --test --test-timeout=30000 \"tests/*/unit/*.test.cts\" \"tests/*/unit/*.test.ts\"",
+    "test:storage": "node --test --test-timeout=30000 \"tests/*/storage/*.test.ts\" \"tests/storage/transactions/*.test.ts\"",
     "test:browser": "npm run build && playwright test",
-    "check": "tsc --noEmit && tsc -p tsconfig.worker.json && tsc -p tsconfig.browser.json && npm test",
+    "check": "tsc --noEmit && tsc -p tsconfig.worker.json && tsc -p tsconfig.tests.json && npm test",
     "build": "vite build",
     "preview": "vite preview"
   },
@@ -18,7 +20,7 @@
     "@microsoft/signalr": "10.0.11",
     "@nuintun/qrcode": "5.1.0",
     "@solidjs/web": "2.0.4",
-    "idb": "8.0.4",
+    "dexie": "4.4.7",
     "qrcode-generator": "2.0.4",
     "solid-js": "2.0.4",
     "valibot": "1.6.0"
