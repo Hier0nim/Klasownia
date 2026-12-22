@@ -1,4 +1,5 @@
 import { expect, type Locator } from "@playwright/test";
+import { expectSaveError } from "../../support/browser/confirmation-dialog.ts";
 
 export class GamePlan {
   private readonly root: Locator;
@@ -31,9 +32,9 @@ export class GamePlan {
   }
 
   async submitHomeCorrection(score: string) {
-    await this.root.getByTestId("match-correct-score").click();
+    await this.openHomeCorrection();
     await this.homeScore.fill(score);
-    await this.dialog.getByTestId("dialog-submit").click();
+    await this.submitCorrection();
   }
 
   async expectCorrectionFocused() {
@@ -41,11 +42,41 @@ export class GamePlan {
     await expect(this.homeScore).toBeFocused();
   }
 
-  async replaceHomeScoreByKeyboard(digit: string) {
+  async openHomeCorrection() {
+    await this.root.getByTestId("match-correct-score").click();
+    await this.expectCorrectionOpen();
+  }
+
+  async editHomeScoreByKeyboard(digit: string) {
     await this.homeScore.press("ControlOrMeta+a");
     await this.homeScore.press(digit);
     await expect(this.homeScore).toHaveValue(digit);
+  }
+
+  async submitCorrection() {
     await this.dialog.getByTestId("dialog-submit").click();
+  }
+
+  async expectCorrectionOpen() {
+    await expect(this.dialog).toBeVisible();
+    await expect(this.homeScore).toBeVisible();
+  }
+
+  async expectCorrectionClosed() {
+    await expect(this.dialog).toBeHidden();
+  }
+
+  async expectHomeScore(score: string) {
+    await expect(this.homeScore).toHaveValue(score);
+  }
+
+  expectCorrectionError() {
+    return expectSaveError(this.dialog);
+  }
+
+  async replaceHomeScoreByKeyboard(digit: string) {
+    await this.editHomeScoreByKeyboard(digit);
+    await this.submitCorrection();
   }
 
   async expectCorrectButtonFocused() {

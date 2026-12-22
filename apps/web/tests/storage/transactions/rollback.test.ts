@@ -28,9 +28,6 @@ import {
 const groupA = uuid(1);
 const participantA = uuid(3);
 const workspaceA = uuid(9);
-const recoveryKeyOne = uuid(20);
-const recoveryKeyTwo = uuid(21);
-const recoveryKeyThree = uuid(22);
 
 test("aborts every effect when cancellation is signalled before commit", async (t) => {
   const ctx = createTestContext(t);
@@ -42,22 +39,12 @@ test("aborts every effect when cancellation is signalled before commit", async (
   const store = admin.store;
   const controller = new AbortController();
   controller.abort();
-  const draft = { text: "nie wysyłaj" };
 
   const error = await rejectionOf(() =>
     store.transact({
       fence: store.fence,
       guards: [],
       changes: groupInitChanges(groupA, participantA, "Ola"),
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKeyOne,
-          owner: groupA,
-          expected: "absent",
-          value: draft,
-        },
-      ],
       signal: controller.signal,
     }),
   );
@@ -66,12 +53,10 @@ test("aborts every effect when cancellation is signalled before commit", async (
   assert.equal(await store.getRevision(), 0);
   assert.equal(await store.read(profileRef(groupA, participantA)), undefined);
   assert.equal(await store.read(scopeRef(groupA)), undefined);
-  assert.equal(await store.getRecovery(recoveryKeyOne), undefined);
   assert.deepEqual(await admin.listPending(), []);
-  assert.deepEqual(draft, { text: "nie wysyłaj" });
 });
 
-test("abort at the final revision request rolls back pending bytes, recovery and batch reservation", async (t) => {
+test("abort at the final revision request rolls back pending bytes and batch reservation", async (t) => {
   const ctx = createTestContext(t);
   const admin = await ctx.open(
     { kind: "enrolled", workspaceId: workspaceA },
@@ -86,15 +71,6 @@ test("abort at the final revision request rolls back pending bytes, recovery and
     fence: store.fence,
     guards: [],
     changes: groupInitChanges(groupA, participantA, "Ola"),
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKeyOne,
-        owner: groupA,
-        expected: "absent",
-        value: { text: "draft" },
-      },
-    ],
   } as const;
   const spy = installIdbSpy((call) => {
     if (call.store === "meta" && call.method === "put") controller.abort();
@@ -108,12 +84,11 @@ test("abort at the final revision request rolls back pending bytes, recovery and
   }
   assert.equal(await store.getRevision(), 0);
   assert.equal(await store.read(scopeRef(groupA)), undefined);
-  assert.equal(await store.getRecovery(recoveryKeyOne), undefined);
   assert.deepEqual(await admin.listPending(), []);
   assert.equal((await store.transact(plan)).revision, 1);
 });
 
-test("rolls back records, recovery and pending when a later write fails", async (t) => {
+test("rolls back records and pending when a later write fails", async (t) => {
   const ctx = createTestContext(t);
   const injector = installIdbFaultInjector();
   try {
@@ -126,15 +101,6 @@ test("rolls back records, recovery and pending when a later write fails", async 
       fence: store.fence,
       guards: [],
       changes: groupInitChanges(groupA, participantA, "Ola 1"),
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKeyOne,
-          owner: groupA,
-          expected: "absent",
-          value: { text: "stare" },
-        },
-      ],
     });
     const versionOne = commitToken(first);
     assert.equal(first.revision, 1);
@@ -159,22 +125,11 @@ test("rolls back records, recovery and pending when a later write fails", async 
             value: profileValue("Ola 2"),
           },
         ],
-        recoveries: [
-          {
-            op: "put",
-            key: recoveryKeyTwo,
-            owner: groupA,
-            expected: "absent",
-            value: { text: "nowe" },
-          },
-        ],
       }),
     );
     assert.ok(outboxFailure instanceof Error);
     assert.equal(await store.getRevision(), 1);
     assert.equal((await store.read(profileRef(groupA, participantA)))?.value.displayName, "Ola 1");
-    assert.deepEqual((await store.getRecovery(recoveryKeyOne))?.value, { text: "stare" });
-    assert.equal(await store.getRecovery(recoveryKeyTwo), undefined);
     assert.equal((await admin.listPending()).length, 1);
     assert.equal(
       bytesToText((await admin.getPending(versionOne))!.bytes),
@@ -198,22 +153,11 @@ test("rolls back records, recovery and pending when a later write fails", async 
             value: profileValue("Ola 3"),
           },
         ],
-        recoveries: [
-          {
-            op: "put",
-            key: recoveryKeyThree,
-            owner: groupA,
-            expected: "absent",
-            value: { text: "trzecie" },
-          },
-        ],
       }),
     );
     assert.ok(metaFailure instanceof Error);
     assert.equal(await store.getRevision(), 1);
     assert.equal((await store.read(profileRef(groupA, participantA)))?.value.displayName, "Ola 1");
-    assert.equal(await store.getRecovery(recoveryKeyTwo), undefined);
-    assert.equal(await store.getRecovery(recoveryKeyThree), undefined);
     assert.equal((await admin.listPending()).length, 1);
 
     injector.setFailure(null);
@@ -226,15 +170,6 @@ test("rolls back records, recovery and pending when a later write fails", async 
           target: profileRef(groupA, participantA),
           expected: versionOne,
           value: profileValue("Ola 4"),
-        },
-      ],
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKeyTwo,
-          owner: groupA,
-          expected: "absent",
-          value: { text: "nowe" },
         },
       ],
     });
@@ -267,15 +202,6 @@ test("closes by aborting an in-flight transaction after entry and before commit"
     fence: store.fence,
     guards: [],
     changes: groupInitChanges(groupA, participantA, "Ola 1"),
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKeyOne,
-        owner: groupA,
-        expected: "absent",
-        value: { text: "stare" },
-      },
-    ],
   });
   const baselineVersion = commitToken(baseline);
   const baselinePending = await admin.listPending();
@@ -292,15 +218,6 @@ test("closes by aborting an in-flight transaction after entry and before commit"
           target: profileRef(groupA, participantA),
           expected: baselineVersion,
           value: profileValue("Ola 2"),
-        },
-      ],
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKeyTwo,
-          owner: groupA,
-          expected: "absent",
-          value: { text: "nowe" },
         },
       ],
     }),
@@ -320,10 +237,6 @@ test("closes by aborting an in-flight transaction after entry and before commit"
     (await reopened.store.read(profileRef(groupA, participantA)))?.version,
     baselineVersion,
   );
-  assert.deepEqual((await reopened.store.getRecovery(recoveryKeyOne))?.value, {
-    text: "stare",
-  });
-  assert.equal(await reopened.store.getRecovery(recoveryKeyTwo), undefined);
   assert.equal((await reopened.listPending()).length, 1);
   assert.equal((await reopened.listPending())[0]?.batchId, baselineVersion);
 });
@@ -348,15 +261,6 @@ test("rejects revision overflow before encoding or writing and preserves populat
     fence: store.fence,
     guards: [],
     changes: groupInitChanges(groupA, participantA, "Ola 1"),
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKeyOne,
-        owner: groupA,
-        expected: "absent",
-        value: { text: "zachowaj" },
-      },
-    ],
   });
   const version = commitToken(written);
   assert.equal(written.revision, 1);
@@ -364,7 +268,6 @@ test("rejects revision overflow before encoding or writing and preserves populat
   const pendingBefore = await admin.listPending();
   const profileBefore = await store.read(profileRef(groupA, participantA));
   const drawBefore = await store.read(drawRef(groupA));
-  const recoveryBefore = await store.getRecovery(recoveryKeyOne);
 
   await withStoredDatabase(ctx.factory, async (db) => {
     await db.transaction("rw", db.meta, async () => {
@@ -387,15 +290,6 @@ test("rejects revision overflow before encoding or writing and preserves populat
           value: profileValue("Ola 2"),
         },
       ],
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKeyTwo,
-          owner: groupA,
-          expected: "absent",
-          value: { text: "nowe" },
-        },
-      ],
     }),
   );
   assert.ok(overflow instanceof storage.ValidationError);
@@ -405,6 +299,4 @@ test("rejects revision overflow before encoding or writing and preserves populat
   assert.equal(await store.getRevision(), Number.MAX_SAFE_INTEGER);
   assert.deepEqual(await store.read(profileRef(groupA, participantA)), profileBefore);
   assert.deepEqual(await store.read(drawRef(groupA)), drawBefore);
-  assert.deepEqual(await store.getRecovery(recoveryKeyOne), recoveryBefore);
-  assert.equal(await store.getRecovery(recoveryKeyTwo), undefined);
 });

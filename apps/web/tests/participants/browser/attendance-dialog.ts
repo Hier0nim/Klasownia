@@ -29,6 +29,10 @@ export class AttendanceDialog {
     await this.presence(name).uncheck();
   }
 
+  async markPresent(name: string) {
+    await this.presence(name).check();
+  }
+
   async expectPresence(name: string, checked: boolean) {
     await expect(this.presence(name)).toBeChecked({ checked });
   }

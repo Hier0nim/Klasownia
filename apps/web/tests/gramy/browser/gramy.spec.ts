@@ -1,7 +1,63 @@
 import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
+import type { SkladyPage } from "../../sklady/browser/sklady-page.ts";
 import { gameBackup, lessonBackup, scoredGameBackup } from "../../support/browser/backup-data.ts";
+import { freshSavedRecords } from "../../support/browser/native-backup.ts";
+import { failNextWriteTo } from "../../support/browser/write-failure.ts";
 import { test } from "../../support/browser/journey-test.ts";
+import type { GramyPage } from "./gramy-page.ts";
+
+async function openCompletedMatchCorrection(sklady: SkladyPage, gramy: GramyPage) {
+  await sklady.open();
+  await sklady.draw();
+  await sklady.expectDrawnTeams(4);
+  await sklady.sendToGramy();
+  const court = await gramy.startGame();
+  await court.scoreHomePoint();
+  await court.finishMatch();
+  const plan = await gramy.openPlan();
+  await plan.openHomeCorrection();
+  await plan.editHomeScoreByKeyboard("7");
+  return plan;
+}
+
+test("a failed Gramy score correction keeps its draft and retries in the same dialog", async ({
+  page,
+  sklady,
+  gramy,
+}) => {
+  const plan = await openCompletedMatchCorrection(sklady, gramy);
+  const before = await freshSavedRecords(page);
+  expect(before("game")[0]!.value.data.matches[0]!.score).toEqual([1, 0]);
+  await failNextWriteTo(page, "games");
+  await plan.submitCorrection();
+  await plan.expectCorrectionError();
+  await plan.expectCorrectionOpen();
+  await plan.expectHomeScore("7");
+  const failed = await freshSavedRecords(page);
+  expect(failed("game")[0]!.value.data.matches[0]!.score).toEqual([1, 0]);
+  await plan.submitCorrection();
+  await plan.expectCorrectionClosed();
+  await plan.expectFirstResult(7, 0);
+  const after = await freshSavedRecords(page);
+  expect(after("game")[0]!.value.data.matches[0]!.score).toEqual([7, 0]);
+});
+
+test("a Gramy score correction after browser Back still saves to the tournament", async ({
+  page,
+  sklady,
+  gramy,
+}) => {
+  const plan = await openCompletedMatchCorrection(sklady, gramy);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/sklady$/);
+  await plan.expectCorrectionOpen();
+  await plan.expectHomeScore("7");
+  await plan.submitCorrection();
+  await plan.expectCorrectionClosed();
+  const after = await freshSavedRecords(page);
+  expect(after("game")[0]!.value.data.matches[0]!.score).toEqual([7, 0]);
+});
 
 test("decreasing an empty court field uses the last valid count and updates the plan", async ({
   workspace,

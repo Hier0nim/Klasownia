@@ -3,6 +3,7 @@ import { promotionChanges } from "./groups.ts";
 import type {
   ClassroomStore,
   CommitResult,
+  DivisionRecord,
   ProfileRecord,
   RecordChange,
 } from "../../storage/index.ts";
@@ -59,8 +60,8 @@ export interface RosterDraft {
   move(participantId: string, toIndex: number): void;
   removeParticipant(participantId: string): boolean;
   undoRemoval(): DraftParticipant | null;
-  /** Supplying a class name also promotes a tool list in the same commit. */
-  save(className?: string): Promise<RosterSaveResult>;
+  /** Save a roster with its adjusted placements. A class name also promotes a tool list. */
+  save(className?: string, division?: DivisionRecord): Promise<RosterSaveResult>;
 }
 
 interface DraftEntry {
@@ -160,7 +161,7 @@ export function createRosterDraft(
     return additions.map(toParticipant);
   };
 
-  const buildChanges = (): readonly RecordChange[] => {
+  const buildChanges = (division?: DivisionRecord): readonly RecordChange[] => {
     const groupId = snapshot.groupId;
     const baseIds = snapshot.order.value.participantIds;
     const finalIds = entries.map((entry) => entry.participantId);
@@ -261,7 +262,9 @@ export function createRosterDraft(
         value: nextDraw,
       });
     }
-    const nextDivision = updateDivisionForRemovedProfiles(snapshot.division.value, removedProfiles);
+    // A Składy edit has already placed the final roster. A directory edit keeps the old lineup.
+    const nextDivision =
+      division ?? updateDivisionForRemovedProfiles(snapshot.division.value, removedProfiles);
     if (nextDivision !== null) {
       changes.push({
         op: "put",
@@ -273,7 +276,7 @@ export function createRosterDraft(
     return changes;
   };
 
-  const save = async (className?: string): Promise<RosterSaveResult> => {
+  const save = async (className?: string, division?: DivisionRecord): Promise<RosterSaveResult> => {
     assertEditable();
     const metadata =
       className === undefined
@@ -287,7 +290,7 @@ export function createRosterDraft(
     }
     state = "saving";
     try {
-      const changes = [...buildChanges(), ...metadata];
+      const changes = [...buildChanges(division), ...metadata];
       const commit = await store.transact({
         fence: snapshot.fence,
         changes,

@@ -8,10 +8,11 @@ namespace Klasownia.Api.Classroom;
 /// <summary>Two devices can score different fixtures on an unchanged live schedule.</summary>
 internal static class MatchEdits
 {
-    internal static async Task<HashSet<Target>> ReconcileAsync(Batch batch, IReadOnlyDictionary<Target, RecordRevision> revisions,
-        KlasowniaDbContext db, Games games, CancellationToken cancellationToken)
+    internal static async Task<Dictionary<string, HashSet<int>>> ReconcileAsync(Batch batch,
+        IReadOnlyDictionary<Target, RecordRevision> revisions, KlasowniaDbContext db, Games games,
+        RowProtector protector, CancellationToken cancellationToken)
     {
-        var reconciled = new HashSet<Target>();
+        var reconciled = new Dictionary<string, HashSet<int>>();
         if (batch.GameBases is null)
         {
             return reconciled;
@@ -50,19 +51,36 @@ internal static class MatchEdits
             var predecessor = Guid.Parse(RecordAddress.Uuid(put.Expected));
             var receipts = db.Set<BatchReceipt>().Where(r => r.WorkspaceId == batch.WorkspaceId &&
                 r.Generation == batch.Generation);
-            var cursor = await receipts.Where(r => r.BatchId == predecessor || r.MergedVersion == predecessor)
-                .Select(r => r.Cursor).SingleOrDefaultAsync(cancellationToken);
-            if (cursor == 0 || cursor > revision.Cursor)
+            var receipt = await receipts.Where(r => r.BatchId == predecessor || r.MergedVersion == predecessor)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (receipt is null || receipt.Cursor > revision.Cursor)
             {
                 throw new StaleEditException();
             }
             // A correction can restore the original score while invalidating an offline edit.
-            var later = receipts.Where(r => r.Cursor > cursor).Select(r => r.BatchId);
-            var changed = await db.Set<GameMatchRow>().Where(m => m.WorkspaceId == batch.WorkspaceId &&
+            var later = receipts.Where(r => r.Cursor > receipt.Cursor).Select(r => r.BatchId);
+            var positions = await db.Set<GameMatchRow>().Where(m => m.WorkspaceId == batch.WorkspaceId &&
                 m.GameId == key.Id && later.Contains(m.Revision)).Select(m => m.Position).ToListAsync(cancellationToken);
-            var merged = Merge(before, JsonNode.Parse(put.Value.GetRawText()), stored, changed.ToHashSet());
+            var changed = positions.ToHashSet();
+            // Only a pull exposes MergedVersion. A queued successor still has the local view.
+            if (receipt.BatchId == predecessor && receipt.MergedVersion is not null &&
+                receipt.ReadProof(protector).UnseenMatches.TryGetValue(key.Id, out var unseen))
+            {
+                changed.UnionWith(unseen);
+            }
+            var merged = Merge(before, JsonNode.Parse(put.Value.GetRawText()), stored, changed);
+            // Both starts can be legal separately but occupy the same court together.
+            try
+            {
+                _ = GameWireParser.Parse(merged, key.Id, "game");
+            }
+            catch (InvalidEditException)
+            {
+                _ = GameWireParser.Parse(put.Value, key.Id, "game");
+                throw new StaleEditException();
+            }
             batch.Changes[index] = new Put(address, version, merged);
-            reconciled.Add(key);
+            reconciled.Add(key.Id, changed);
         }
         if (bases.Count != 0)
         {
@@ -70,6 +88,16 @@ internal static class MatchEdits
         }
         return reconciled;
     }
+
+    private static bool Flag(JsonObject match, string name) =>
+        match[name] is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
+
+    private static bool SameFixture(JsonObject basis, JsonObject next) =>
+        JsonNode.DeepEquals(basis["a"], next["a"]) &&
+        JsonNode.DeepEquals(basis["b"], next["b"]) &&
+        JsonNode.DeepEquals(basis["slot"], next["slot"]) &&
+        (JsonNode.DeepEquals(basis["court"], next["court"]) ||
+            (!Flag(basis, "started") && !Flag(basis, "done") && (Flag(next, "started") || Flag(next, "done"))));
 
     internal static JsonElement Merge(JsonNode before, JsonNode? after, JsonNode current,
         IReadOnlySet<int>? changedSinceBase = null)
@@ -97,16 +125,9 @@ internal static class MatchEdits
         for (var i = 0; i < original.Count; i++)
         {
             if (original[i] is not JsonObject basis || edited[i] is not JsonObject local ||
-                remote[i] is not JsonObject other)
+                remote[i] is not JsonObject other || !SameFixture(basis, local) || !SameFixture(basis, other))
             {
                 throw new StaleEditException();
-            }
-            foreach (var field in new[] { "a", "b", "slot", "court" })
-            {
-                if (!JsonNode.DeepEquals(basis[field], local[field]) || !JsonNode.DeepEquals(basis[field], other[field]))
-                {
-                    throw new StaleEditException();
-                }
             }
             if (JsonNode.DeepEquals(original[i], edited[i]))
             {
@@ -124,6 +145,10 @@ internal static class MatchEdits
             throw new StaleEditException();
         }
         current["data"]!["matches"] = remote;
+        if (remote.All(item => item is JsonObject match && Flag(match, "done")))
+        {
+            current["data"]!["stage"] = "finished";
+        }
         return JsonSerializer.SerializeToElement(current);
     }
 }

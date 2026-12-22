@@ -61,6 +61,13 @@ export class LosikPage {
     await expect(this.winner).toHaveCount(0);
   }
 
+  /** Read the displayed result without requiring a fresh draw control. */
+  async visibleWinner() {
+    await expect(this.winner).toBeVisible();
+    await expect(this.winner).not.toBeEmpty();
+    return this.winner.innerText();
+  }
+
   async draw() {
     await this.drawButton.click();
     await expect(this.winner).not.toBeEmpty();

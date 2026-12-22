@@ -5,7 +5,7 @@ import { Countdown, type createClock } from "../shared/countdown.tsx";
 import type { DataFlow } from "../../../app/data-dialog.tsx";
 import { DataRow } from "../shared/data-row.tsx";
 import { Icon } from "../../../ui/icon.tsx";
-import { createSignal } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { Button } from "../../../ui/controls.tsx";
 import { ApiError, current, devices, head } from "../transport/http.ts";
 import { downloadKey, useKey } from "./access.ts";
@@ -23,16 +23,18 @@ export function Account(props: {
   run: Run;
   join: (owner: boolean) => Promise<void>;
   message: (text: string) => void;
-  devices?: () => Awaited<ReturnType<typeof devices>>;
+  devices: Awaited<ReturnType<typeof devices>>;
+  showDevices: () => void;
 }) {
   const { page, go: setPage } = props.flow;
   const { cooldown } = props.clock;
   const [linked, setLinked] = createSignal<boolean | undefined>(props.scope ? undefined : false);
-  const [list, setList] = createSignal<Awaited<ReturnType<typeof devices>>>([]);
   let file!: HTMLInputElement;
   const scope = props.scope;
+  const checks = new AbortController();
+  onCleanup(() => checks.abort());
   async function checkSession() {
-    const all = await devices();
+    const all = await devices(checks.signal);
     if (!scope || !all.some((d) => d.id === scope.deviceId && d.isCurrent))
       throw new Error("Different session");
     return all;
@@ -60,12 +62,7 @@ export function Account(props: {
                   label="Połączone urządzenia"
                   testId="sync-devices"
                   disabled={props.flow.busy()}
-                  action={() =>
-                    props.run(async () => {
-                      setList(await checkSession());
-                      setPage("devices");
-                    })
-                  }
+                  action={props.showDevices}
                 />
               )}
               {linked() === undefined || !props.canManage ? null : linked() ? (
@@ -210,7 +207,7 @@ export function Account(props: {
       {page() === "devices" && (
         <DeviceList
           canManage={props.canManage}
-          initial={props.devices ? props.devices() : list()}
+          initial={props.devices}
           flow={props.flow}
           checkSession={checkSession}
           run={props.run}

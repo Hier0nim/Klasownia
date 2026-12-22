@@ -1,4 +1,107 @@
+import { expect } from "@playwright/test";
+import { freshSavedRecords } from "../../support/browser/native-backup.ts";
+import { failNextWrite } from "../../support/browser/write-failure.ts";
+import { CykPage } from "./cyk-page.ts";
 import { test } from "./cyk-test.ts";
+
+test("Cyk keeps a draft separate from a newer countdown in another tab", async ({
+  cyk,
+  page,
+  context,
+}) => {
+  const settings = await cyk.open();
+  await settings.setDuration("work", 4, 9);
+  const tab = await context.newPage();
+  try {
+    const other = new CykPage(tab);
+    const remote = await other.open();
+    await remote.selectPreset(30);
+    await page.bringToFront();
+    await cyk.expectReading("00:30");
+    await settings.expectWorkMinutes(4);
+    await settings.expectWorkSeconds(9);
+    await settings.expectSaveConflict();
+    await settings.discardDraftWithPreset(30);
+    await settings.expectWorkMinutes(0);
+    await settings.expectWorkSeconds(30);
+    await settings.setDuration("work", 1, 7);
+    await settings.apply();
+    await other.expectReading("01:07");
+    await remote.expectWorkSeconds(7);
+  } finally {
+    await tab.close();
+  }
+});
+
+test("Cyk keeps idle settings for retry when a write fails", async ({ cyk, page, workspace }) => {
+  const settings = await cyk.open();
+  await settings.setDuration("work", 2, 8);
+  await failNextWrite(page);
+  await settings.apply();
+  await settings.expectSaveError();
+  await cyk.expectReading("05:00");
+  await settings.expectWorkMinutes(2);
+  await settings.expectWorkSeconds(8);
+  await settings.apply();
+  await cyk.expectReading("02:08");
+  await workspace.reload();
+  await cyk.expectReading("02:08");
+});
+
+test("a newer Cyk edit uses the saved mode and reset survives a phase change", async ({
+  cyk,
+  timerClock,
+  workspace,
+}) => {
+  const settings = await cyk.open();
+  await settings.editWhileSwitchingToIntervals(1);
+  await cyk.start();
+  await cyk.expectReading("01:00");
+  const reset = await cyk.requestReset();
+  await timerClock.advance(61_000);
+  await cyk.expectRest(1, 3);
+  await reset.confirm();
+  await cyk.expectReady();
+  await cyk.expectReading("01:00");
+  await settings.clearRoundsWhileSwitchingToSingle();
+  await workspace.returnToLauncher();
+});
+
+test("a stale Cyk reset confirmation keeps the newer running timer", async ({
+  context,
+  cyk,
+  page,
+  timerClock,
+}) => {
+  await cyk.open();
+  await cyk.start();
+  const stale = await cyk.requestReset();
+  const otherPage = await context.newPage();
+  try {
+    const other = new CykPage(otherPage);
+    const settings = await other.open();
+    await other.expectRunning();
+    await settings.setDuration("work", 7, 5);
+    await (await other.requestApply()).confirm();
+    await other.start();
+    const timer = (await freshSavedRecords(otherPage))("timer")[0]!.value;
+    expect(timer.status).toBe("running");
+    expect(timer.settings.workMs).toBe(425_000);
+    await page.bringToFront();
+    await timerClock.advance(1_000);
+    await cyk.expectReading("07:04");
+    await stale.submitDraft();
+    await stale.expectSaveError();
+    await cyk.expectRunning();
+    expect((await freshSavedRecords(page))("timer")[0]!.value).toEqual(timer);
+    await stale.cancel();
+    await timerClock.advance(1_000);
+    await cyk.expectReading("07:03");
+    await other.expectReading("07:03");
+  } finally {
+    await otherPage.close();
+  }
+});
 
 test("Cyk follows running clocks and keeps pending settings through confirmation", async ({
   cyk,

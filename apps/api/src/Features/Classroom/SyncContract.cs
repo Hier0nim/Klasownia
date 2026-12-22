@@ -109,20 +109,12 @@ internal static class SyncContract
         }
         foreach (var target in changes.Keys)
         {
-            string[] dependencies = target.Kind switch
+            foreach (var kind in RecordDependencies.For(target.Kind))
             {
-                "scope" => ["lifecycle"],
-                "lifecycle" => ["scope"],
-                "name" or "membership" => ["scope", "lifecycle"],
-                "order" or "profile" or "session" => ["scope", "lifecycle", "membership"],
-                "draw" or "division" => ["scope", "lifecycle", "membership", "order", "session"],
-                "schedule" or "occupancy" => ["play"],
-                "score" => ["play", "schedule", "occupancy"],
-                _ => [],
-            };
-            if (dependencies.Any(kind => !seen.Contains(new(kind, target.Id))))
-            {
-                throw new InvalidEditException();
+                if (!seen.Contains(new Target(kind, target.Id)))
+                {
+                    throw new InvalidEditException();
+                }
             }
         }
         if (replacing && (!seen.Contains(new("timer")) || seen.Count(t => t.Kind == "quick") != 4))

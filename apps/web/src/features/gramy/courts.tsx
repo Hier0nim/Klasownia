@@ -123,7 +123,7 @@ export function Courts(props: CourtProps & { lineup: CourtPosition[] }) {
                 onClick={() => select(position().court)}
               >
                 Boisko <span data-testid="court-number">{position().court}</span>
-                {!!position().match?.clock.ends && (
+                {(position().match?.clock.ends ?? 0) > props.now() && (
                   <span
                     class="court-running"
                     data-testid="court-running"
@@ -209,7 +209,7 @@ function Court(
         }
       >
         {(match) => {
-          const timeLeft = createMemo(() => Boolean(match.clock.ends || match.clock.left));
+          const timeLeft = createMemo(() => secondsLeft(match.clock, props.now()) > 0);
           return (
             <>
               {!match.started && props.teams.length > 2 && <p class="court-next">Następny mecz</p>}

@@ -219,7 +219,10 @@ test("repeated pupil IDs within and across teams block editing but survive expor
     await workspace.downloadBackup(),
   );
   expect(saved.groups.teams).toEqual(original.groups.teams);
-  expect(saved.game.teams).toEqual(original.game.teams);
+  const teamIds = saved.game.teams.map((team) => team.teamId);
+  expect(teamIds.every(Boolean)).toBe(true);
+  expect(new Set(teamIds).size).toBe(2);
+  expect(saved.game.teams.map(({ teamId, ...team }) => team)).toEqual(original.game.teams);
 });
 
 test("live edits preserve team indices and completed lineups", async ({

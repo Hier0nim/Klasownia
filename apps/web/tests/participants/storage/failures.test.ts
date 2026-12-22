@@ -64,7 +64,7 @@ test("competing attendance and Nowa lekcja previews conflict without partial cha
   assert.deepEqual(afterLesson.draw.value, {
     status: "realized",
     winnerId: guest,
-    queue: [olaTwo],
+    queue: [olaTwo, olaOne],
     noRepeat: 4,
     captured: [{ participantId: guest, displayName: "Gość", label: 3 }],
   });

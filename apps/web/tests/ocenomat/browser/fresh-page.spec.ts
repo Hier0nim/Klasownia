@@ -27,6 +27,29 @@ test("queue progress is protected before the first locker opens", async ({
   expect(await ocenomat.turns.inspectQueue(22)).toEqual(before);
 });
 
+test("Paczkomat keeps returning pupils at the back after changing attendance in Losik", async ({
+  ocenomat,
+  losik,
+  workspace,
+}) => {
+  await ocenomat.open();
+  const turns = await ocenomat.configureQueue("demo");
+  await turns.drawQueue();
+  const original = await turns.inspectQueue(22);
+  await workspace.downloadBackup();
+  await losik.open();
+  const first = await losik.chooser.openAttendance();
+  await first.markAbsent(original[0]!);
+  await first.save();
+  const second = await losik.chooser.openAttendance();
+  await second.markPresent(original[0]!);
+  await second.save();
+  await ocenomat.open();
+  expect(await turns.inspectQueue(22)).toEqual([...original.slice(1), original[0]]);
+  await workspace.reload();
+  expect(await turns.inspectQueue(22)).toEqual([...original.slice(1), original[0]]);
+});
+
 test("creating another set in a second tab keeps the open turn settings usable", async ({
   ocenomat,
   context,

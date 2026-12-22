@@ -60,7 +60,7 @@ export function TurnSettings(props: {
       )}
       {props.listScope && (
         <details>
-          <summary>
+          <summary data-testid="locker-name-options">
             {props.listScope === "quick"
               ? "Nazwij listę lub zapisz jako klasę"
               : "Zapisz jako klasę"}
@@ -70,6 +70,7 @@ export function TurnSettings(props: {
             <input
               class="kl-field"
               name="list-name"
+              data-testid="locker-list-name"
               maxlength="60"
               onInput={(event) => settings.setListName(event.currentTarget.value)}
               value={settings.listName()}

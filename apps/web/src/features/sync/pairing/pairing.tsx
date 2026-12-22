@@ -95,7 +95,9 @@ export function Pairing(props: {
   // A completion can issue the session cookie while the dialog is being closed.
   // Wait for that response before deciding whether the request is still cancellable.
   let completing = false;
+  const checks = new AbortController();
   onCleanup(() => {
+    checks.abort();
     clearTimeout(pollTimer);
     clearTimeout(expiryTimer);
     if (!completing) abandon();
@@ -138,7 +140,9 @@ export function Pairing(props: {
   async function checkOrigin() {
     if (
       enrolled &&
-      !(await devices()).some((item) => item.isCurrent && item.id === enrolled?.deviceId)
+      !(await devices(checks.signal)).some(
+        (item) => item.isCurrent && item.id === enrolled?.deviceId,
+      )
     )
       throw new Error("Different session");
   }

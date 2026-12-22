@@ -102,9 +102,9 @@ export function validateGroupDeletion(view: TransactionView): void {
       "tournamentId" in change.target ||
       change.target.kind === "timer" ||
       change.target.kind === "arrangement" ||
-      // validateQuickLinks checks the attached draft against the replacement pointer.
-      (change.target.kind === "game" && oldScope.scope !== "quick") ||
-      change.target.kind === "cabinet"
+      // validateQuickLinks checks the attached draft or cabinet against the replacement pointer.
+      ((change.target.kind === "game" || change.target.kind === "cabinet") &&
+        oldScope.scope !== "quick")
     ) {
       invalid(
         `Unsupported combined ${change.target.kind} change during group deletion for ${groupId}.`,

@@ -3,6 +3,54 @@ import { TeamEditor } from "../../gramy/browser/team-editor.ts";
 import { LosikPage } from "../../losik/browser/losik-page.ts";
 import { test } from "../../support/browser/journey-test.ts";
 
+test("attendance opened during a redraw returns a pupil to the new teams", async ({
+  sklady,
+  workspace,
+}) => {
+  await sklady.open();
+  const first = await sklady.chooser.openAttendance();
+  await first.markAbsent("Ala");
+  await first.save();
+  await sklady.draw();
+  expect((await sklady.expectDrawnTeams(4)).flat()).not.toContain("Ala");
+  // Finish the first save so only the second draw can overlap the editor.
+  await workspace.downloadBackup();
+
+  await sklady.setTeamCount(2);
+  const next = await sklady.drawAndOpenAttendanceImmediately();
+  await next.expectPresence("Ala", false);
+  await next.search("Ala");
+  await next.expectVisiblePupils(1);
+  await next.toggleMatches();
+  await next.save();
+  const teams = await sklady.expectDrawnTeams(2);
+  expect(teams.flat().filter((name) => name === "Ala")).toHaveLength(1);
+  await workspace.reload();
+  await sklady.expectSavedDraw(teams);
+});
+
+test("Składy attendance keeps the same team placement after reload", async ({
+  sklady,
+  workspace,
+}) => {
+  await sklady.open();
+  await sklady.setTeamCount(2);
+  await sklady.draw();
+  const original = await sklady.expectDrawnTeams(2);
+  const absent = [original[0][0], original[1][0]];
+  const first = await sklady.chooser.openAttendance();
+  for (const name of absent) await first.markAbsent(name);
+  await first.save();
+  const next = await sklady.chooser.openAttendance();
+  await next.expectPresence(absent[1], false);
+  await next.markPresent(absent[1]);
+  await next.save();
+  const live = await sklady.expectDrawnTeams(2);
+  await workspace.reload();
+  const saved = await sklady.expectDrawnTeams(2);
+  expect(saved).toEqual(live);
+});
+
 test("team guests survive shared attendance changes and a reload", async ({
   page,
   sklady,

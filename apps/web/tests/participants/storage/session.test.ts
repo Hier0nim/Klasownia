@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { putValueFor } from "../../../src/classroom/records.ts";
+import { planAttendance } from "../../../src/app/participant-store.ts";
 import {
   addGuest,
   commitPreview,
@@ -9,12 +10,42 @@ import {
   previewNewLesson,
   promoteGuest,
   removeGuest,
+  renameParticipant,
   setAbsent,
   setFilteredAbsent,
 } from "../../../src/features/participants/index.ts";
 import { createTestContext, rejectionOf } from "../../support/storage/store.ts";
 import { uuid } from "../../support/records.ts";
 import { idSequence, seedGroup, setDraw } from "../../support/storage/participants.ts";
+
+for (const drawn of [false, true]) {
+  test(`attendance guards an ${drawn ? "unchanged" : "empty"} outcome while a rename stays independent`, async (t) => {
+    const ctx = createTestContext(t);
+    const { store } = await ctx.open();
+    const other = await ctx.open();
+    const [groupId, ada, borys] = [uuid(250), uuid(251), uuid(252)];
+    await seedGroup(store, {
+      groupId,
+      members: [
+        { id: ada, displayName: "Ada", label: 1 },
+        { id: borys, displayName: "Borys", label: 2 },
+      ],
+    });
+    const draw = { status: "realized" as const, winnerId: borys, queue: [], noRepeat: 1 };
+    if (drawn) await setDraw(store, groupId, draw);
+    const opened = await observeGroup(store, groupId);
+    await setDraw(other.store, groupId, { ...draw, queue: [ada] });
+    const plan = await planAttendance(store, opened, new Set([borys]), []);
+    assert.ok(plan.guards.some(({ target }) => target.kind === "division"));
+    await assert.rejects(commitPreview(store, plan), ctx.storage.GuardConflictError);
+    await renameParticipant(store, opened, ada, "Alicja");
+    const saved = await observeGroup(store, groupId);
+    assert.deepEqual(saved.session.value.absentIds, []);
+    assert.equal(saved.profiles.get(ada)?.value.displayName, "Alicja");
+    assert.equal(saved.draw.value.status, "realized");
+    assert.deepEqual(saved.draw.value.queue, [ada]);
+  });
+}
 
 test("sets bulk and filtered attendance for members only without touching draw or labels", async (t) => {
   const ctx = createTestContext(t);
@@ -262,7 +293,7 @@ test("nowa lekcja clears absences and guests, keeps promoted guests and preserve
   assert.deepEqual(afterLesson.draw.value, {
     status: "realized",
     winnerId: guestOne,
-    queue: [guestTwo, olaTwo],
+    queue: [guestTwo, olaTwo, olaOne, guestThree],
     noRepeat: 2,
     drawnIds: [guestOne, olaTwo],
     captured: [

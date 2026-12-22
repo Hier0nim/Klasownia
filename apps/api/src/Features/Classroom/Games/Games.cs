@@ -11,7 +11,7 @@ internal sealed class Games(KlasowniaDbContext db, RowProtector protector)
         "game", "play", "schedule", "occupancy", "score",
     };
 
-    private sealed record Change(Target Target, Mutation Mutation, bool Remove, object? Value);
+    private sealed record Change(Target Target, bool Remove, object? Value);
     private sealed record GameBundle(GameRow Row, List<GameTeamRow> Teams,
         List<GameMatchRow> Matches, List<GameCourtChoiceRow> Choices);
 
@@ -19,6 +19,11 @@ internal sealed class Games(KlasowniaDbContext db, RowProtector protector)
 
     internal async Task ApplyAsync(Edit edit, CancellationToken cancellationToken)
     {
+        if (!edit.Replacing && edit.Changes.Keys.Any(target =>
+            OwnKinds.Contains(target.Kind) && target.Kind != "game"))
+        {
+            throw new InvalidEditException();
+        }
         var own = new List<Change>();
         foreach (var pair in edit.Changes)
         {
@@ -40,33 +45,25 @@ internal sealed class Games(KlasowniaDbContext db, RowProtector protector)
                 WireParser.Invalid(
                     $"Removed target {pair.Key.Kind} is a durable slot or retained record and cannot be removed; clear it with a typed value.");
             }
-            own.Add(new Change(pair.Key, mutation, remove, value));
+            own.Add(new Change(pair.Key, remove, value));
         }
         if (own.Count == 0)
         {
             return;
         }
-        var accessible = new HashSet<Target>();
         foreach (var target in edit.Guarded)
         {
-            if (!OwnKinds.Contains(target.Kind))
+            if (OwnKinds.Contains(target.Kind))
             {
-                continue;
+                ValidateTarget(target);
             }
-            ValidateTarget(target);
-            accessible.Add(target);
         }
-        foreach (var change in own)
+        if (edit.Replacing)
         {
-            accessible.Add(change.Target);
+            TournamentReplacement.Validate(own
+                .Where(change => change.Target.Kind != "game")
+                .ToDictionary(change => change.Target, change => change.Value));
         }
-        var tournamentTargets = accessible.Where(target => target.Kind != "game").ToHashSet();
-        var currentTournament = await LoadTournamentValuesAsync(edit.WorkspaceId, tournamentTargets,
-            cancellationToken);
-        var changes = own.ToDictionary(change => change.Target,
-            change => change.Remove ? null : change.Value);
-        var mutations = own.ToDictionary(change => change.Target, change => change.Mutation);
-        new TournamentDomain(mutations, changes, currentTournament, accessible).Validate();
 
         var gameIds = own.Where(change => change.Target.Kind == "game")
             .Select(change => change.Target.Id).Distinct(StringComparer.Ordinal).ToArray();
@@ -114,13 +111,17 @@ internal sealed class Games(KlasowniaDbContext db, RowProtector protector)
                 ApplyGame(change, bundles, edit);
             }
         }
-        await ApplyTournamentsAsync(own, edit.WorkspaceId, cancellationToken);
+        if (edit.Replacing)
+        {
+            AddTournaments(own, edit.WorkspaceId);
+        }
     }
 
     private static void ValidateSchedule(GameWire.Tournament previous, GameWire.Tournament next)
     {
-        if (next.Stage == "setup" || previous.Matches.Length != next.Matches.Length ||
-            !previous.Teams.Select(t => t.TeamId).SequenceEqual(next.Teams.Select(t => t.TeamId)))
+        if (next.Stage == "setup" || previous.Teams.Length != next.Teams.Length ||
+            previous.Matches.Length != next.Matches.Length ||
+            !TeamsKeepTheirLiveIndices(previous.Teams, next.Teams))
         {
             WireParser.Invalid("Team positions and fixtures are fixed once play begins.");
         }
@@ -139,6 +140,31 @@ internal sealed class Games(KlasowniaDbContext db, RowProtector protector)
                 WireParser.Invalid("The fixture no longer matches the saved schedule.");
             }
         }
+    }
+
+    private static bool TeamsKeepTheirLiveIndices(GameWire.Team[] previous, GameWire.Team[] next)
+    {
+        var idCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var team in previous)
+        {
+            if (team.TeamId is not null)
+            {
+                idCounts[team.TeamId] = idCounts.GetValueOrDefault(team.TeamId) + 1;
+            }
+        }
+        for (var i = 0; i < previous.Length; i++)
+        {
+            var before = previous[i];
+            var after = next[i];
+            var identified = before.TeamId is not null && idCounts[before.TeamId] == 1;
+            if (identified
+                    ? after.TeamId != before.TeamId
+                    : !GamesProjection.SameValue(before, after))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     internal async Task<Dictionary<Target, object>> ReadAsync(Guid workspaceId,
@@ -338,164 +364,38 @@ internal sealed class Games(KlasowniaDbContext db, RowProtector protector)
         existing.AddRange(kept.OrderBy(row => row.Position));
     }
 
-    private async Task ApplyTournamentsAsync(IReadOnlyList<Change> own, Guid workspaceId,
-        CancellationToken cancellationToken)
+    private void AddTournaments(IReadOnlyList<Change> own, Guid workspaceId)
     {
-        var tournamentChanges = own.Where(change => change.Target.Kind != "game").ToList();
-        if (tournamentChanges.Count == 0)
+        foreach (var change in own.Where(change => change.Target.Kind == "play"))
         {
-            return;
+            db.Set<PlayRow>().Add(PlayRow.Create(workspaceId, change.Target.Id,
+                (TournamentWire.Play)change.Value!));
         }
-        var ids = tournamentChanges.Select(change => change.Target.Id)
-            .Distinct(StringComparer.Ordinal).ToArray();
-        var plays = (await db.Set<PlayRow>()
-            .Where(row => row.WorkspaceId == workspaceId && ids.Contains(row.TournamentId))
-            .ToListAsync(cancellationToken)).ToDictionary(row => row.TournamentId,
-                StringComparer.Ordinal);
-        var schedules = (await db.Set<ScheduleRow>()
-            .Where(row => row.WorkspaceId == workspaceId && ids.Contains(row.TournamentId))
-            .ToListAsync(cancellationToken)).ToDictionary(row => row.TournamentId,
-                StringComparer.Ordinal);
-        var scheduleMatches = (await db.Set<ScheduleMatchRow>()
-            .Where(row => row.WorkspaceId == workspaceId && ids.Contains(row.TournamentId))
-            .ToListAsync(cancellationToken)).GroupBy(row => row.TournamentId, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
-        var occupancies = (await db.Set<OccupancyRow>()
-            .Where(row => row.WorkspaceId == workspaceId && ids.Contains(row.TournamentId))
-            .ToListAsync(cancellationToken)).ToDictionary(row => row.TournamentId,
-                StringComparer.Ordinal);
-        var occupancySlots = (await db.Set<OccupancySlotRow>()
-            .Where(row => row.WorkspaceId == workspaceId && ids.Contains(row.TournamentId))
-            .ToListAsync(cancellationToken)).GroupBy(row => row.TournamentId,
-                StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
-        var scores = (await db.Set<ScoreRow>()
-            .Where(row => row.WorkspaceId == workspaceId && ids.Contains(row.TournamentId))
-            .ToListAsync(cancellationToken))
-            .ToDictionary(row => (row.TournamentId, row.MatchId));
-
-        foreach (var change in tournamentChanges.Where(change => change.Target.Kind == "play"))
+        foreach (var change in own.Where(change => change.Target.Kind == "schedule"))
         {
-            var value = (TournamentWire.Play)change.Value!;
-            if (plays.TryGetValue(change.Target.Id, out var row))
+            var matchIds = ((TournamentWire.Schedule)change.Value!).MatchIds;
+            db.Set<ScheduleRow>().Add(ScheduleRow.Create(workspaceId, change.Target.Id));
+            for (var position = 0; position < matchIds.Length; position++)
             {
-                row.Update(value);
-            }
-            else
-            {
-                var created = PlayRow.Create(workspaceId, change.Target.Id, value);
-                db.Set<PlayRow>().Add(created);
-                plays.Add(change.Target.Id, created);
+                db.Set<ScheduleMatchRow>().Add(ScheduleMatchRow.Create(workspaceId, change.Target.Id,
+                    position, matchIds[position]));
             }
         }
-        foreach (var change in tournamentChanges.Where(change => change.Target.Kind == "schedule"))
+        foreach (var change in own.Where(change => change.Target.Kind == "occupancy"))
         {
-            var id = change.Target.Id;
-            if (!schedules.TryGetValue(id, out var row))
+            var slots = ((TournamentWire.Occupancy)change.Value!).SlotIndices;
+            db.Set<OccupancyRow>().Add(OccupancyRow.Create(workspaceId, change.Target.Id));
+            for (var position = 0; position < slots.Length; position++)
             {
-                row = ScheduleRow.Create(workspaceId, id);
-                db.Set<ScheduleRow>().Add(row);
-                schedules.Add(id, row);
-                scheduleMatches[id] = [];
-            }
-            if (!scheduleMatches.TryGetValue(id, out var children))
-            {
-                children = [];
-                scheduleMatches.Add(id, children);
-            }
-            SyncScheduleMatches(children, workspaceId, id,
-                ((TournamentWire.Schedule)change.Value!).MatchIds);
-        }
-        foreach (var change in tournamentChanges.Where(change => change.Target.Kind == "occupancy"))
-        {
-            var id = change.Target.Id;
-            if (!occupancies.TryGetValue(id, out var row))
-            {
-                row = OccupancyRow.Create(workspaceId, id);
-                db.Set<OccupancyRow>().Add(row);
-                occupancies.Add(id, row);
-                occupancySlots[id] = [];
-            }
-            if (!occupancySlots.TryGetValue(id, out var children))
-            {
-                children = [];
-                occupancySlots.Add(id, children);
-            }
-            SyncOccupancySlots(children, workspaceId, id,
-                ((TournamentWire.Occupancy)change.Value!).SlotIndices);
-        }
-        foreach (var change in tournamentChanges.Where(change => change.Target.Kind == "score"))
-        {
-            var id = change.Target.Id;
-            var matchId = change.Target.Child;
-            var value = (TournamentWire.Score)change.Value!;
-            if (scores.TryGetValue((id, matchId), out var row))
-            {
-                row.Update(value);
-            }
-            else
-            {
-                var created = ScoreRow.Create(workspaceId, id, matchId, value);
-                db.Set<ScoreRow>().Add(created);
-                scores.Add((id, matchId), created);
+                db.Set<OccupancySlotRow>().Add(OccupancySlotRow.Create(workspaceId, change.Target.Id,
+                    position, slots[position]));
             }
         }
-    }
-
-    private void SyncScheduleMatches(List<ScheduleMatchRow> existing, Guid workspaceId,
-        string tournamentId, string[] matchIds)
-    {
-        var byPosition = existing.ToDictionary(row => row.Position);
-        var kept = new List<ScheduleMatchRow>(matchIds.Length);
-        for (var position = 0; position < matchIds.Length; position++)
+        foreach (var change in own.Where(change => change.Target.Kind == "score"))
         {
-            if (byPosition.TryGetValue(position, out var row))
-            {
-                row.Update(matchIds[position]);
-                kept.Add(row);
-            }
-            else
-            {
-                var created = ScheduleMatchRow.Create(workspaceId, tournamentId, position,
-                    matchIds[position]);
-                db.Set<ScheduleMatchRow>().Add(created);
-                kept.Add(created);
-            }
+            db.Set<ScoreRow>().Add(ScoreRow.Create(workspaceId, change.Target.Id, change.Target.Child,
+                (TournamentWire.Score)change.Value!));
         }
-        foreach (var row in existing.Where(row => row.Position >= matchIds.Length))
-        {
-            db.Set<ScheduleMatchRow>().Remove(row);
-        }
-        existing.Clear();
-        existing.AddRange(kept.OrderBy(row => row.Position));
-    }
-
-    private void SyncOccupancySlots(List<OccupancySlotRow> existing, Guid workspaceId,
-        string tournamentId, long[] slotIndices)
-    {
-        var byPosition = existing.ToDictionary(row => row.Position);
-        var kept = new List<OccupancySlotRow>(slotIndices.Length);
-        for (var position = 0; position < slotIndices.Length; position++)
-        {
-            if (byPosition.TryGetValue(position, out var row))
-            {
-                row.Update(slotIndices[position]);
-                kept.Add(row);
-            }
-            else
-            {
-                var created = OccupancySlotRow.Create(workspaceId, tournamentId, position,
-                    slotIndices[position]);
-                db.Set<OccupancySlotRow>().Add(created);
-                kept.Add(created);
-            }
-        }
-        foreach (var row in existing.Where(row => row.Position >= slotIndices.Length))
-        {
-            db.Set<OccupancySlotRow>().Remove(row);
-        }
-        existing.Clear();
-        existing.AddRange(kept.OrderBy(row => row.Position));
     }
 
     private async Task<Dictionary<string, GameBundle>> LoadGameBundlesAsync(Guid workspaceId,

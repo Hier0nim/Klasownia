@@ -20,7 +20,6 @@ import { withStoredDatabase } from "../../support/storage/indexed-db.ts";
 const groupA = uuid(1101);
 const participantA = uuid(1102);
 const guestId = uuid(1104);
-const recoveryKey = uuid(1105);
 
 test("rejects malformed stored record versions on reads and commits", async (t) => {
   for (const badVersion of ["absent", "not-a-uuid"]) {
@@ -79,66 +78,6 @@ test("rejects malformed stored record versions on reads and commits", async (t) 
     );
     assert.equal(stored?.version, badVersion);
     assert.equal(stored?.value.displayName, "Ola 1");
-  }
-});
-
-test("rejects malformed stored recovery versions on reads and commits", async (t) => {
-  for (const badVersion of ["absent", "not-a-uuid"]) {
-    const ctx = createTestContext(t);
-    const storage = ctx.storage;
-    const admin = await ctx.open({ kind: "unpaired" });
-    const store = admin.store;
-    await store.transact({
-      fence: store.fence,
-      guards: [],
-      changes: groupInitChanges(groupA, participantA, "Ola 1"),
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKey,
-          owner: groupA,
-          expected: "absent",
-          value: { text: "draft" },
-        },
-      ],
-    });
-    await withStoredDatabase(ctx.factory, async (db) => {
-      await db.transaction("rw", db.recoveries, async () => {
-        const row = await db.recoveries.get(recoveryKey);
-        assert.ok(row);
-        await db.recoveries.put({ ...row, version: badVersion });
-      });
-    });
-
-    for (const read of [() => store.getRecovery(recoveryKey), () => store.listRecoveries(groupA)]) {
-      const error = await rejectionOf(read);
-      assert.ok(error instanceof storage.GenerationMismatchError, badVersion);
-    }
-
-    const revisionBefore = await store.getRevision();
-    const pendingBefore = await admin.listPending();
-    const write = await rejectionOf(() =>
-      store.transact({
-        fence: store.fence,
-        guards: [],
-        changes: [],
-        recoveries: [
-          {
-            op: "put",
-            key: recoveryKey,
-            owner: groupA,
-            expected: "absent",
-            value: { text: "new" },
-          },
-        ],
-      }),
-    );
-    assert.ok(write instanceof storage.GenerationMismatchError, badVersion);
-    assert.equal(await store.getRevision(), revisionBefore);
-    assert.deepEqual(await admin.listPending(), pendingBefore);
-    const stored = await withStoredDatabase(ctx.factory, (db) => db.recoveries.get(recoveryKey));
-    assert.equal(stored?.version, badVersion);
-    assert.deepEqual(stored?.value, { text: "draft" });
   }
 });
 

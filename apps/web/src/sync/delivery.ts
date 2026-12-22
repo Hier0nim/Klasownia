@@ -5,26 +5,40 @@ import {
   applyReplicaPull,
   ensureReplicaState,
   hasDirtyReplicaScopes,
+  hasPending,
   installReplicaSnapshot,
+  parsePending,
   quarantineReplicaPending,
   readDeliveryHead,
   replicaWorkspaceId,
   watchReplicaPending,
   type ReplicaSnapshot,
-  type ReplicaState,
 } from "../storage/replica.ts";
 import { openClassroomStore } from "../storage/store.ts";
-import type { PendingEncodeInput, StoreAdmin, StoredPending } from "../storage/types.ts";
+import type { PendingEncodeInput, StoreAdmin } from "../storage/types.ts";
+import type { components } from "./contract.d.ts";
 
 export type { ReplicaSnapshot } from "../storage/replica.ts";
 
 export type ChangeEvent = "ready" | "changed" | "disconnected" | "waiting" | "polling";
+type Batch = components["schemas"]["Batch"];
+export type BatchIdentity = Pick<Batch, "workspaceId" | "generation" | "batchId">;
+
+export class DeliveryError extends Error {
+  readonly kind: "conflict" | "generation" | "revoked" | "invalid";
+
+  constructor(kind: DeliveryError["kind"]) {
+    super(kind);
+    this.kind = kind;
+  }
+}
 
 export interface DeliveryTransport {
   /** Hints only. The pull response remains authoritative for cursor and generation. */
   listen?(notify: (event: ChangeEvent) => void): () => void;
-  write(bytes: Uint8Array): Promise<void>;
-  pull(generation: string, cursor: number): Promise<ReplicaSnapshot>;
+  /** Cancellation stops preparation. A dispatched write may still reach the server. */
+  write(bytes: Uint8Array, batch: BatchIdentity, signal?: AbortSignal): Promise<void>;
+  pull(generation: string, cursor: number, signal?: AbortSignal): Promise<ReplicaSnapshot>;
 }
 
 export type DeliveryState =
@@ -37,16 +51,13 @@ function encodePending(workspaceId: string, input: PendingEncodeInput): Uint8Arr
     workspaceId,
     batchId: input.batchId,
     generation: input.generation,
-    guards: input.plan.guards,
-    changes: input.plan.changes,
+    guards: [...input.plan.guards],
+    changes: [...input.plan.changes],
     ...(input.gameBases === undefined || input.gameBases.length === 0
       ? {}
       : { gameBases: input.gameBases }),
-  };
-  const bytes = textEncoder.encode(JSON.stringify(body));
-  if (bytes.byteLength === 0)
-    throw new ValidationError("Pending batch encoding produced no bytes.");
-  return bytes;
+  } satisfies Batch;
+  return textEncoder.encode(JSON.stringify(body));
 }
 
 /** Open the durable enrolled replica for a workspace. */
@@ -77,46 +88,21 @@ export async function installSnapshot(
   await installReplicaSnapshot(admin, snapshot, expectedRevision);
 }
 
-export async function hasPending(admin: StoreAdmin): Promise<boolean> {
-  return (await readDeliveryHead(admin)).head !== undefined;
+export { hasPending };
+
+/** Recovery can commit in IndexedDB before the new account binding reaches other tabs. */
+export async function checkSubmission(
+  admin: StoreAdmin,
+  expected: { batchId: string } | { revision: number },
+) {
+  const current =
+    "batchId" in expected
+      ? await admin.getPending(expected.batchId)
+      : (await admin.store.getRevision()) === expected.revision;
+  if (!current) throw new Error("Classroom changed");
 }
 
-function inspectPending(row: StoredPending, state: ReplicaState): "ok" | "generation" | "invalid" {
-  let parsed: unknown;
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(row.bytes);
-    parsed = JSON.parse(text);
-  } catch {
-    return "invalid";
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "invalid";
-  const object = parsed as Record<string, unknown>;
-  if (object["workspaceId"] !== state.workspaceId || object["batchId"] !== row.batchId) {
-    return "invalid";
-  }
-  if (object["generation"] !== state.generation) return "generation";
-  if (!Array.isArray(object["guards"]) || !Array.isArray(object["changes"])) return "invalid";
-  return "ok";
-}
-
-type FailureKind = "conflict" | "generation" | "revoked" | "invalid" | "transient";
 type Outcome = "done" | "retry" | "stop" | "again";
-
-function classify(error: unknown): FailureKind {
-  if (error instanceof GenerationMismatchError) return "generation";
-  if (error instanceof ValidationError) return "invalid";
-  if (error instanceof Error) {
-    if (
-      error.message === "conflict" ||
-      error.message === "generation" ||
-      error.message === "revoked" ||
-      error.message === "invalid"
-    ) {
-      return error.message;
-    }
-  }
-  return "transient";
-}
 
 function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   const maybe = timer as unknown as { unref?: () => void };
@@ -137,16 +123,15 @@ export function startDelivery(
   let trailingPull = false;
   let slowPoll = false;
   let stopHints: (() => void) | undefined;
+  const stopController = new AbortController();
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let backoff = 250;
-  let waitToLock: AbortController | undefined;
   let lastState: DeliveryState | undefined;
   let attentionDue = false;
   let unsubscribePending: (() => void) | undefined;
   let removeListeners: (() => void) | undefined;
   let periodicTimer: ReturnType<typeof setTimeout> | undefined;
   let continueTimer: ReturnType<typeof setTimeout> | undefined;
-  const stopWaiters = new Set<() => void>();
   const workspaceId = replicaWorkspaceId(admin);
   const lockName = `klasownia-sync:${workspaceId}`;
 
@@ -155,12 +140,12 @@ export function startDelivery(
     let onStop: (() => void) | undefined;
     const stopSignal = new Promise<never>((_, reject) => {
       onStop = () => reject(deliveryStopped);
-      stopWaiters.add(onStop);
+      stopController.signal.addEventListener("abort", onStop);
     });
     try {
       return await Promise.race([promise, stopSignal]);
     } finally {
-      if (onStop) stopWaiters.delete(onStop);
+      if (onStop) stopController.signal.removeEventListener("abort", onStop);
     }
   }
 
@@ -198,14 +183,11 @@ export function startDelivery(
   function stopInternal(): void {
     if (stopped) return;
     stopped = true;
+    stopController.abort();
     stopHints?.();
-    for (const onStop of [...stopWaiters]) onStop();
-    stopWaiters.clear();
     clearRetry();
     clearPeriodic();
     clearContinue();
-    waitToLock?.abort();
-    waitToLock = undefined;
     unsubscribePending?.();
     unsubscribePending = undefined;
     removeListeners?.();
@@ -261,30 +243,16 @@ export function startDelivery(
       }
       const { head, revision: baseRevision } = state;
       if (head) {
+        const batch = parsePending(head, workspaceId, state.generation);
         publish("pending");
-        const checked = inspectPending(head, state);
-        if (checked === "generation") {
-          publish("generation");
-          return "stop";
-        }
-        if (checked === "invalid") {
-          await quarantineReplicaPending(admin, head.batchId, "invalid");
-          attentionDue = true;
-          publish("attention");
-          continue;
-        }
         try {
-          await raceStop(transport.write(new Uint8Array(head.bytes)));
+          await raceStop(transport.write(head.bytes, batch, stopController.signal));
         } catch (error) {
           if (stopped || error instanceof DeliveryStopped) return "stop";
-          const kind = classify(error);
-          if (kind === "transient") return "retry";
-          if (kind === "revoked") {
-            publish("revoked");
-            return "stop";
-          }
-          if (kind === "generation") {
-            publish("generation");
+          if (!(error instanceof DeliveryError)) return "retry";
+          const { kind } = error;
+          if (kind === "revoked" || kind === "generation") {
+            publish(kind);
             return "stop";
           }
           await quarantineReplicaPending(admin, head.batchId, kind);
@@ -298,17 +266,15 @@ export function startDelivery(
       }
       let snapshot: ReplicaSnapshot;
       try {
-        snapshot = await raceStop(transport.pull(state.generation, state.cursor));
+        snapshot = await raceStop(
+          transport.pull(state.generation, state.cursor, stopController.signal),
+        );
       } catch (error) {
         if (stopped || error instanceof DeliveryStopped) return "stop";
-        const kind = classify(error);
-        if (kind === "transient") return "retry";
-        if (kind === "revoked") {
-          publish("revoked");
-          return "stop";
-        }
-        if (kind === "generation") {
-          publish("generation");
+        if (!(error instanceof DeliveryError)) return "retry";
+        const { kind } = error;
+        if (kind === "revoked" || kind === "generation") {
+          publish(kind);
           return "stop";
         }
         publish("attention");
@@ -361,13 +327,10 @@ export function startDelivery(
         ? navigator.locks
         : undefined;
     if (!locks) return deliver();
-    const controller = new AbortController();
-    waitToLock = controller;
     let enteredLock = false;
     try {
-      return await locks.request(lockName, { signal: controller.signal }, async () => {
+      return await locks.request(lockName, { signal: stopController.signal }, async () => {
         enteredLock = true;
-        if (waitToLock === controller) waitToLock = undefined;
         if (stopped) return "stop";
         return await deliver();
       });
@@ -378,8 +341,6 @@ export function startDelivery(
       if (enteredLock) throw error;
       if (error instanceof StoreClosedError) return "stop";
       return await deliver();
-    } finally {
-      if (waitToLock === controller) waitToLock = undefined;
     }
   }
 

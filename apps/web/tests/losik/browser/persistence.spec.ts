@@ -4,6 +4,24 @@ import { expect } from "@playwright/test";
 import { failNextWrite } from "../../support/browser/write-failure.ts";
 import { nativeRecords } from "../../support/browser/native-backup.ts";
 
+test("queue attendance keeps the same leader after reload", async ({ losik, workspace }) => {
+  await losik.open();
+  await losik.switchToQueueByKeyboard();
+  await losik.startQueueByKeyboard();
+  const first = await losik.expectQueueTurnFocused();
+  const attendance = await losik.chooser.openAttendance();
+  await attendance.markAbsent(first);
+  await attendance.save();
+  const returned = await losik.chooser.openAttendance();
+  await returned.expectPresence(first, false);
+  await returned.markPresent(first);
+  await returned.save();
+  const live = await losik.visibleWinner();
+  await workspace.reload();
+  const saved = await losik.visibleWinner();
+  expect(saved).toBe(live);
+});
+
 test("a failed draw returns to the saved winner on screen, in backup and on reload", async ({
   page,
   workspace,

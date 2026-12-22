@@ -3,16 +3,45 @@ import { groupWork } from "./group-workspace.ts";
 import { decodeTimer, encodeTimer } from "./timer-record.ts";
 import { initialSelection } from "./tab-session.ts";
 import { openTool } from "./tool-store.ts";
-import { projectLocker, projectSession, type ParticipantStore } from "./participant-store.ts";
-import type { Workspace, Student } from "./workspace-schema.ts";
+import {
+  planAttendance,
+  projectLocker,
+  projectSession,
+  type ParticipantStore,
+} from "./participant-store.ts";
+import type { Workspace, Student, LockerSession } from "./workspace-schema.ts";
 import { previewQuickList } from "../features/participants/quick.ts";
-import type { QuickSlotSnapshot } from "../features/participants/model.ts";
+import { promotionChanges, quickNameChanges } from "../features/participants/groups.ts";
+import {
+  requiredGuardsForChanges,
+  type GroupSnapshot,
+  type QuickSlotSnapshot,
+} from "../features/participants/model.ts";
 import type { CabinetSet, CabinetState } from "../features/ocenomat/types.ts";
 import type { ActivityTool } from "../features/activities/model.ts";
 import type { GameRecord } from "../storage/types.ts";
+import { GuardConflictError } from "../storage/errors.ts";
 import { turnsForRound } from "../features/ocenomat/turn-settings.ts";
 
 type Tool = ActivityTool | "cyk" | "ocenomat";
+
+function quickRoster(slot: QuickSlotSnapshot, students: Student[]) {
+  const plan = previewQuickList(
+    slot,
+    students.map((person) => person.name),
+  );
+  const roster = {
+    classId: plan.newList.groupId,
+    label: "Szybka lista",
+    excluded: [],
+    students: plan.newList.members.map(({ participantId, displayName, label }) => ({
+      id: participantId,
+      name: displayName,
+      label,
+    })),
+  };
+  return { plan, roster };
+}
 
 export async function openWork(
   db: Pick<ParticipantStore, "store" | "groups" | "refresh">,
@@ -26,6 +55,7 @@ export async function openWork(
 ) {
   let ready = false;
   const pendingDrafts = new Map<string, GameRecord>();
+  const pendingSessions = new Map<string, LockerSession>();
   const groups = groupWork(db, state, ui.failed, ui.changed);
   const timer = await openTool<"timer">(
     db.store,
@@ -71,12 +101,20 @@ export async function openWork(
       const activeId = ui.cabinets().activeId;
       const previous = state.lockerSessions;
       state.lockerSessions = Object.create(null);
+      pendingSessions.clear();
       for (const { machine, session: stored } of values) {
-        const session = unchanged.has(machine.id) ? (previous?.[machine.id] ?? stored) : stored;
+        const session =
+          unchanged.has(machine.id) &&
+          (!stored || previous?.[machine.id]?.rosterKey === stored.rosterKey)
+            ? (previous?.[machine.id] ?? stored)
+            : stored;
         if (!session) continue;
         if (session.rosterKey.startsWith("class:")) {
           const group = db.groups.get(session.rosterKey.slice(6));
-          if (!group) continue;
+          if (!group) {
+            pendingSessions.set(machine.id, session);
+            continue;
+          }
           projectLocker(session, group);
         }
         state.lockerSessions![machine.id] = session;
@@ -93,7 +131,7 @@ export async function openWork(
 
   function saveCabinet(id: string, machine?: CabinetSet) {
     if (!machine) return cabinets.save([], { remove: id });
-    const session = state.lockerSessions?.[id];
+    const session = pendingSessions.get(id) ?? state.lockerSessions?.[id];
     const roundId = machine.round?.boxes[0]?.id;
     return cabinets.save([
       session && roundId ? { machine, session: turnsForRound(session, roundId) } : { machine },
@@ -111,10 +149,25 @@ export async function openWork(
   }
   return {
     save,
+    savingTimer: timer.busy,
     saveActiveGame: () => games.save([activeGame(state)]),
+    saveGameProposal: (game: GameRecord) => games.save([game], { staged: true }),
+    saveTimerProposal: (next: Workspace["timer"]) =>
+      timer.save([encodeTimer(next)], { staged: true }),
     saveCabinet,
-    groupsChanged() {
-      // Game and group subscriptions can arrive in either order.
+    groupsChanged(removed?: string) {
+      // Tools and their linked groups can arrive in either order.
+      for (const [id, session] of pendingSessions) {
+        const key = session.rosterKey.slice(6);
+        const group = db.groups.get(key);
+        if (!group && key !== removed) continue;
+        pendingSessions.delete(id);
+        if (!group) continue;
+        projectLocker(session, group);
+        const current = state.lockerSessions?.[id];
+        if (current) Object.assign(current, session);
+        else state.lockerSessions![id] = session;
+      }
       for (const [key, draft] of pendingDrafts) {
         if (!draft.roster || !db.groups.has(draft.roster.classId)) continue;
         pendingDrafts.delete(key);
@@ -122,29 +175,83 @@ export async function openWork(
         state.activities?.gramy?.saved.push({ ...header, ...item });
       }
     },
-    removeGame: (remove: string) => games.save([], { remove }),
+    removeGame: (remove: string) => games.save([], { remove, staged: true }),
     async attachGameList(slot: QuickSlotSnapshot, students: Student[]) {
-      const plan = previewQuickList(
-        slot,
-        students.map((person) => person.name),
-      );
+      const { plan, roster } = quickRoster(slot, students);
       const game = activeGame(state);
-      const roster = {
-        classId: plan.newList.groupId,
-        label: "Szybka lista",
-        excluded: [],
-        students: plan.newList.members.map(({ participantId, displayName, label }) => ({
-          id: participantId,
-          name: displayName,
-          label,
-        })),
-      };
       await games.save([{ ...game, roster }], { related: plan });
       state.sources.gramy = roster;
       await db.refresh(plan.newList.groupId);
     },
-    saveGames: (draft: Workspace) => games.save(encodeGames(draft)),
+    async saveLockerSettings(
+      machine: CabinetSet,
+      session: LockerSession,
+      group: GroupSnapshot | undefined,
+      name: string,
+      promote: boolean,
+    ) {
+      let related;
+      if (group && name) {
+        const changes =
+          group.scope.value.scope === "quick" && !promote
+            ? quickNameChanges(group, name)
+            : promotionChanges(group, name);
+        related = {
+          fence: group.fence,
+          changes,
+          guards: requiredGuardsForChanges(group, changes, true),
+        };
+        session.rosterLabel = name;
+      } else if (group) {
+        const current = state.lockerSessions?.[machine.id];
+        related = await planAttendance(
+          db.store,
+          group,
+          new Set(session.students.map((person) => person.id)),
+          session.students.filter((person) => !group.profiles.has(person.id)),
+          machine.id,
+        );
+        if (state.lockerSessions?.[machine.id] !== current) throw new GuardConflictError([]);
+        session.roster = [
+          ...(session.roster ?? []).filter((person) => !person.temporary),
+          ...(session.guests ?? []),
+        ];
+      }
+      await cabinets.save([{ machine, session }], { related, staged: true });
+      pendingSessions.delete(machine.id);
+      return related?.changes.length ? group?.groupId : undefined;
+    },
+    async attachLockerList(
+      slot: QuickSlotSnapshot,
+      students: Student[],
+      machine: CabinetSet,
+      session: LockerSession,
+      mode: LockerSession["mode"],
+    ) {
+      const { plan, roster } = quickRoster(slot, students);
+      if (machine.round?.boxes[0]?.id !== session.roundId)
+        throw new Error("Brak aktualnej rundy skrytek.");
+      const next: LockerSession = {
+        ...session,
+        mode,
+        rosterKey: "class:" + roster.classId,
+        rosterLabel: roster.label,
+        roster: roster.students,
+        guests: [],
+        drawn: [],
+        served: [],
+        queue: [],
+        current: "",
+        students: roster.students,
+      };
+      await cabinets.save([{ machine, session: next }], { related: plan });
+      pendingSessions.delete(machine.id);
+      Object.assign(session, next);
+      return roster.classId;
+    },
+    saveGames: (draft: Workspace) => games.save(encodeGames(draft), { staged: true }),
     show: groups.show,
+    flushGroups: groups.flush,
     async flush() {
       await Promise.all([groups.flush(), timer.flush(), games.flush(), cabinets.flush()]);
     },

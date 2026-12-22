@@ -3,8 +3,15 @@ import { createSignal } from "solid-js";
 import { Button } from "../ui/controls.tsx";
 import { Icon } from "../ui/icon.tsx";
 import type { DataFlow } from "./data-dialog.tsx";
-import { exportSession, importSession, previewSession, storageDescription } from "./workspace.tsx";
+import {
+  exportSession,
+  importSession,
+  previewSession,
+  restoreRequiresReload,
+  storageDescription,
+} from "./workspace.tsx";
 import { isShared } from "./account-store.ts";
+import { ApiError } from "../features/sync/transport/http.ts";
 
 function download(contents: string, prefix: string) {
   const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
@@ -37,6 +44,7 @@ export async function downloadCopy(flow: DataFlow) {
 export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
   const { flow } = props;
   const notice = storageDescription();
+  const reload = restoreRequiresReload();
   const [backup, setBackup] = createSignal<Awaited<ReturnType<typeof previewSession>>>();
   const setMessage = (text: string) => flow.notify("backup", text);
   let fileField!: HTMLInputElement;
@@ -80,8 +88,12 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
         setMessage("Kopia zawiera nieprawidłowy czas odliczania. Wybierz inną kopię.");
         return;
       }
-    } catch {
-      setMessage("Nie udało się wczytać kopii. Sprawdź bieżące dane i wybierz plik ponownie.");
+    } catch (error) {
+      setMessage(
+        error instanceof ApiError && error.status === 413
+          ? "Kopia jest za duża. Wspólne dane pozostały bez zmian."
+          : "Nie udało się wczytać kopii. Sprawdź bieżące dane i wybierz plik ponownie.",
+      );
       return;
     } finally {
       flow.setBusy(false);
@@ -99,7 +111,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
           <div class="data-pair">
             <Button
               data-testid="backup-download"
-              disabled={flow.busy()}
+              disabled={reload || flow.busy()}
               onClick={() => downloadCopy(flow)}
             >
               <Icon name="download" />
@@ -107,7 +119,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
             </Button>
             <Button
               data-testid="backup-choose-file"
-              disabled={props.dirty || flow.busy()}
+              disabled={reload || props.dirty || flow.busy()}
               onClick={() => fileField.click()}
             >
               <Icon name="upload" />
@@ -118,6 +130,7 @@ export function BackupPanel(props: { flow: DataFlow; dirty: boolean }) {
             ref={fileField}
             type="file"
             accept=".json,application/json"
+            disabled={reload || props.dirty}
             hidden
             onChange={chooseFile}
           />

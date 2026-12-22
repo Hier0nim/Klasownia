@@ -27,7 +27,9 @@ the certificate for this site only. Use synthetic data and a separate browser
 profile per checkout. Browsers keep saves and cookies for `localhost` and
 `127.0.0.1` separate.
 
-Vite proxies the API and reloads web changes without the service worker.
+Vite proxies the API on the same HTTPS origin and reloads web changes
+without the service worker. Only HTTPS localhost builds can use
+`VITE_SYNC_API_ORIGIN` to target a separate HTTPS localhost test server.
 Restart `devenv up` after changing dependencies or process settings.
 
 The browser saves classroom changes in IndexedDB. Export a JSON backup in
@@ -61,7 +63,7 @@ The API requires HTTPS for device requests. If a proxy terminates TLS, set
 (`X-Forwarded-Proto`) and client IP (`X-Forwarded-For`) used for rate limits.
 
 `WebOrigin` defaults to `https://klasownia.pl`. For local tests, set it to the
-exact HTTPS origin of the web app, such as `https://localhost:5173`. Include
+exact HTTPS origin of the web app, such as `https://localhost:5174`. Include
 credentials on requests to the API. Fetch `GET /api/auth/csrf` before writing
 and after each identity change. Send the returned `token` in `X-CSRF-Token`.
 
@@ -87,6 +89,9 @@ generation UUID. Devices using a previous generation must review their data.
 Use `POST /api/sync/write` for ordinary edits. Each batch carries the expected
 versions of the records it changes and guards for related reads. Retry with
 the same batch ID and exact bytes. The API returns the original receipt.
+Gramy sends a `game` record and its original value for an edit. Standalone
+`play`, `schedule`, `occupancy` and `score` records travel only in snapshots
+and pulls so that populated backups can round-trip.
 
 Use `GET /api/sync/pull` with `workspaceId` and `cursor=0` for a snapshot.
 For changes, send the generation and the last fully installed cursor.

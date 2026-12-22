@@ -150,7 +150,7 @@ internal static class ClassroomEndpoints
         if (previous is not null && previous.Generation == workspace.Generation)
         {
             using var reader = db.ProtectRows(workspace);
-            if (reader.For($"receipt:{batch.BatchId:D}").Read("hash", previous.ProtectedHash) != hash)
+            if (previous.ReadProof(reader).Hash != hash)
             {
                 return Results.Conflict(new { code = "idReuse" });
             }
@@ -179,7 +179,7 @@ internal static class ClassroomEndpoints
         var groups = new Groups(db, protector);
         var games = new Games(db, protector);
         var cabinets = new Cabinets(db, protector);
-        var merged = await MatchEdits.ReconcileAsync(batch, current, db, games, cancellationToken);
+        var merged = await MatchEdits.ReconcileAsync(batch, current, db, games, protector, cancellationToken);
         Guid? mergedVersion = merged.Count == 0 ? null : Guid.NewGuid();
         var edit = Validate(batch, replacing, current);
         if (replacing)
@@ -223,7 +223,7 @@ internal static class ClassroomEndpoints
                 revisions.Add(revision);
             }
             revision.Cursor = workspace.Cursor;
-            revision.Version = merged.Contains(target) ? mergedVersion!.Value : batch.BatchId;
+            revision.Version = target.Kind == "game" && merged.ContainsKey(target.Id) ? mergedVersion!.Value : batch.BatchId;
             revision.Deleted = change.Value is null;
             revision.ValueBytes = lengths[target];
             revision.Audit = revision.Deleted ? stamp.Deleted(revision.Audit) : stamp.Updated(revision.Audit);
@@ -236,7 +236,8 @@ internal static class ClassroomEndpoints
             MergedVersion = mergedVersion,
             Cursor = workspace.Cursor,
             CommittedUtc = stamp.Utc,
-            ProtectedHash = protector.For($"receipt:{batch.BatchId:D}").Protect("hash", hash),
+            ProtectedHash = ProtectedJson.Seal(protector.For($"receipt:{batch.BatchId:D}"), "hash",
+                new BatchReceipt.Proof(hash, merged)),
         });
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

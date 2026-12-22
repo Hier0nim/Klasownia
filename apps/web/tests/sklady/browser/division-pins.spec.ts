@@ -1,7 +1,36 @@
 import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
+import { TeamEditor } from "../../gramy/browser/team-editor.ts";
 import { lessonBackup } from "../../support/browser/backup-data.ts";
 import { test } from "../../support/browser/journey-test.ts";
+
+test("a redraw can release a pin immediately after reducing the team count", async ({
+  sklady,
+  page,
+  workspace,
+}) => {
+  await sklady.open();
+  await sklady.draw();
+  await sklady.expectDrawnTeams(4);
+  const editor = await TeamEditor.openDivision(page);
+  await editor.draftGuest(3, "Renata");
+  await editor.save();
+  const pinned = await sklady.expectDrawnTeams(4);
+  for (const [submitted, newer] of [
+    [3, 5],
+    [5, 0],
+  ] as const) {
+    await sklady.submitQuantityImmediately(submitted, newer);
+    await workspace.downloadBackup();
+    await sklady.expectQuantity(newer);
+    await sklady.expectSavedDraw(pinned);
+  }
+  await sklady.submitQuantityImmediately(3);
+  const teams = await sklady.expectDrawnTeams(3);
+  expect(teams.flat()).toContain("Renata");
+  await workspace.reload();
+  await sklady.expectSavedDraw(teams);
+});
 
 test("reducing the team count releases only the removed team's pin after confirmation", async ({
   workspace,

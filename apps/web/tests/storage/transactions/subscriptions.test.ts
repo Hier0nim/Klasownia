@@ -4,7 +4,6 @@ import type {
   GroupDirectoryEntry,
   GroupSnapshot,
   StoredRecordFor,
-  StoredRecovery,
 } from "../../../src/storage/index.ts";
 import { collectSubscription } from "../../support/storage/subscriptions.ts";
 import { commitToken, createTestContext, rejectionOf } from "../../support/storage/store.ts";
@@ -17,19 +16,9 @@ import {
   groupProfileGuards,
   lifecycleRef,
   nameRef,
-  occupancyRef,
-  occupancyValue,
-  playRef,
-  playValue,
   profileRef,
   profileValue,
-  scheduleRef,
-  scheduleValue,
   scopeRef,
-  scoreRef,
-  scoreValue,
-  tournamentInitChanges,
-  tournamentScoreGuards,
   uuid,
 } from "../../support/records.ts";
 import { installIdbSpy, replaceStoredMetaGeneration } from "../../support/storage/indexed-db.ts";
@@ -38,12 +27,6 @@ const groupA = uuid(201);
 const groupB = uuid(202);
 const participantA = uuid(203);
 const participantB = uuid(204);
-const tournamentA = uuid(205);
-const tournamentB = uuid(206);
-const matchA = uuid(207);
-const matchB = uuid(208);
-const recoveryKeyA = uuid(209);
-const recoveryKeyB = uuid(210);
 
 function pupil(displayName: string): ReturnType<typeof profileValue> {
   return profileValue(displayName);
@@ -51,10 +34,6 @@ function pupil(displayName: string): ReturnType<typeof profileValue> {
 
 function draw(winnerId: string | null): ReturnType<typeof drawValue> {
   return drawValue(winnerId);
-}
-
-function score(home: number, away: number): ReturnType<typeof scoreValue> {
-  return scoreValue(home, away);
 }
 
 async function drainEventLoop(): Promise<void> {
@@ -243,149 +222,87 @@ test("notifies scoped subscribers after commit, suppresses unrelated owners and 
   }
 });
 
-test("delivers scoped score and recovery subscriptions without cross-owner leaks", async (t) => {
+test("delivers scoped draw subscriptions without cross-owner leaks", async (t) => {
   const ctx = createTestContext(t);
   const admin = await ctx.open({ kind: "unpaired" });
   const store = admin.store;
-  const scoresA = collectSubscription<readonly StoredRecordFor<"score">[]>((listener, options) =>
-    store.subscribe({ kind: "score", tournamentId: tournamentA }, listener, options),
+  const drawsA = collectSubscription<readonly StoredRecordFor<"draw">[]>((listener, options) =>
+    store.subscribe({ kind: "draw", groupId: groupA }, listener, options),
   );
-  const scoresB = collectSubscription<readonly StoredRecordFor<"score">[]>((listener, options) =>
-    store.subscribe({ kind: "score", tournamentId: tournamentB }, listener, options),
-  );
-  const recoveriesA = collectSubscription<readonly StoredRecovery[]>((listener, options) =>
-    store.subscribeRecoveries(groupA, listener, options),
-  );
-  const recoveriesB = collectSubscription<readonly StoredRecovery[]>((listener, options) =>
-    store.subscribeRecoveries(groupB, listener, options),
+  const drawsB = collectSubscription<readonly StoredRecordFor<"draw">[]>((listener, options) =>
+    store.subscribe({ kind: "draw", groupId: groupB }, listener, options),
   );
   try {
-    await scoresA.waitFor((rows) => rows.length === 0);
-    await scoresB.waitFor((rows) => rows.length === 0);
-    await recoveriesA.waitFor((rows) => rows.length === 0);
-    await recoveriesB.waitFor((rows) => rows.length === 0);
+    await drawsA.waitFor((rows) => rows.length === 0);
+    await drawsB.waitFor((rows) => rows.length === 0);
 
     const committed = await store.transact({
       fence: store.fence,
       guards: [],
       changes: [
-        {
-          op: "put",
-          target: playRef(tournamentA),
-          expected: "absent",
-          value: playValue("open"),
-        },
-        {
-          op: "put",
-          target: scheduleRef(tournamentA),
-          expected: "absent",
-          value: scheduleValue([matchA, matchB]),
-        },
-        {
-          op: "put",
-          target: occupancyRef(tournamentA),
-          expected: "absent",
-          value: occupancyValue([0, 1]),
-        },
-        {
-          op: "put",
-          target: scoreRef(tournamentA, matchA),
-          expected: "absent",
-          value: score(0, 0),
-        },
-        {
-          op: "put",
-          target: scoreRef(tournamentA, matchB),
-          expected: "absent",
-          value: score(0, 0),
-        },
-        ...tournamentInitChanges(tournamentB, matchB),
-      ],
-      recoveries: [
-        { op: "put", key: recoveryKeyA, owner: groupA, expected: "absent", value: { text: "A" } },
-        { op: "put", key: recoveryKeyB, owner: groupB, expected: "absent", value: { text: "B" } },
+        ...groupInitChanges(groupA, participantA, "Ola"),
+        ...groupInitChanges(groupB, participantB, "Jan"),
       ],
     });
     const version = commitToken(committed);
-    const aScores = await scoresA.waitFor((_rows, index) => index === 1);
-    const bScores = await scoresB.waitFor((_rows, index) => index === 1);
-    const aRecoveries = await recoveriesA.waitFor((_rows, index) => index === 1);
-    const bRecoveries = await recoveriesB.waitFor((_rows, index) => index === 1);
-    assert.deepEqual(aScores, [
+    const aDraw = await drawsA.waitFor((_rows, index) => index === 1);
+    const bDraw = await drawsB.waitFor((_rows, index) => index === 1);
+    assert.deepEqual(aDraw, [
       {
-        kind: "score",
-        target: scoreRef(tournamentA, matchA),
-        value: score(0, 0),
-        version,
-      },
-      {
-        kind: "score",
-        target: scoreRef(tournamentA, matchB),
-        value: score(0, 0),
+        kind: "draw",
+        target: drawRef(groupA),
+        value: emptyDraw(),
         version,
       },
     ]);
-    assert.deepEqual(bScores, [
+    assert.deepEqual(bDraw, [
       {
-        kind: "score",
-        target: scoreRef(tournamentB, matchB),
-        value: score(0, 0),
+        kind: "draw",
+        target: drawRef(groupB),
+        value: emptyDraw(),
         version,
       },
     ]);
-    assert.deepEqual(
-      aRecoveries.map((row) => row.key),
-      [recoveryKeyA],
-    );
-    assert.deepEqual(
-      bRecoveries.map((row) => row.key),
-      [recoveryKeyB],
-    );
 
     const populatedA = await store.transact({
       fence: store.fence,
-      guards: tournamentScoreGuards(tournamentA, version),
+      guards: groupDrawGuards(groupA, version),
       changes: [
         {
           op: "put",
-          target: scoreRef(tournamentA, matchA),
+          target: drawRef(groupA),
           expected: version,
-          value: score(4, 2),
+          value: draw(participantA),
         },
       ],
     });
     const populatedVersion = populatedA.changes[0]!.token;
-    const aPopulated = await scoresA.waitFor((_rows, index) => index === 2);
-    assert.deepEqual(aPopulated[0]?.value, score(4, 2));
+    const aPopulated = await drawsA.waitFor((_rows, index) => index === 2);
+    assert.deepEqual(aPopulated[0]?.value, draw(participantA));
     assert.equal(aPopulated[0]?.version, populatedVersion);
 
-    const firstScoreVersion = (await store.read(scoreRef(tournamentA, matchB)))!.version;
-    await store.transact({
+    const updated = await store.transact({
       fence: store.fence,
-      guards: tournamentScoreGuards(tournamentA, version),
+      guards: groupDrawGuards(groupA, version),
       changes: [
         {
           op: "put",
-          target: scoreRef(tournamentA, matchB),
-          expected: firstScoreVersion,
-          value: score(2, 1),
+          target: drawRef(groupA),
+          expected: populatedVersion,
+          value: drawValue(null, [participantA], 0),
         },
       ],
     });
-    const aUpdated = await scoresA.waitFor((_rows, index) => index === 3);
-    assert.deepEqual(
-      aUpdated.map((row) => row.target.matchId),
-      [matchA, matchB],
-    );
-    assert.deepEqual(aUpdated[1]?.value, score(2, 1));
-    assert.equal(scoresB.values.length, 2);
-    assert.equal(recoveriesA.values.length, 2);
-    assert.ok(firstScoreVersion.length > 0);
+    const updatedVersion = commitToken(updated);
+    const aUpdated = await drawsA.waitFor((_rows, index) => index === 3);
+    assert.equal(aUpdated[0]?.version, updatedVersion);
+    assert.deepEqual(aUpdated[0]?.value, drawValue(null, [participantA], 0));
+    assert.equal(drawsB.values.length, 2);
+    assert.equal(drawsA.values.length, 4);
+    assert.ok(populatedVersion.length > 0);
   } finally {
-    scoresA.cleanup();
-    scoresB.cleanup();
-    recoveriesA.cleanup();
-    recoveriesB.cleanup();
+    drawsA.cleanup();
+    drawsB.cleanup();
   }
 });
 
@@ -669,70 +586,55 @@ test("does not requery scoped subscribers for unrelated revision updates", async
   try {
     const admin = await ctx.open({ kind: "unpaired" });
     const store = admin.store;
+    const setup = await store.transact({
+      fence: store.fence,
+      guards: [],
+      changes: [
+        ...groupInitChanges(groupA, participantA, "Ola"),
+        ...groupInitChanges(groupB, participantB, "Jan"),
+      ],
+    });
+    const version = commitToken(setup);
     const pupilEvents = collectSubscription<readonly StoredRecordFor<"profile">[]>(
       (listener, options) =>
         store.subscribe({ kind: "profile", groupId: groupA }, listener, options),
     );
-    const scoreEvents = collectSubscription<readonly StoredRecordFor<"score">[]>(
-      (listener, options) =>
-        store.subscribe({ kind: "score", tournamentId: tournamentA }, listener, options),
+    const drawEvents = collectSubscription<readonly StoredRecordFor<"draw">[]>(
+      (listener, options) => store.subscribe({ kind: "draw", groupId: groupB }, listener, options),
     );
     try {
-      await pupilEvents.waitFor((rows) => rows.length === 0);
-      await scoreEvents.waitFor((rows) => rows.length === 0);
+      await pupilEvents.waitFor((rows) => rows.length === 1);
+      await drawEvents.waitFor((rows) => rows.length === 1);
       spy.clear();
 
-      const firstScore = await store.transact({
+      const firstDraw = await store.transact({
         fence: store.fence,
-        guards: [],
+        guards: groupDrawGuards(groupB, version),
         changes: [
           {
             op: "put",
-            target: playRef(tournamentA),
-            expected: "absent",
-            value: playValue("open"),
-          },
-          {
-            op: "put",
-            target: scheduleRef(tournamentA),
-            expected: "absent",
-            value: scheduleValue([matchA, matchB]),
-          },
-          {
-            op: "put",
-            target: occupancyRef(tournamentA),
-            expected: "absent",
-            value: occupancyValue([0, 1]),
-          },
-          {
-            op: "put",
-            target: scoreRef(tournamentA, matchA),
-            expected: "absent",
-            value: score(0, 0),
-          },
-          {
-            op: "put",
-            target: scoreRef(tournamentA, matchB),
-            expected: "absent",
-            value: score(0, 0),
+            target: drawRef(groupB),
+            expected: version,
+            value: draw(participantB),
           },
         ],
       });
-      const firstVersion = commitToken(firstScore);
-      await scoreEvents.waitFor((rows, index) => index === 1 && rows.length === 2);
+      const firstVersion = commitToken(firstDraw);
+      const firstRows = await drawEvents.waitFor((rows, index) => index === 1 && rows.length === 1);
+      assert.equal(firstRows[0]?.version, firstVersion);
       await store.transact({
         fence: store.fence,
-        guards: tournamentScoreGuards(tournamentA, firstVersion),
+        guards: groupDrawGuards(groupB, version),
         changes: [
           {
             op: "put",
-            target: scoreRef(tournamentA, matchB),
+            target: drawRef(groupB),
             expected: firstVersion,
-            value: score(2, 1),
+            value: drawValue(null, [participantB], 0),
           },
         ],
       });
-      await scoreEvents.waitFor((rows, index) => index === 2 && rows.length === 2);
+      await drawEvents.waitFor((rows, index) => index === 2 && rows.length === 1);
       await drainEventLoop();
       assert.equal(
         spy.calls.filter((call) => call.store === "profiles").length,
@@ -741,7 +643,7 @@ test("does not requery scoped subscribers for unrelated revision updates", async
       );
     } finally {
       pupilEvents.cleanup();
-      scoreEvents.cleanup();
+      drawEvents.cleanup();
     }
   } finally {
     spy.restore();

@@ -196,6 +196,85 @@ public sealed class GameStorageTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task LiveGameAllowsIdentifiedTeamEditsAndScoreChangesAsync()
+    {
+        await EnsureWorkspaceAsync();
+        const string id = "live-identified";
+        var target = GameTarget(id);
+        var initial = Json(GameJson(id, "Cup", "live", TwoTeams,
+            $"[{Match(0, 1, started: true)}]"));
+        await _host.ApplyAsync(_workspace, MakeEdit(_workspace, Guid.NewGuid(),
+            [Put(target, "absent", initial)]));
+        const string editedTeams = """
+            [{"teamId":"t1","name":"Wilki","color":5,"members":[
+                {"id":"p3","name":"Nowa"}]},
+             {"teamId":"t2","name":"Sowy","color":1,"members":[{"id":"p2","name":"Ola 42e"}]}]
+            """;
+        var edited = Json(GameJson(id, "Cup", "live", editedTeams,
+            $"[{Match(0, 1, started: true, home: 2, away: 1)}]"));
+        await _host.ApplyAsync(_workspace, MakeEdit(_workspace, Guid.NewGuid(),
+            [Put(target, "v1", edited)]));
+        var read = await _host.ReadAsync(_workspace, new HashSet<Target> { target });
+        var stored = Assert.IsType<GameWire.Game>(read[target]);
+        Assert.Equal(["t1", "t2"], stored.Data.Teams.Select(team => team.TeamId));
+        Assert.Equal(["Wilki", "Sowy"], stored.Data.Teams.Select(team => team.Name));
+        Assert.Equal(new long?[] { 5, 1 }, stored.Data.Teams.Select(team => team.Color));
+        Assert.Equal([2L, 1L], stored.Data.Matches[0].Score);
+    }
+
+    [Theory]
+    [InlineData("idless")]
+    [InlineData("duplicate")]
+    public async Task LiveGameWithAmbiguousTeamIdsAllowsScoresButRejectsTeamChangesAsync(string name)
+    {
+        await EnsureWorkspaceAsync();
+        const string id = "live-legacy";
+        var target = GameTarget(id);
+        var teams = name == "idless"
+            ? """[{"name":"Lisy","members":[]},{"name":"Sowy","members":[]}]"""
+            : """[{"teamId":"same","name":"Lisy","members":[]},{"teamId":"same","name":"Sowy","members":[]}]""";
+        var initial = Json(GameJson(id, "Cup", "live", teams,
+            $"[{Match(0, 1, started: true)}]"));
+        await _host.ApplyAsync(_workspace, MakeEdit(_workspace, Guid.NewGuid(),
+            [Put(target, "absent", initial)]));
+        var scored = Json(GameJson(id, "Cup", "live", teams,
+            $"[{Match(0, 1, started: true, home: 3, away: 1)}]"));
+        await _host.ApplyAsync(_workspace, MakeEdit(_workspace, Guid.NewGuid(),
+            [Put(target, "v1", scored)]));
+        var read = await _host.ReadAsync(_workspace, new HashSet<Target> { target });
+        Assert.Equal([3L, 1L], Assert.IsType<GameWire.Game>(read[target]).Data.Matches[0].Score);
+
+        var renamed = name == "idless"
+            ? """[{"name":"Wilki","members":[]},{"name":"Sowy","members":[]}]"""
+            : """[{"teamId":"same","name":"Wilki","members":[]},{"teamId":"same","name":"Sowy","members":[]}]""";
+        var changed = Json(GameJson(id, "Cup", "live", renamed,
+            $"[{Match(0, 1, started: true, home: 3, away: 1)}]"));
+        await Assert.ThrowsAsync<InvalidEditException>(() =>
+            _host.ApplyAsync(_workspace, MakeEdit(_workspace, Guid.NewGuid(),
+                [Put(target, "v2", changed)])));
+    }
+
+    [Theory]
+    [InlineData("idless")]
+    [InlineData("duplicate")]
+    public async Task ReplacementPreservesAmbiguousTeamValuesAsync(string name)
+    {
+        await EnsureWorkspaceAsync();
+        const string id = "legacy-backup";
+        var target = GameTarget(id);
+        var teams = name == "idless"
+            ? """[{"name":"Lisy","members":[]},{"name":"Sowy","members":[]}]"""
+            : """[{"teamId":"same","name":"Lisy","members":[]},{"teamId":"same","name":"Sowy","members":[]}]""";
+        var value = Json(GameJson(id, "Cup", "live", teams,
+            $"[{Match(0, 1, started: true, home: 3, away: 1)}]"));
+        await _host.ApplyAsync(_workspace, MakeEdit(_workspace, Guid.NewGuid(),
+            [Put(target, "absent", value)], replacing: true));
+        var read = await _host.ReadAsync(_workspace, new HashSet<Target> { target });
+        var stored = Assert.IsType<GameWire.Game>(read[target]);
+        Assert.True(WireParser.JsonEquals(value, JsonSerializer.SerializeToElement(stored)));
+    }
+
+    [Fact]
     public async Task CompletedGameDataIsImmutableButNameAndArchiveCanChangeAsync()
     {
         await EnsureWorkspaceAsync();
@@ -224,6 +303,7 @@ public sealed class GameStorageTests : IAsyncDisposable
 
     [Theory]
     [InlineData("unknown-top")]
+    [InlineData("header-extra")]
     [InlineData("header-mismatch")]
     [InlineData("courts-zero")]
     [InlineData("conflicting-courts")]
@@ -239,6 +319,11 @@ public sealed class GameStorageTests : IAsyncDisposable
             "unknown-top" => """
                 {"header":{"id":"bad-game","name":"X"},"data":{"teams":[],"matches":[],"courts":1,
                  "duration":30,"minutes":4,"change":1,"score":true,"stage":"setup"},"extra":true}
+                """,
+            "header-extra" => """
+                {"header":{"id":"bad-game","name":"X","extra":true},"data":{"teams":[],
+                 "matches":[],"courts":1,"duration":30,"minutes":4,"change":1,"score":true,
+                 "stage":"setup"}}
                 """,
             "header-mismatch" => GameJson("other"),
             "courts-zero" => """

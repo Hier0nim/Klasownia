@@ -1,7 +1,19 @@
 import { updateAttendance } from "../features/losik/turns.ts";
 import { updateDivisionAttendance } from "../features/teams/division-model.ts";
-import type { DivisionRecord, DrawRecord, GroupSnapshot, TeamSnapshot } from "../storage/types.ts";
-import { sessionRoster } from "./participant-store.ts";
+import { requiredGuardsForChanges } from "../features/participants/index.ts";
+import type {
+  DivisionRecord,
+  DrawRecord,
+  GroupSnapshot,
+  RecordChange,
+  TeamSnapshot,
+} from "../storage/types.ts";
+import {
+  planAttendance,
+  prepareRosterDraft,
+  sessionRoster,
+  type ParticipantStore,
+} from "./participant-store.ts";
 import type { Division, Picker, Student } from "./workspace-schema.ts";
 
 function present(group: GroupSnapshot) {
@@ -40,7 +52,11 @@ export function decodeDraw(group: GroupSnapshot): Picker {
   return picker;
 }
 
-export function encodeDivision(division: Division, group?: GroupSnapshot): DivisionRecord {
+export function encodeDivision(
+  division: Division,
+  group?: GroupSnapshot,
+  profiles: Pick<ReadonlySet<string>, "has"> | undefined = group?.profiles,
+): DivisionRecord {
   const { mode, count, size } = division;
   if (!division.teams.length) return { status: "empty", mode, count, size };
   const previous = group?.division.value;
@@ -68,9 +84,70 @@ export function encodeDivision(division: Division, group?: GroupSnapshot): Divis
     size,
     value,
     teams,
-    pins: division.locked.filter((id) => assigned.has(id) && (!group || group.profiles.has(id))),
+    pins: division.locked.filter((id) => assigned.has(id) && (!profiles || profiles.has(id))),
     ...(captured?.length && { captured }),
   };
+}
+
+/** Save a tool roster edit together with the placement reconciliation in one transaction. */
+export async function saveRosterWithDivision(
+  db: Pick<ParticipantStore, "store" | "refresh">,
+  group: GroupSnapshot,
+  students: Student[],
+  division: Division,
+) {
+  const draft = prepareRosterDraft(db.store, group, students);
+  const absent = new Set(group.session.value.absentIds);
+  const next = structuredClone(division);
+  updateDivisionAttendance(next, [
+    ...draft.entries
+      .filter((entry) => !absent.has(entry.participantId))
+      .map(({ participantId, displayName, label }) => ({
+        id: participantId,
+        name: displayName,
+        label,
+      })),
+    ...sessionRoster(group).students.filter((person) => person.temporary),
+  ]);
+  const value = encodeDivision(next, group);
+  const unchanged = JSON.stringify(value) === JSON.stringify(group.division.value);
+  await draft.save(undefined, unchanged ? undefined : value);
+  return db.refresh(group.groupId);
+}
+
+/** Commit an editor proposal before changing the displayed teams, including any new guests. */
+export async function saveTeamEdits(
+  db: Pick<ParticipantStore, "store" | "refresh">,
+  group: GroupSnapshot,
+  division: Division,
+  added: readonly Student[],
+) {
+  const attendance = added.length
+    ? (
+        await planAttendance(
+          db.store,
+          group,
+          new Set(present(group).map((person) => person.id)),
+          added,
+        )
+      ).changes
+    : [];
+  const profiles = new Set([...group.profiles.keys(), ...added.map((person) => person.id)]);
+  const changes: RecordChange[] = [
+    ...attendance.filter((change) => change.target.kind !== "division"),
+    {
+      op: "put",
+      target: { kind: "division", groupId: group.groupId },
+      expected: group.division.version,
+      value: encodeDivision(division, group, profiles),
+    },
+  ];
+  await db.store.transact({
+    fence: group.fence,
+    guards: requiredGuardsForChanges(group, changes, true),
+    changes,
+  });
+  return db.refresh(group.groupId);
 }
 
 function restoreDivision(row: DivisionRecord, people: Student[]): Division {

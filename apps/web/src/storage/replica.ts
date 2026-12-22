@@ -1,11 +1,12 @@
 import { liveQuery } from "dexie";
-import { reviewBackup } from "../classroom/backup.ts";
+import { reviewBackup, reviewRelatedRecords, type PortableRow } from "../classroom/backup.ts";
 import {
   assertDenseList,
-  cloneJsonValue,
   draftGroup,
   expectClosedKeys,
   expectObject,
+  isRemovableRef,
+  parseGameValue,
   parseRecordValueForTarget,
   refKey,
   validateRecordRef,
@@ -14,25 +15,26 @@ import {
 import { GenerationMismatchError, ValidationError } from "./errors.ts";
 import type { DirtyScopeRow, ReplicaRow, StorageDatabase } from "./schema.ts";
 import { getStoreBackend } from "./store.ts";
-import { makeRow, primaryKeyOf, recordKinds, storedFromRow, targetTable } from "./targets.ts";
-import type {
-  GameRecord,
-  JsonValue,
-  RecordGuard,
-  RecordRef,
-  StoreAdmin,
-  StoredPending,
-  StoredRecord,
-} from "./types.ts";
-import { validateGeneration } from "./validation.ts";
+import {
+  findRows,
+  makeRow,
+  primaryKeyOf,
+  recordKinds,
+  storedFromRow,
+  targetTable,
+} from "./targets.ts";
+import { GROUP_RECORD_KINDS, TOOL_OWNERS } from "./types.ts";
+import type { RecordRef, ScopedRef, StoreAdmin, StoredPending, StoredRecord } from "./types.ts";
+import { parsePlan, validateGeneration } from "./validation.ts";
 
 export const REPLICA_ROW_ID = "replica";
 
+/** Only the envelope has been checked at the transport boundary. */
 export interface ReplicaSnapshot {
   readonly generation: string;
   readonly cursor: number;
-  readonly records: readonly StoredRecord[];
-  readonly deleted: readonly RecordGuard[];
+  readonly records: readonly unknown[];
+  readonly deleted: readonly unknown[];
 }
 
 export interface ReplicaState {
@@ -40,30 +42,6 @@ export interface ReplicaState {
   readonly generation: string;
   readonly cursor: number;
   readonly installed: boolean;
-}
-
-interface ParsedRecord {
-  readonly kind: StoredRecord["kind"];
-  readonly target: RecordRef;
-  readonly value: unknown;
-  readonly version: string;
-}
-
-interface ParsedDeleted {
-  readonly target: RecordRef;
-  readonly expected: string;
-}
-
-interface ParsedSnapshot {
-  readonly generation: string;
-  readonly cursor: number;
-  readonly records: readonly ParsedRecord[];
-  readonly deleted: readonly ParsedDeleted[];
-}
-
-interface PendingDetails {
-  readonly expected: ReadonlySet<string>;
-  readonly targets: readonly RecordRef[];
 }
 
 export type PullApplyResult = "applied" | "pending" | "stale";
@@ -85,13 +63,13 @@ function expectArray(value: unknown, label: string): readonly unknown[] {
   return value;
 }
 
-function parseSnapshot(input: unknown): ParsedSnapshot {
+function parseSnapshot(input: unknown) {
   const object = expectObject(input, "snapshot");
   expectClosedKeys(object, ["generation", "cursor", "records", "deleted"], "snapshot");
   const generation = validateGeneration(object["generation"]);
   const cursor = counter(object["cursor"], "snapshot.cursor");
   const seen = new Set<string>();
-  const records: ParsedRecord[] = [];
+  const records: StoredRecord[] = [];
   for (const [index, item] of expectArray(object["records"], "snapshot.records").entries()) {
     const label = `snapshot.records[${index}]`;
     const record = expectObject(item, label);
@@ -105,14 +83,15 @@ function parseSnapshot(input: unknown): ParsedSnapshot {
     const key = refKey(target);
     if (seen.has(key)) invalid(`Duplicate target ${key}.`);
     seen.add(key);
-    records.push({ kind: target.kind, target, value, version });
+    records.push({ kind: target.kind, target, value, version } as StoredRecord);
   }
-  const deleted: ParsedDeleted[] = [];
+  const deleted: { target: RecordRef; expected: string }[] = [];
   for (const [index, item] of expectArray(object["deleted"], "snapshot.deleted").entries()) {
     const label = `snapshot.deleted[${index}]`;
     const guard = expectObject(item, label);
     expectClosedKeys(guard, ["target", "expected"], label);
     const target = validateRecordRef(guard["target"], `${label}.target`);
+    if (!isRemovableRef(target)) invalid(`${label} cannot remove ${target.kind}.`);
     const expected = validateUuidField(guard["expected"], `${label}.expected`);
     const key = refKey(target);
     if (seen.has(key)) invalid(`Duplicate or conflicting target ${key}.`);
@@ -122,12 +101,12 @@ function parseSnapshot(input: unknown): ParsedSnapshot {
   return { generation, cursor, records, deleted };
 }
 
-function validateCompleteRecords(records: readonly ParsedRecord[]): void {
+function validateCompleteRecords(records: readonly StoredRecord[]): void {
   // Local backups can contain earlier drafts that a teacher must be able to archive.
   const groups = new Set<string>();
   for (const record of records) {
     if (record.kind !== "game") continue;
-    const group = draftGroup(record.value as GameRecord);
+    const group = draftGroup(record.value);
     if (!group) continue;
     if (groups.has(group)) invalid("Duplicate group draft.");
     groups.add(group);
@@ -139,15 +118,44 @@ function validateCompleteRecords(records: readonly ParsedRecord[]): void {
   });
 }
 
-async function validateLiveState(db: StorageDatabase): Promise<void> {
-  const records: ParsedRecord[] = [];
-  for (const kind of recordKinds) {
-    for (const row of await targetTable(db, kind).toArray()) {
-      const { target, value, version } = storedFromRow(kind, row);
-      records.push({ kind, target, value, version });
+/** Check the final graph after all puts and removals, including both ends of a quick-list move. */
+async function validateRelated(
+  db: StorageDatabase,
+  groups: Set<string>,
+  tournaments: Set<string>,
+  drafts: Set<string>,
+) {
+  for (const id of drafts) {
+    const rows = await db.games
+      .where("[value.data.stage+value.roster.classId]")
+      .equals(["setup", id])
+      .toArray();
+    if (rows.filter((row) => !row.value.archived).length > 1) invalid("Duplicate group draft.");
+  }
+  if (!groups.size && !tournaments.size) return;
+  const records: PortableRow[] = [];
+  async function include(scope: ScopedRef) {
+    for (const row of await findRows(db, scope)) {
+      const { target, value } = storedFromRow(scope.kind, row);
+      records.push({ target, value });
     }
   }
-  validateCompleteRecords(records);
+  if (groups.size) {
+    for (const tool of TOOL_OWNERS) {
+      const slot = await db.quicks.get(tool);
+      if (slot?.value.groupId && groups.has(slot.value.groupId))
+        records.push({ target: { kind: "quick", tool }, value: slot.value });
+    }
+    for (const groupId of groups) {
+      for (const kind of GROUP_RECORD_KINDS) await include({ kind, groupId });
+      await include({ kind: "profile", groupId });
+    }
+  }
+  for (const tournamentId of tournaments) {
+    for (const kind of ["play", "schedule", "occupancy", "score"] as const)
+      await include({ kind, tournamentId });
+  }
+  reviewRelatedRecords(records);
 }
 
 function requireEnrolled(admin: StoreAdmin) {
@@ -155,20 +163,8 @@ function requireEnrolled(admin: StoreAdmin) {
   if (backend.workspaceId === undefined) {
     throw new ValidationError("Sync requires an enrolled workspace profile.");
   }
-  return {
-    db: backend.db,
-    generation: backend.generation,
-    workspaceId: backend.workspaceId,
-    assertOpen: () => backend.assertOpen(),
-  };
-}
-
-async function requireMetaGeneration(db: StorageDatabase, generation: string): Promise<void> {
-  const row = await db.meta.get("generation");
-  if (!row || row.id !== "generation" || row.generation !== generation) {
-    throw new GenerationMismatchError();
-  }
-  validateGeneration(row.generation);
+  backend.assertOpen();
+  return { ...backend, workspaceId: backend.workspaceId };
 }
 
 async function readRevision(db: StorageDatabase): Promise<number> {
@@ -218,38 +214,41 @@ async function ensureReplicaRow(db: StorageDatabase, workspaceId: string): Promi
   return created;
 }
 
-function parsePendingDetails(row: StoredPending): PendingDetails {
-  const expected = new Set<string>();
-  const targets: RecordRef[] = [];
+/** Never remove a damaged batch: without its targets a pull could overwrite unsent edits. */
+export function parsePending(row: StoredPending, workspaceId: string, generation: string) {
+  let decoded: unknown;
   try {
-    const decoded: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(row.bytes),
-    );
-    if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) {
-      return { expected, targets };
-    }
-    const object = decoded as Record<string, unknown>;
-    for (const field of ["guards", "changes"]) {
-      const items = object[field];
-      if (!Array.isArray(items)) continue;
-      for (const item of items) {
-        if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
-        const entry = item as Record<string, unknown>;
-        const token = entry["expected"];
-        if (typeof token === "string" && token !== "absent") expected.add(token);
-        if (field === "changes" && entry["target"] !== undefined) {
-          try {
-            targets.push(validateRecordRef(entry["target"], "pending target"));
-          } catch {
-            // A malformed pending target still quarantines with the batch.
-          }
-        }
-      }
-    }
+    decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(row.bytes));
   } catch {
-    // Corrupt bytes can still be quarantined using the batch identity alone.
+    invalid("Unreadable pending request.");
   }
-  return { expected, targets };
+  const object = expectObject(decoded, "pending request");
+  expectClosedKeys(
+    object,
+    ["workspaceId", "generation", "batchId", "guards", "changes", "gameBases"],
+    "pending request",
+  );
+  const batchId = validateUuidField(object.batchId, "batchId");
+  if (object.workspaceId !== workspaceId || batchId !== row.batchId)
+    invalid("Wrong pending request identity.");
+  if (validateGeneration(object.generation) !== generation) throw new GenerationMismatchError();
+  const { guards, changes } = parsePlan(object);
+  const updates = new Set<string>();
+  for (const change of changes) {
+    if (change.op === "put" && change.target.kind === "game" && change.expected !== "absent")
+      updates.add(change.target.gameId);
+  }
+  if (object.gameBases !== undefined) {
+    for (const entry of expectArray(object.gameBases, "gameBases")) {
+      const base = expectObject(entry, "game base");
+      expectClosedKeys(base, ["gameId", "value"], "game base");
+      if (typeof base.gameId !== "string" || !updates.delete(base.gameId))
+        invalid("Unmatched or duplicate game base.");
+      parseGameValue(base.value, "game base", base.gameId);
+    }
+  }
+  if (updates.size) invalid("Missing game base.");
+  return { workspaceId, generation, batchId, guards, changes };
 }
 
 function scopeKeyForTarget(target: RecordRef): string {
@@ -310,47 +309,11 @@ async function markDirtyScopes(
   }
 }
 
-function encodePendingRecovery(row: StoredPending, reason: string): JsonValue {
-  let payload: JsonValue;
-  try {
-    const decoded: unknown = JSON.parse(new TextDecoder().decode(row.bytes));
-    payload = cloneJsonValue(decoded, "Quarantined pending payload");
-  } catch {
-    payload = { bytes: Array.from(row.bytes) };
-  }
-  return { kind: "pending-batch", batchId: row.batchId, reason, payload };
-}
-
-async function quarantineRows(
-  db: StorageDatabase,
-  workspaceId: string,
-  rows: readonly StoredPending[],
-  reason: string,
-): Promise<void> {
-  for (const row of rows) {
-    let key = row.batchId;
-    if (await db.recoveries.get(key)) {
-      do {
-        key = validateUuidField(crypto.randomUUID(), "recovery key");
-      } while (await db.recoveries.get(key));
-    }
-    await db.recoveries.put({
-      key,
-      owner: workspaceId,
-      value: encodePendingRecovery(row, reason),
-      version: key,
-    });
-    await db.pending.delete(row.batchId);
-  }
-}
-
 /** Create durable replica metadata when a fresh or legacy enrolled database opens. */
 export async function ensureReplicaState(admin: StoreAdmin): Promise<ReplicaState> {
-  const { db, generation, workspaceId, assertOpen } = requireEnrolled(admin);
-  assertOpen();
+  const { db, generation, workspaceId, assertLifetime } = requireEnrolled(admin);
   return db.transaction("rw", [db.meta, db.replica], async () => {
-    assertOpen();
-    await requireMetaGeneration(db, generation);
+    await assertLifetime();
     const row = await ensureReplicaRow(db, workspaceId);
     return {
       workspaceId,
@@ -363,42 +326,50 @@ export async function ensureReplicaState(admin: StoreAdmin): Promise<ReplicaStat
 
 /** Return the workspace binding synchronously for cross-tab lock names. */
 export function replicaWorkspaceId(admin: StoreAdmin): string {
-  const backend = getStoreBackend(admin);
-  if (backend.workspaceId === undefined) {
-    throw new ValidationError("Sync requires an enrolled workspace profile.");
-  }
-  backend.assertOpen();
-  return backend.workspaceId;
+  return requireEnrolled(admin).workspaceId;
 }
 
 export async function readReplicaState(admin: StoreAdmin): Promise<ReplicaState> {
   return ensureReplicaState(admin);
 }
 
+/** A missing or invalid revision can hide a row from the index. It still blocks erasure. */
+export async function hasPending(admin: StoreAdmin): Promise<boolean> {
+  const { db, assertLifetime } = requireEnrolled(admin);
+  return db.transaction("r", [db.meta, db.pending], async () => {
+    await assertLifetime();
+    return (await db.pending.count()) > 0;
+  });
+}
+
 /** Read the local revision and queue head together so another tab cannot acknowledge between reads. */
 export async function readDeliveryHead(admin: StoreAdmin) {
-  const { db, generation, workspaceId, assertOpen } = requireEnrolled(admin);
+  const { db, generation, workspaceId, assertLifetime } = requireEnrolled(admin);
   return db.transaction("r", [db.meta, db.replica, db.pending], async () => {
-    assertOpen();
-    await requireMetaGeneration(db, generation);
+    await assertLifetime();
     const row = await readReplicaRow(db, workspaceId);
+    const revision = await readRevision(db);
+    const count = await db.pending.count();
+    const ordered = db.pending.where("revision").between(1, revision, true, true);
+    if (count && (!revision || (await ordered.count()) !== count))
+      invalid("Invalid pending revision.");
+    const head = count ? await ordered.first() : undefined;
+    if (count && !Number.isSafeInteger(head?.revision)) invalid("Invalid pending revision.");
     return {
       workspaceId,
       generation,
       cursor: row?.cursor ?? 0,
       installed: row?.installed ?? false,
-      revision: await readRevision(db),
-      head: await db.pending.orderBy("revision").first(),
+      revision,
+      head,
     };
   });
 }
 
 export async function hasDirtyReplicaScopes(admin: StoreAdmin): Promise<boolean> {
-  const { db, generation, assertOpen } = requireEnrolled(admin);
-  assertOpen();
+  const { db, assertLifetime } = requireEnrolled(admin);
   return db.transaction("r", [db.meta, db.dirtyScopes], async () => {
-    assertOpen();
-    await requireMetaGeneration(db, generation);
+    await assertLifetime();
     return (await db.dirtyScopes.count()) > 0;
   });
 }
@@ -415,11 +386,9 @@ export async function installReplicaSnapshot(
     expectedRevisionInput === undefined
       ? undefined
       : counter(expectedRevisionInput, "expectedRevision");
-  const { db, generation, workspaceId, assertOpen } = requireEnrolled(admin);
-  assertOpen();
+  const { db, generation, workspaceId, assertLifetime } = requireEnrolled(admin);
   await db.transaction("rw", db.tables, async () => {
-    assertOpen();
-    await requireMetaGeneration(db, generation);
+    await assertLifetime();
     const revision = await readRevision(db);
     if (expectedRevision !== undefined && revision !== expectedRevision) {
       throw new ValidationError(
@@ -436,29 +405,13 @@ export async function installReplicaSnapshot(
       throw new ValidationError("Workspace revision cannot advance past Number.MAX_SAFE_INTEGER.");
     }
     const nextRevision = revision + 1;
-    // A reviewed replacement resolves rejected writes. Keep independent editor drafts.
-    const recoveries = await db.recoveries.where("owner").equals(workspaceId).toArray();
-    for (const { key, value } of recoveries) {
-      if (value && typeof value === "object" && "kind" in value && value.kind === "pending-batch")
-        await db.recoveries.delete(key);
-    }
-    if (expectedRevision !== undefined) {
-      await db.pending.clear();
-    } else {
-      const pendingRows = await db.pending.orderBy("revision").toArray();
-      await quarantineRows(
-        db,
-        workspaceId,
-        pendingRows.map((row) => ({
-          batchId: row.batchId,
-          bytes: new Uint8Array(row.bytes),
-          revision: row.revision,
-        })),
-        "replacement",
-      );
-    }
+    if (
+      expectedRevision === undefined &&
+      ((await db.pending.count()) || (await db.dirtyScopes.count()))
+    )
+      invalid("Replacing unsent edits requires a reviewed revision.");
+    await db.pending.clear();
     await db.dirtyScopes.clear();
-    await db.shadows.clear();
     for (const kind of recordKinds) {
       await targetTable(db, kind).clear();
     }
@@ -490,11 +443,9 @@ export async function acknowledgeReplicaPending(
   batchIdInput: string,
 ): Promise<boolean> {
   const batchId = validateUuidField(batchIdInput, "batchId");
-  const { db, generation, assertOpen } = requireEnrolled(admin);
-  assertOpen();
+  const { db, assertLifetime } = requireEnrolled(admin);
   return db.transaction("rw", [db.meta, db.pending], async () => {
-    assertOpen();
-    await requireMetaGeneration(db, generation);
+    await assertLifetime();
     if (!(await db.pending.get(batchId))) return false;
     await db.pending.delete(batchId);
     return true;
@@ -508,44 +459,31 @@ export async function quarantineReplicaPending(
   reason: string,
 ): Promise<readonly string[]> {
   const batchId = validateUuidField(batchIdInput, "batchId");
-  const { db, generation, workspaceId, assertOpen } = requireEnrolled(admin);
-  assertOpen();
+  const { db, generation, workspaceId, assertLifetime } = requireEnrolled(admin);
   return db.transaction(
     "rw",
-    [db.meta, db.pending, db.recoveries, db.dirtyScopes, db.scopes, db.quicks, db.games],
+    [db.meta, db.pending, db.dirtyScopes, db.scopes, db.quicks, db.games],
     async () => {
-      assertOpen();
-      await requireMetaGeneration(db, generation);
+      await assertLifetime();
       const rows = await db.pending.orderBy("revision").toArray();
+      if (rows.length !== (await db.pending.count())) invalid("Invalid pending revision.");
       if (!rows.some((row) => row.batchId === batchId)) return [];
-      const details = new Map<string, PendingDetails>();
-      for (const row of rows) details.set(row.batchId, parsePendingDetails(row));
-      const selected = new Set<string>([batchId]);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const row of rows) {
-          if (selected.has(row.batchId)) continue;
-          const expected = details.get(row.batchId)?.expected;
-          if (expected && [...expected].some((token) => selected.has(token))) {
-            selected.add(row.batchId);
-            grew = true;
-          }
-        }
-      }
-      const selectedRows = rows.filter((row) => selected.has(row.batchId));
+      const selected = new Set<string>();
       const targets: RecordRef[] = [];
-      for (const row of selectedRows) {
-        targets.push(...(details.get(row.batchId)?.targets ?? []));
+      // Versions can only refer to earlier commits in revision order.
+      for (const row of rows) {
+        const { guards, changes } = parsePending(row, workspaceId, generation);
+        if (
+          row.batchId !== batchId &&
+          ![...guards, ...changes].some((item) => selected.has(item.expected))
+        )
+          continue;
+        selected.add(row.batchId);
+        for (const change of changes) targets.push(change.target);
       }
       await markDirtyScopes(db, await collectDirtyScopes(db, targets), reason);
-      const pending = selectedRows.map((row) => ({
-        batchId: row.batchId,
-        bytes: new Uint8Array(row.bytes),
-        revision: row.revision,
-      }));
-      await quarantineRows(db, workspaceId, pending, reason);
-      return pending.map((row) => row.batchId);
+      await db.pending.bulkDelete([...selected]);
+      return [...selected];
     },
   );
 }
@@ -564,11 +502,9 @@ export async function applyReplicaPull(
     baseRevision === undefined ? undefined : counter(baseRevision, "base revision");
   const snapshot = parseSnapshot(input);
   if (snapshot.generation !== expectedGeneration) throw new GenerationMismatchError();
-  const { db, generation, workspaceId, assertOpen } = requireEnrolled(admin);
-  assertOpen();
+  const { db, generation, workspaceId, assertLifetime } = requireEnrolled(admin);
   return db.transaction("rw", db.tables, async () => {
-    assertOpen();
-    await requireMetaGeneration(db, generation);
+    await assertLifetime();
     const replica = await readReplicaRow(db, workspaceId);
     if (!replica || !replica.installed) {
       throw new ValidationError("Replica snapshot is not installed.");
@@ -589,25 +525,30 @@ export async function applyReplicaPull(
       throw new ValidationError("Workspace revision cannot advance past Number.MAX_SAFE_INTEGER.");
     }
     const nextRevision = revision + 1;
-    const dirty = new Set((await db.dirtyScopes.toArray()).map((row) => row.scope));
+    if (!hasChanges && snapshot.cursor === expectedCursor) return "applied";
+    const dirty = new Set(
+      (await db.dirtyScopes.count())
+        ? (await db.dirtyScopes.toArray()).map((row) => row.scope)
+        : [],
+    );
     const expandedDirty = new Set<string>();
     const incomingDrafts = new Map<string, string>();
     for (const record of snapshot.records) {
-      if (record.target.kind === "game") {
-        const group = draftGroup(record.value as GameRecord);
+      if (record.kind === "game") {
+        const group = draftGroup(record.value);
         if (group) incomingDrafts.set(`draft:${group}`, record.target.gameId);
-      } else if (record.target.kind === "quick") {
-        const value = record.value as { groupId?: unknown };
-        if (dirty.has(`quick:${record.target.tool}`) && typeof value.groupId === "string") {
+      } else if (record.kind === "quick") {
+        const value = record.value;
+        if (dirty.has(`quick:${record.target.tool}`) && value.groupId) {
           const scope = `group:${value.groupId}`;
           if (!dirty.has(scope)) {
             dirty.add(scope);
             expandedDirty.add(scope);
           }
         }
-      } else if (record.target.kind === "scope") {
-        const value = record.value as { scope?: unknown; tool?: unknown };
-        if (value.scope === "quick" && typeof value.tool === "string") {
+      } else if (record.kind === "scope") {
+        const value = record.value;
+        if (value.scope === "quick") {
           const scope = `group:${record.target.groupId}`;
           if (dirty.has(`quick:${value.tool}`) && !dirty.has(scope)) {
             dirty.add(scope);
@@ -616,7 +557,7 @@ export async function applyReplicaPull(
         }
       }
     }
-    // A shadowed move keeps the old local slot occupied. Follow moves in either
+    // A conflicting move keeps the old local slot occupied. Follow moves in either
     // record order; Set iteration visits newly added slots and stops at cycles.
     for (const slot of dirty) {
       const gameId = incomingDrafts.get(slot);
@@ -631,35 +572,28 @@ export async function applyReplicaPull(
     for (const scope of expandedDirty) {
       await db.dirtyScopes.put({ scope, reason: "related conflict" });
     }
-    let visibleChanged = false;
+    const groups = new Set<string>();
+    const tournaments = new Set<string>();
+    const drafts = new Set<string>();
     for (const record of snapshot.records) {
-      const key = refKey(record.target);
-      if (dirty.has(scopeKeyForTarget(record.target))) {
-        await db.shadows.put({
-          key,
-          target: record.target,
-          status: "present",
-          value: structuredClone(record.value),
-          version: record.version,
-        });
-        continue;
+      if (dirty.has(scopeKeyForTarget(record.target))) continue;
+      if ("groupId" in record.target) groups.add(record.target.groupId);
+      if ("tournamentId" in record.target) tournaments.add(record.target.tournamentId);
+      if (record.kind === "game") {
+        const group = draftGroup(record.value);
+        if (group) drafts.add(group);
+      } else if (record.kind === "quick") {
+        const previous = await db.quicks.get(record.target.tool);
+        if (previous?.value.groupId) groups.add(previous.value.groupId);
+        if (record.value.groupId) groups.add(record.value.groupId);
       }
-      visibleChanged = true;
       await targetTable(db, record.kind).put(makeRow(record.target, record.value, record.version));
-      await db.tombstones.delete(key);
+      await db.tombstones.delete(refKey(record.target));
     }
     for (const deleted of snapshot.deleted) {
+      if (dirty.has(scopeKeyForTarget(deleted.target))) continue;
+      if ("groupId" in deleted.target) groups.add(deleted.target.groupId);
       const key = refKey(deleted.target);
-      if (dirty.has(scopeKeyForTarget(deleted.target))) {
-        await db.shadows.put({
-          key,
-          target: deleted.target,
-          status: "deleted",
-          version: deleted.expected,
-        });
-        continue;
-      }
-      visibleChanged = true;
       await targetTable(db, deleted.target.kind).delete(primaryKeyOf(deleted.target));
       await db.tombstones.put({
         key,
@@ -667,10 +601,8 @@ export async function applyReplicaPull(
         revision: nextRevision,
       });
     }
-    if (visibleChanged) await validateLiveState(db);
-    if (hasChanges || snapshot.cursor !== replica.cursor) {
-      await db.meta.put({ id: "workspace", revision: nextRevision });
-    }
+    await validateRelated(db, groups, tournaments, drafts);
+    await db.meta.put({ id: "workspace", revision: nextRevision });
     if (snapshot.cursor !== replica.cursor) {
       await db.replica.put({
         id: REPLICA_ROW_ID,
@@ -690,10 +622,14 @@ export function watchReplicaPending(admin: StoreAdmin, listener: () => void): ()
   let active = true;
   let initialized = false;
   let last = "";
-  const subscription = liveQuery(async () => {
-    const head = await backend.db.pending.orderBy("revision").first();
-    return `${head?.batchId ?? ""}:${await backend.db.pending.count()}:${await backend.db.dirtyScopes.count()}`;
-  }).subscribe({
+  const { db } = backend;
+  const subscription = liveQuery(() =>
+    db.transaction("r", [db.meta, db.pending, db.dirtyScopes], async () => {
+      await backend.assertLifetime();
+      const head = await db.pending.orderBy("revision").first();
+      return `${head?.batchId ?? ""}:${await db.pending.count()}:${await db.dirtyScopes.count()}`;
+    }),
+  ).subscribe({
     next: (value) => {
       if (!active) return;
       if (!initialized) {

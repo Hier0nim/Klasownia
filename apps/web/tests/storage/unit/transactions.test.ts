@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cloneJsonValue, parseRecordValue } from "../../../src/classroom/records.ts";
+import { parseRecordValue } from "../../../src/classroom/records.ts";
 import { ValidationError } from "../../../src/storage/errors.ts";
 import { prepareTransaction } from "../../../src/storage/validation.ts";
 import {
-  profileRef,
-  groupDrawGuards,
   drawRef,
-  scopeRef,
+  groupDrawGuards,
   orderRef,
+  profileRef,
+  scopeRef,
   scoreRef,
-  tournamentScoreGuards,
   uuid,
 } from "../../support/records.ts";
 
@@ -94,21 +93,6 @@ test("a guard cannot also be a write target", () => {
 
 const tournament = uuid(10);
 const score = scoreRef(tournament, uuid(11));
-const guards = tournamentScoreGuards(tournament, version);
-const changes = [{ op: "put", target: score, expected: version, value: { home: 2, away: 1 } }];
-for (const parent of ["play", "occupancy", "schedule"]) {
-  test(`a score needs its own tournament's ${parent} guard`, () => {
-    const wrongOwner = guards.map((g) =>
-      g.target.kind === parent ? { ...g, target: { ...g.target, tournamentId: uuid(12) } } : g,
-    );
-    assert.throws(
-      () => prepareTransaction({ fence, guards: wrongOwner, changes }),
-      /Missing mandatory read/,
-    );
-    assert.doesNotThrow(() => prepareTransaction({ fence, guards, changes }));
-  });
-}
-
 for (const kind of ["score", "play", "schedule", "occupancy"] as const) {
   test(`cannot delete a tournament ${kind} independently`, () => {
     const target = kind === "score" ? score : { kind, tournamentId: tournament };
@@ -136,6 +120,3 @@ for (const [kind, value] of [
     assert.throws(() => parseRecordValue(kind, value, kind), ValidationError);
   });
 }
-test("recovery data rejects nested sparse arrays", () => {
-  assert.throws(() => cloneJsonValue({ names: hole }, "draft"), ValidationError);
-});

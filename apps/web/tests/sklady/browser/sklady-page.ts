@@ -2,6 +2,7 @@
 import { expect, type Page } from "@playwright/test";
 import { ToolMenu } from "../../support/browser/tool-menu.ts";
 import { LessonLibrary } from "../../activities/browser/lesson-library.ts";
+import { AttendanceDialog } from "../../participants/browser/attendance-dialog.ts";
 import { RosterChooser, RosterDialog } from "../../participants/browser/roster-dialog.ts";
 
 export class SkladyPage {
@@ -149,8 +150,24 @@ export class SkladyPage {
     await this.teamCount.getByTestId("step-decrease").press("Enter");
   }
 
-  private async redraw(action: "dialog-cancel" | "dialog-submit") {
-    await this.drawByKeyboard();
+  async submitQuantityImmediately(count: number, newer?: number) {
+    // Submit in the same event turn, before the quantity write can complete.
+    await this.teamCount.getByTestId("division-quantity").evaluate(
+      (field: HTMLInputElement, { count, newer }) => {
+        function edit(n: number) {
+          field.value = String(n);
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        edit(count);
+        field.form!.requestSubmit();
+        if (newer !== undefined) edit(newer);
+      },
+      { count, newer },
+    );
+    if (newer === undefined) await this.answerRedraw("dialog-submit");
+  }
+
+  private async answerRedraw(action: "dialog-cancel" | "dialog-submit") {
     const dialog = this.page.getByTestId("workspace-dialog");
     await expect(dialog.getByTestId("division-pin-warning")).toBeVisible();
     await dialog.getByTestId(action).click();
@@ -162,12 +179,14 @@ export class SkladyPage {
   }
 
   async cancelRedraw() {
-    await this.redraw("dialog-cancel");
+    await this.drawByKeyboard();
+    await this.answerRedraw("dialog-cancel");
     await this.expectDrawFocused();
   }
 
   async confirmRedraw() {
-    await this.redraw("dialog-submit");
+    await this.drawByKeyboard();
+    await this.answerRedraw("dialog-submit");
     await expect(this.page.getByTestId("activity-feedback")).not.toBeEmpty();
   }
 
@@ -183,6 +202,17 @@ export class SkladyPage {
 
   async draw() {
     await this.page.getByTestId("teams-draw").click();
+  }
+
+  async drawAndOpenAttendanceImmediately() {
+    // Click before IndexedDB can finish the draw, even on a fast machine.
+    await this.page.getByTestId("attendance-open").evaluate((button) => {
+      document.addEventListener("submit", () => (button as HTMLButtonElement).click(), {
+        once: true,
+      });
+    });
+    await this.draw();
+    return new AttendanceDialog(this.page.getByTestId("workspace-dialog"));
   }
 
   async expectNoDraw() {

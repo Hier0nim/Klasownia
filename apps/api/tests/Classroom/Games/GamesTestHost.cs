@@ -83,10 +83,10 @@ internal sealed class GamesTestHost : IAsyncDisposable
     }
 
     internal static Edit MakeEdit(Guid workspaceId, Guid batchId, IEnumerable<Mutation> mutations,
-        IReadOnlySet<Target>? guarded = null)
+        IReadOnlySet<Target>? guarded = null, bool replacing = false)
     {
         var changes = mutations.ToDictionary(mutation => mutation.Target);
-        return new Edit(workspaceId, batchId, Replacing: false,
+        return new Edit(workspaceId, batchId, replacing,
             guarded ?? changes.Keys.ToHashSet(), changes);
     }
 

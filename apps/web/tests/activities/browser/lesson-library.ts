@@ -2,6 +2,7 @@
 import { expect, type Locator } from "@playwright/test";
 import { expectSingleResult } from "../../gramy/browser/game-court.ts";
 import { GamePlan } from "../../gramy/browser/game-plan.ts";
+import { expectSaveError } from "../../support/browser/confirmation-dialog.ts";
 
 /** Keyboard actions in the lesson switcher's list, archive and delete confirmation. */
 export class LessonLibrary {
@@ -38,9 +39,7 @@ export class LessonLibrary {
   }
 
   async expectCreationFailed() {
-    const message = this.root.getByTestId("form-message");
-    await expect(message).toBeVisible();
-    await expect(message).not.toBeEmpty();
+    await this.expectFormError();
     await expect(this.root.getByTestId("lesson-create")).toBeFocused();
   }
 
@@ -84,6 +83,27 @@ export class LessonLibrary {
 
   async openOptions(name: string) {
     await this.row(name).getByTestId("options-trigger").press("Enter");
+  }
+
+  async draftRename(current: string, next: string) {
+    await this.openOptions(current);
+    await this.expectRenameFocused(current);
+    await this.startFocusedRename();
+    await this.expectNameFocused();
+    await this.input.fill(next);
+  }
+
+  async submitRename() {
+    await this.root.getByTestId("dialog-submit").click();
+  }
+
+  async expectRenameDraft(name: string) {
+    await expect(this.input).toBeVisible();
+    await expect(this.input).toHaveValue(name);
+  }
+
+  expectFormError() {
+    return expectSaveError(this.root);
   }
 
   async expectRenameFocused(name: string) {
@@ -173,9 +193,18 @@ export class LessonLibrary {
     await expect(this.row(name).getByTestId("lesson-open")).toBeFocused();
   }
 
-  async requestArchivedDeletion(name: string) {
+  private async inspectArchived(name: string) {
     await this.root.getByTestId("lesson-tab-archive").press("Enter");
     await this.row(name).getByTestId("lesson-open").press("Enter");
+  }
+
+  async restoreArchived(name: string) {
+    await this.inspectArchived(name);
+    await this.root.getByTestId("lesson-restore").click();
+  }
+
+  async requestArchivedDeletion(name: string) {
+    await this.inspectArchived(name);
     await this.root.getByTestId("lesson-delete").press("Enter");
   }
 

@@ -4,6 +4,7 @@ import type { ConfirmAction, OpenDialog } from "../../ui/controls.tsx";
 import { Field } from "../../ui/patterns.tsx";
 import { toggleClock } from "../cyk/clock.ts";
 import { makeSchedule } from "./schedule.ts";
+import { ensureTeamIds } from "./draft.ts";
 import {
   availableMatches,
   canPlayOn,
@@ -68,6 +69,7 @@ export function createGameCommands(
       const game = active();
       game.matches = makeSchedule(game);
       if (!game.matches.length) return;
+      ensureTeamIds(game.teams);
       game.courtChoices = {};
       game.stage = "live";
       ui.commit();

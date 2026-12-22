@@ -1,6 +1,7 @@
 import { shuffle } from "../losik/turns.ts";
 import { classRoster, type Activity } from "../activities/model.ts";
 import type { SavedClass, Team, Workspace } from "../../app/workspace-schema.ts";
+import { id } from "../../app/storage.ts";
 
 /** Copy editable rules and attendance, never fixtures or clocks. @param previous Finished game. */
 export function replayDraft(
@@ -29,6 +30,22 @@ export function quickTeams(): Team[] {
     { name: "Niebiescy", color: 0, members: [] },
     { name: "Pomarańczowi", color: 1, members: [] },
   ];
+}
+
+/** Give every team a unique ID at kickoff while keeping existing unique IDs. */
+export function ensureTeamIds(teams: Team[]): void {
+  const reserved = new Set(teams.map((team) => team.teamId));
+  const used = new Set<string>();
+  for (const team of teams) {
+    if (team.teamId && !used.has(team.teamId)) {
+      used.add(team.teamId);
+      continue;
+    }
+    let next = id();
+    while (!next || reserved.has(next) || used.has(next)) next = id();
+    team.teamId = next;
+    used.add(next);
+  }
 }
 
 /** Replace only an existing lineup. Empty sides stay empty and detaching keeps every player.

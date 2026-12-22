@@ -431,6 +431,10 @@ export function isSingleMatch(game: Tournament) {
 /** Display the courts and results without remounting on a score or clock change. @param props Current tournament. */
 function LiveGame(props: GameProps) {
   const game = props.game;
+  const editableTeams = () =>
+    !props.sharedLists ||
+    (game.teams.every((team) => team.teamId) &&
+      new Set(game.teams.map((team) => team.teamId)).size === game.teams.length);
   const paused = () => game.stage === "paused";
   const finished = () => game.stage === "finished";
   const single = () => isSingleMatch(game);
@@ -489,16 +493,21 @@ function LiveGame(props: GameProps) {
                       ? "Wstrzymaj wszystkie"
                       : "Wstrzymaj grę"}
                 </Button>
-                {!paused() && (
-                  <Button
-                    variant="text"
-                    class="board-hide"
-                    data-testid="game-edit-teams"
-                    onClick={props.commands.editTeams}
-                  >
-                    Edytuj drużyny
-                  </Button>
-                )}
+                {!paused() &&
+                  (editableTeams() ? (
+                    <Button
+                      variant="text"
+                      class="board-hide"
+                      data-testid="game-edit-teams"
+                      onClick={props.commands.editTeams}
+                    >
+                      Edytuj drużyny
+                    </Button>
+                  ) : (
+                    <span class="muted board-hide">
+                      W tych rozgrywkach ze starszej kopii nie można zmieniać drużyn.
+                    </span>
+                  ))}
               </>
             )}
           </div>

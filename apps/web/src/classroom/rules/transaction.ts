@@ -1,7 +1,6 @@
 import { drawReferences, validateDivision, validateDraw, validateArrangement } from "./outcomes.ts";
 import { validateGroupDeletion, groupCoreRefs, scopeOwner } from "./groups.ts";
 import { ValidationError } from "../../storage/errors.ts";
-import { validateTournament } from "./tournaments.ts";
 import { validateQuickLinks } from "./quick-lists.ts";
 import { TOOL_OWNERS, type ToolOwner } from "../../storage/types.ts";
 import type {
@@ -267,7 +266,9 @@ class DomainValidator {
       case "schedule":
       case "occupancy":
       case "score":
-        return validateTournament(this, change);
+        return invalid(
+          `Tournament ${change.target.kind} records are snapshot-only and cannot be changed in a transaction.`,
+        );
       case "timer":
         if (change.expected === "absent")
           invalid("The workspace timer slot is initialized only by storage opening.");
@@ -283,10 +284,18 @@ class DomainValidator {
       if (JSON.stringify(previous) !== JSON.stringify(next)) invalid("Finished game changed.");
       return;
     }
+    const counts = new Map<string, number>();
+    for (const { teamId } of previous.teams)
+      if (teamId) counts.set(teamId, (counts.get(teamId) ?? 0) + 1);
     if (
       next.stage === "setup" ||
       previous.teams.length !== next.teams.length ||
-      previous.teams.some((team, i) => team.teamId !== next.teams[i].teamId) ||
+      // Older backups may lack unique IDs. Only an unchanged team identifies its slot then.
+      previous.teams.some((team, i) =>
+        team.teamId && counts.get(team.teamId) === 1
+          ? team.teamId !== next.teams[i].teamId
+          : JSON.stringify(team) !== JSON.stringify(next.teams[i]),
+      ) ||
       previous.matches.length !== next.matches.length
     )
       invalid("Game schedule changed.");
@@ -658,11 +667,15 @@ class DomainValidator {
     if (oldDraw.status !== "realized" || !drawReferences(oldDraw).has(participantId)) {
       return;
     }
+    // Removing a guest can also change attendance. Keep the order of every remaining turn.
+    const absent = before.guest ? this.finalSession(groupId, description).absent : undefined;
+    const waiting = oldDraw.queue.filter((id) => !absent?.has(id));
     if (
       finalDraw.status !== "realized" ||
-      finalDraw.winnerId !== oldDraw.winnerId ||
-      finalDraw.queue.length !== oldDraw.queue.length ||
-      finalDraw.queue.some((id, index) => id !== oldDraw.queue[index]) ||
+      finalDraw.winnerId !==
+        (oldDraw.winnerId && absent?.has(oldDraw.winnerId) ? null : oldDraw.winnerId) ||
+      (!before.guest && finalDraw.queue.length !== waiting.length) ||
+      waiting.some((id, index) => id !== finalDraw.queue[index]) ||
       finalDraw.noRepeat !== oldDraw.noRepeat ||
       finalDraw.drawnIds?.length !== oldDraw.drawnIds?.length ||
       finalDraw.drawnIds?.some((id, index) => id !== oldDraw.drawnIds?.[index])
@@ -719,26 +732,40 @@ class DomainValidator {
         `Removing division-referenced profile ${participantId} in ${groupId} must preserve the realized division.`,
       );
     }
+    // Editing a Składy list immediately refreshes its lineup. Class edits retain the snapshot.
+    const refresh =
+      !before.guest &&
+      !finalDivision.teams.some((team) => team.participantIds.includes(participantId)) &&
+      this.requireFinal(scopeRef(groupId), description).tool === "sklady";
+    const retained = (id: string) => {
+      if (before.guest) return !this.finalSession(groupId, description).absent.has(id);
+      if (!refresh) return true;
+      const attendance = this.finalSession(groupId, description);
+      return (
+        !attendance.absent.has(id) &&
+        (attendance.guests.has(id) || this.finalMembership(groupId, description).set.has(id))
+      );
+    };
     if (
       finalDivision.mode !== oldDivision.mode ||
-      finalDivision.value !== oldDivision.value ||
+      (!refresh && !before.guest && finalDivision.value !== oldDivision.value) ||
       finalDivision.teams.length !== oldDivision.teams.length ||
-      finalDivision.teams.some(
-        (team, index) =>
-          team.teamId !== oldDivision.teams[index]!.teamId ||
-          team.participantIds.length !== oldDivision.teams[index]!.participantIds.length ||
-          team.participantIds.some(
-            (id, participantIndex) =>
-              id !== oldDivision.teams[index]!.participantIds[participantIndex],
-          ),
-      )
+      finalDivision.teams.some((team, index) => {
+        const old = oldDivision.teams[index]!;
+        const kept = old.participantIds.filter(retained);
+        return (
+          team.teamId !== old.teamId ||
+          (!refresh && !before.guest && team.participantIds.length !== kept.length) ||
+          kept.some((id, slot) => id !== team.participantIds[slot])
+        );
+      })
     ) {
       invalid(
         `Removing division-referenced profile ${participantId} in ${groupId} must preserve teams and slots.`,
       );
     }
     const expectedPins = oldDivision.pins.filter(
-      (id) => this.changes.get(refKey(profileRef(groupId, id)))?.op !== "remove",
+      (id) => retained(id) && this.changes.get(refKey(profileRef(groupId, id)))?.op !== "remove",
     );
     if (
       finalDivision.pins.length !== expectedPins.length ||
@@ -748,6 +775,7 @@ class DomainValidator {
         `Removing division-referenced profile ${participantId} in ${groupId} must preserve other pins.`,
       );
     }
+    if (refresh) return;
     const captured = finalDivision.captured?.find((entry) => entry.participantId === participantId);
     if (!captured) {
       invalid(

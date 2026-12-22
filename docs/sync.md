@@ -61,6 +61,10 @@ edits that depend on it. It continues sending unrelated work. For example,
 two teachers can score different matches on the same live schedule. If they
 edit the same match, the second teacher must review the conflict.
 
+If the browser cannot read a pending request, it pauses delivery and pulls
+because it cannot tell which local records the request changed. You can
+still work locally and export a copy.
+
 **Loading server data replaces the classroom in this browser.** In "Moje
 dane", choose "Pobierz kopię lokalną". Verify the downloaded file before
 loading the server data. Reapply any missing changes from the copy by hand.

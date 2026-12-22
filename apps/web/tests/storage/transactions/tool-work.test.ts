@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { openTool } from "../../../src/app/tool-store.ts";
 import { initialGame, initialWorkspace } from "../../../src/app/storage.ts";
 import { groupWork } from "../../../src/app/group-workspace.ts";
+import { openWork } from "../../../src/app/tool-work.ts";
+import { initialState, makeRound } from "../../../src/features/ocenomat/model.ts";
+import { turnsForRound } from "../../../src/features/ocenomat/turn-settings.ts";
+import { makeSchedule } from "../../../src/features/gramy/schedule.ts";
+import { commitPreview, previewDeleteGroup } from "../../../src/features/participants/index.ts";
 import { sessionRoster } from "../../../src/app/participant-store.ts";
 import { seedGroup } from "../../support/storage/participants.ts";
 import { uuid } from "../../support/records.ts";
@@ -14,7 +19,7 @@ function game(id: string): GameRecord {
   return { header: { id, name: id }, data: initialGame() };
 }
 
-test("returning to a group during a write keeps the pending result", async (t) => {
+test("switching groups keeps pending results and flush waits for both groups", async (t) => {
   const { store } = await createTestContext(t).open();
   const a = uuid(101),
     b = uuid(102);
@@ -51,14 +56,120 @@ test("returning to a group during a write keeps the pending result", async (t) =
   select(a);
   state.picker.current = uuid(103);
   state.picker.drawn = [uuid(103)];
-  const saving = work.save("losik");
+  work.save("losik");
   select(b);
   assert.equal(state.picker.current, "");
+  const ready = work.flush();
+  state.picker.queue = [uuid(103)];
+  work.save("losik");
   select(a);
   assert.equal(state.picker.current, uuid(103));
-  await saving;
+  await ready;
   assert.equal(state.picker.current, uuid(103));
   assert.equal(groups.get(a)!.draw.value.status, "realized");
+  assert.equal(groups.get(b)!.draw.value.status, "realized");
+});
+
+async function openLockerWithoutGroup(t: TestContext, deleted: boolean) {
+  const { store } = await createTestContext(t).open();
+  const id = uuid(101);
+  const pupil = uuid(102);
+  await seedGroup(store, {
+    groupId: id,
+    members: [{ id: pupil, displayName: "Ada", label: 1 }],
+  });
+  const machine = initialState().machines[0]!;
+  machine.round = makeRound(machine);
+  const session = {
+    ...turnsForRound(undefined, machine.round.boxes[0]!.id),
+    rosterKey: "class:" + id,
+    students: [{ id: pupil, name: "Ada" }],
+    mode: "queue" as const,
+    queue: [pupil],
+  };
+  const target = { kind: "cabinet", cabinetId: machine.id } as const;
+  await store.transact({
+    fence: store.fence,
+    guards: [],
+    changes: [{ op: "put", target, expected: "absent", value: { machine, session } }],
+  });
+  if (deleted) await commitPreview(store, await previewDeleteGroup(store, id));
+  const state = initialWorkspace(false);
+  const groups = new Map<string, Awaited<ReturnType<typeof store.readGroup>>>();
+  const work = await openWork({ store, groups, refresh: (key) => store.readGroup(key) }, state, {
+    cabinets: () => ({ machines: [], activeId: null }),
+    publish() {},
+    changed() {},
+    failed: (error) => assert.fail(String(error)),
+  });
+  t.after(work.close);
+  assert.equal(state.lockerSessions?.[machine.id], undefined);
+  return { store, groups, work, state, id, pupil, machine, target };
+}
+
+test("a locker queue arriving before its group survives until the group appears", async (t) => {
+  const { store, groups, work, state, id, pupil, machine } = await openLockerWithoutGroup(t, false);
+  groups.set(id, await store.readGroup(id));
+  work.groupsChanged();
+  assert.deepEqual(state.lockerSessions?.[machine.id]?.queue, [pupil]);
+});
+
+for (const replacement of ["quick list", "class"]) {
+  test(`a ${replacement} replaces a deleted locker roster through subsequent saves`, async (t) => {
+    const { store, work, groups, state, machine, target } = await openLockerWithoutGroup(t, true);
+    const session = turnsForRound(undefined, machine.round!.boxes[0]!.id);
+    state.lockerSessions![machine.id] = session;
+    const students = [{ id: uuid(202), name: "Jan", label: 1 }];
+    if (replacement === "quick list") {
+      await work.attachLockerList(
+        await store.readQuickSlot("ocenomat"),
+        students,
+        machine,
+        session,
+        "queue",
+      );
+    } else {
+      const groupId = uuid(203);
+      await seedGroup(store, {
+        groupId,
+        members: [{ id: uuid(202), displayName: "Jan", label: 1 }],
+      });
+      const group = await store.readGroup(groupId);
+      groups.set(groupId, group);
+      Object.assign(session, { rosterKey: "class:" + groupId, roster: students, students });
+      await work.saveLockerSettings(machine, session, group, "", false);
+    }
+    session.mode = "single";
+    await work.saveCabinet(machine.id, machine);
+    const saved = (await store.read<"cabinet">(target))!.value.session;
+    assert.equal(saved?.rosterKey, session.rosterKey);
+    assert.deepEqual(
+      saved?.students.map((person) => person.name),
+      ["Jan"],
+    );
+    assert.equal(saved?.mode, "single");
+  });
+}
+
+test("reading back a generated schedule keeps the game editor and skips unchanged writes", async (t) => {
+  const { store } = await createTestContext(t).open();
+  const published: GameRecord[][] = [];
+  const games = await openTool<"game">(
+    store,
+    { kind: "game" },
+    (g) => g.header.id,
+    (rows) => published.push(rows),
+    (error) => assert.fail(String(error)),
+  );
+  t.after(games.close);
+  const cup = game("cup");
+  cup.data.teams = ["A", "B"].map((name) => ({ name, members: [], teamId: name }));
+  cup.data.matches = makeSchedule(cup.data);
+  await games.save([cup]);
+  await games.reload(false);
+  assert.equal(published.length, 1);
+  await games.save([cup]);
+  assert.equal(await store.getRevision(), 1);
 });
 
 test("successive local commands use their own committed versions and skip unchanged games", async (t) => {

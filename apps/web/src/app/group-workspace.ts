@@ -123,7 +123,10 @@ export function groupWork(
     show,
     save,
     async flush() {
-      await Promise.all([...pending.values()].map(({ queue }) => queue.flush()));
+      // Another group can start saving while the first queues drain.
+      while (pending.size) {
+        await Promise.all([...pending.values()].map(({ queue }) => queue.flush()));
+      }
     },
   };
 }

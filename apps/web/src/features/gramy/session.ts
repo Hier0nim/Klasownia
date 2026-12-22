@@ -122,18 +122,6 @@ export function finishMatch(game: Tournament, index: number, court: number) {
   return true;
 }
 
-/** Stop expired match clocks. @param game Tournament. @param now Current time in milliseconds. */
-export function expireMatchClocks(game: Tournament, now: number) {
-  let changed = false;
-  for (const match of game.matches) {
-    if (match.clock.ends && !secondsLeft(match.clock, now)) {
-      match.clock = { ...match.clock, left: 0, ends: 0 };
-      changed = true;
-    }
-  }
-  return changed;
-}
-
 /** Stop tournament clocks. @param game Tournament. @param resume Remember clocks to resume later. */
 export function pauseGameClocks(game: Tournament, resume = false) {
   for (const match of game.matches) {

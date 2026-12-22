@@ -43,8 +43,16 @@ export function deferPickerTurn(queue: string[]) {
 export function updateAttendance(picker: Picker, students: Student[]) {
   const ids = new Set(students.map((student) => student.id));
   if (!ids.has(picker.current)) picker.current = "";
-  if (!picker.queue.length && !picker.served.length) return;
-  const waiting = picker.queue.filter((id) => ids.has(id));
-  const accounted = new Set([...waiting, ...picker.served]);
-  picker.queue = [...waiting, ...[...ids].filter((id) => !accounted.has(id))];
+  picker.queue = attendanceQueue(picker.queue, picker.served, ids);
+}
+
+export function attendanceQueue(
+  queue: readonly string[],
+  served: readonly string[],
+  present: ReadonlySet<string>,
+) {
+  if (!queue.length && !served.length) return [];
+  const waiting = queue.filter((id) => present.has(id));
+  const accounted = new Set([...waiting, ...served]);
+  return [...waiting, ...[...present].filter((id) => !accounted.has(id))];
 }

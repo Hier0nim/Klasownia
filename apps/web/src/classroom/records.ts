@@ -12,7 +12,6 @@ import type {
   ExpectedVersion,
   GameRecord,
   GroupScope,
-  JsonValue,
   LifecycleRecord,
   LifecycleState,
   MembershipRecord,
@@ -47,7 +46,6 @@ const MAX_NAME_LENGTH = 120;
 const MAX_LIST_LENGTH = 1000;
 const MAX_COUNT = 1_000_000;
 const MAX_SCORE = 1_000_000;
-const MAX_JSON_DEPTH = 32;
 const MAX_RECORD_ID_LENGTH = 128;
 const MAX_TIMER_DURATION_MS = 24 * 60 * 60 * 1000;
 const MAX_TIMER_COUNT = 1000;
@@ -555,7 +553,7 @@ export function parseArrangementValue(value: unknown, label: string): Arrangemen
 }
 
 const gameRecordSchema = v.strictObject({
-  header: activityHeader,
+  header: v.strictObject(activityHeader.entries),
   data: tournament,
   roster: v.optional(roster),
   archived: v.optional(v.boolean()),
@@ -788,61 +786,6 @@ export function parseRecordValueForTarget(
   return parseRecordValue(target.kind, value, label);
 }
 
-export function cloneJsonValue(
-  value: unknown,
-  label: string,
-  depth = 0,
-  seen = new WeakSet<object>(),
-): JsonValue {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) {
-      invalid(`${label} must contain only finite numbers.`);
-    }
-    return value;
-  }
-  if (depth >= MAX_JSON_DEPTH) {
-    invalid(`${label} is nested too deeply.`);
-  }
-  if (Array.isArray(value)) {
-    assertDenseList(value, label);
-    if (seen.has(value)) {
-      invalid(`${label} contains a cycle.`);
-    }
-    seen.add(value);
-    const result = value.map((item, index) =>
-      cloneJsonValue(item, `${label}[${index}]`, depth + 1, seen),
-    );
-    seen.delete(value);
-    return result;
-  }
-  if (typeof value === "object" && value !== null) {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype !== Object.prototype && prototype !== null) {
-      invalid(`${label} must contain only plain objects.`);
-    }
-    if (seen.has(value)) {
-      invalid(`${label} contains a cycle.`);
-    }
-    seen.add(value);
-    const result: Record<string, JsonValue> = {};
-    for (const [key, item] of Object.entries(value)) {
-      const cloned = cloneJsonValue(item, `${label}.${key}`, depth + 1, seen);
-      Object.defineProperty(result, key, {
-        value: cloned,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    seen.delete(value);
-    return result;
-  }
-  invalid(`${label} is not a JSON value.`);
-}
-
 export const scopeRef = (groupId: string): RefOf<"scope"> => ({ kind: "scope", groupId });
 export const lifecycleRef = (groupId: string): RefOf<"lifecycle"> => ({
   kind: "lifecycle",
@@ -1001,6 +944,10 @@ export function requiredReadRefs(ref: RecordRef): readonly RecordRef[] {
     case "arrangement":
     case "game":
     case "cabinet":
+    case "play":
+    case "schedule":
+    case "occupancy":
+    case "score":
     case "timer":
       return [];
     case "draw":
@@ -1011,17 +958,6 @@ export function requiredReadRefs(ref: RecordRef): readonly RecordRef[] {
         membershipRef(ref.groupId),
         orderRef(ref.groupId),
         sessionRef(ref.groupId),
-      ];
-    case "play":
-      return [];
-    case "schedule":
-    case "occupancy":
-      return [playRef(ref.tournamentId)];
-    case "score":
-      return [
-        playRef(ref.tournamentId),
-        scheduleRef(ref.tournamentId),
-        occupancyRef(ref.tournamentId),
       ];
   }
 }

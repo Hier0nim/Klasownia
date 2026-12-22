@@ -25,8 +25,12 @@ export class TimerSettings {
     await expect(this.root).toBeHidden();
   }
 
-  async expectSaveConflict() {
+  async expectSaveError() {
     await expect(this.root.getByTestId("form-message")).toBeVisible();
+  }
+
+  async expectSaveConflict() {
+    await this.expectSaveError();
     await expect(this.root.getByTestId("timer-apply")).toBeDisabled();
   }
 
@@ -52,6 +56,32 @@ export class TimerSettings {
     await this.root.getByTestId("timer-mode-interval").click();
     await this.expectMode("interval");
     await expect(this.rounds).toBeVisible();
+  }
+
+  private async editOnNextClick(input: Locator, text: string) {
+    await input.evaluate((field: HTMLInputElement, value) => {
+      window.addEventListener(
+        "click",
+        () => {
+          field.value = value;
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+        { once: true },
+      );
+    }, text);
+  }
+
+  async editWhileSwitchingToIntervals(minutes: number) {
+    await this.editOnNextClick(this.root.getByTestId("timer-work-minutes"), String(minutes));
+    await this.selectIntervals();
+    await this.expectWorkMinutes(minutes);
+  }
+
+  async clearRoundsWhileSwitchingToSingle() {
+    await this.editOnNextClick(this.rounds, "");
+    await this.root.getByTestId("timer-mode-single").click();
+    await this.expectMode("single");
+    await expect(this.rounds).toBeHidden();
   }
 
   async expectModeFocused(mode: "single" | "interval") {

@@ -1,5 +1,11 @@
 import { expect, type Locator } from "@playwright/test";
 
+export async function expectSaveError(root: Locator) {
+  const message = root.getByTestId("form-message");
+  await expect(message).toBeVisible();
+  await expect(message).not.toBeEmpty();
+}
+
 /** Workspace confirmations can also surface a conflicting save. */
 export class ConfirmationDialog {
   private readonly root: Locator;
@@ -27,6 +33,10 @@ export class ConfirmationDialog {
 
   async submitDraft() {
     await this.submit.click();
+  }
+
+  expectSaveError() {
+    return expectSaveError(this.root);
   }
 
   async confirm() {

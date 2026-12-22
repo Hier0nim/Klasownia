@@ -11,7 +11,6 @@ import {
   stopTimer,
   withSound,
 } from "../../../src/features/cyk/domain.ts";
-import { draftFromSettings, parseDraft } from "../../../src/features/cyk/draft.ts";
 import type { TimerRecord, TimerSettings } from "../../../src/storage/index.ts";
 import { parseTimerValue } from "../../../src/classroom/records.ts";
 import { ValidationError } from "../../../src/storage/errors.ts";
@@ -42,6 +41,22 @@ test("a saved timer cannot rest in single mode or after the last interval", () =
         },
         "timer",
       ),
+    ValidationError,
+  );
+});
+
+test("saved timer settings reject empty or out-of-range durations and counts", () => {
+  for (const settings of [
+    { ...single, workMs: 0 },
+    { ...single, workMs: 24 * 60 * 60_000 + 1 },
+    { ...single, restMs: -1 },
+    { ...single, count: 0 },
+    { ...single, count: 1001 },
+  ]) {
+    assert.throws(() => parseTimerValue({ status: "stopped", settings }, "timer"), ValidationError);
+  }
+  assert.throws(
+    () => parseTimerValue({ status: "stopped", settings: { ...single, sound: "true" } }, "timer"),
     ValidationError,
   );
 });
@@ -227,76 +242,6 @@ test("pause, resume, extend, restart and stop preserve the documented clock data
 
   const pausedAtBoundary = pauseTimer(timer, 11_000);
   assert.deepEqual(pausedAtBoundary, { status: "finished", settings: single });
-});
-
-test("draft parsing keeps interval values and rejects invalid bounds", () => {
-  const valid = parseDraft({
-    mode: "interval",
-    workMinutes: "25",
-    restMinutes: "5",
-    count: "4",
-    sound: true,
-  });
-  assert.deepEqual(valid, {
-    ok: true,
-    settings: {
-      mode: "interval",
-      workMs: 25 * 60_000,
-      restMs: 5 * 60_000,
-      count: 4,
-      sound: true,
-    },
-  });
-  const single = parseDraft({
-    mode: "single",
-    workMinutes: "1",
-    restMinutes: "bad",
-    count: "bad",
-    sound: false,
-  });
-  assert.deepEqual(single, {
-    ok: true,
-    settings: {
-      mode: "single",
-      workMs: 60_000,
-      restMs: 0,
-      count: 1,
-      sound: false,
-    },
-  });
-  const emptyRest = parseDraft({
-    mode: "interval",
-    workMinutes: "2",
-    restMinutes: "",
-    count: "2",
-    sound: false,
-  });
-  assert.equal(emptyRest.ok, true);
-  if (emptyRest.ok) {
-    assert.equal(emptyRest.settings.restMs, 0);
-  }
-  const invalid = parseDraft({
-    mode: "interval",
-    workMinutes: "0",
-    restMinutes: "-1",
-    count: "0",
-    sound: false,
-  });
-  assert.equal(invalid.ok, false);
-  if (!invalid.ok) {
-    assert.ok(invalid.errors.workMinutes);
-    assert.ok(invalid.errors.restMinutes);
-    assert.ok(invalid.errors.count);
-  }
-  const minuteInterval: TimerSettings = {
-    mode: "interval",
-    workMs: 2 * 60_000,
-    restMs: 60_000,
-    count: 2,
-    sound: true,
-  };
-  const roundTrip = draftFromSettings(minuteInterval);
-  assert.deepEqual(parseDraft(roundTrip), { ok: true, settings: minuteInterval });
 });
 
 test("UTC additions fail safely instead of exceeding safe integer range", () => {

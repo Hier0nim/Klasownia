@@ -86,6 +86,37 @@ for (const method of ["QR", "PIN"] as const) {
       test.setTimeout(150000);
       if (method === "PIN") {
         await shareClassroom(page, other);
+        await page.bringToFront();
+        const intact = new WorkspacePage(page);
+        const profileCount = async () =>
+          nativeRecords(await intact.downloadBackup())("profile").length;
+        const before = await profileCount();
+        expect(before).toBeGreaterThan(0);
+        await page.getByTestId("data-open").click();
+        await page.getByTestId("sync-logout").click();
+        await expect(page.getByTestId("sync-logout-confirm")).toBeEnabled();
+        await page.evaluate(() => {
+          const original = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+            if (key === "klasownia-logout") {
+              Storage.prototype.setItem = original;
+              (window as Window & { injected?: boolean }).injected = true;
+              throw new DOMException("Test marker failure", "QuotaExceededError");
+            }
+            return original.call(this, key, value);
+          };
+        });
+        await page.getByTestId("sync-logout-confirm").click();
+        await expect
+          .poll(() => page.evaluate(() => (window as Window & { injected?: boolean }).injected))
+          .toBe(true);
+        await expect(page.getByTestId("sync-message")).toBeVisible();
+        await page.reload();
+        await page.getByTestId("data-open").click();
+        await expect(page.getByTestId("sync-logout")).toBeVisible();
+        await expect(page.getByTestId("sync-add-device")).toHaveCount(0);
+        await page.getByTestId("data-close").click();
+        expect(await profileCount()).toBe(before);
         await other.bringToFront();
         await other.getByTestId("data-open").click();
         await other.context().setOffline(true);
@@ -134,9 +165,21 @@ for (const method of ["QR", "PIN"] as const) {
       await revoked;
       expect(nativeRecords(await peer.downloadBackup())("scope")).toHaveLength(1);
 
-      // The account status request may hang even while the browser reports being online.
+      // Leaving a stalled preflight check must release the account lock for logout.
       await page.bringToFront();
+      await page.getByTestId("sync-rename").click();
+      await page.getByTestId("sync-rename-input").fill("Biuro");
+      await page.route("**/api/auth/devices", () => {}, { times: 1 });
+      const preflight = page.waitForRequest("**/api/auth/devices");
+      await page.getByTestId("sync-rename-save").click();
+      await preflight;
+      await page.getByTestId("data-back").click();
+      await page.route("**/api/auth/devices", () => {}, { times: 1 });
+      const deviceList = page.waitForRequest("**/api/auth/devices");
+      await page.getByTestId("sync-devices").click();
+      await deviceList;
       await page.getByTestId("data-close").click();
+      // The account status request may hang even while the browser reports being online.
       await page.route("**/api/sync/", () => {}, { times: 1 });
       const status = page.waitForRequest("**/api/sync/");
       await page.getByTestId("data-open").click();
@@ -181,8 +224,9 @@ test("the origin can scan a camera frame and reject the request", async ({ page,
     await page.getByTestId("sync-pair-start").click();
     await page.getByTestId("sync-scan").click();
     await page.getByTestId("sync-reject").click({ timeout: 10000 });
-    await expect(other.getByTestId("sync-message")).toContainText("odrzucono", { timeout: 10000 });
-    await expect(other.getByTestId("sync-add-device")).toBeVisible();
+    await expect(other.getByTestId("sync-add-device")).toBeEnabled({ timeout: 10000 });
+    await expect(other.getByTestId("sync-message")).toBeVisible();
+    await expect(other.getByTestId("sync-devices")).toHaveCount(0);
   } finally {
     await other.close();
   }

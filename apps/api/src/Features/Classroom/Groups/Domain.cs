@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 
 namespace Klasownia.Api.Classroom;
 
@@ -580,8 +581,13 @@ internal sealed class GroupDomain
         {
             return;
         }
-        if (!finalDraw.Realized || finalDraw.WinnerId != oldDraw.WinnerId ||
-            !finalDraw.Queue.SequenceEqual(oldDraw.Queue) || finalDraw.NoRepeat != oldDraw.NoRepeat ||
+        // A guest can leave while other pupils leave or rejoin the queue.
+        var absent = before.Guest ? FinalSession(groupId, "profile removal").Absent : null;
+        var waiting = oldDraw.Queue.Where(id => absent?.Contains(id) != true).ToArray();
+        var winner = oldDraw.WinnerId is { } winnerId && absent?.Contains(winnerId) == true ? null : oldDraw.WinnerId;
+        if (!finalDraw.Realized || finalDraw.WinnerId != winner ||
+            (!before.Guest && finalDraw.Queue.Length != waiting.Length) ||
+            !finalDraw.Queue.Take(waiting.Length).SequenceEqual(waiting) || finalDraw.NoRepeat != oldDraw.NoRepeat ||
             finalDraw.DrawnIds?.Length != oldDraw.DrawnIds?.Length ||
             (finalDraw.DrawnIds is not null && oldDraw.DrawnIds is not null &&
                 !finalDraw.DrawnIds.SequenceEqual(oldDraw.DrawnIds)))
@@ -623,8 +629,26 @@ internal sealed class GroupDomain
         {
             return;
         }
+        // A Składy list edit refreshes the lineup. Class edits keep the original snapshot.
+        var refresh = !before.Guest && finalDivision.Realized &&
+            !finalDivision.Teams.Any(team => team.ParticipantIds.Contains(participantId)) &&
+            RequireFinal<ScopeValue>(GroupTargets.Group(GroupTargets.Scope, groupId), "division edit").Tool == "sklady";
+        bool Retained(Guid id)
+        {
+            if (before.Guest)
+            {
+                return !FinalSession(groupId, "division edit").Absent.Contains(id);
+            }
+            if (!refresh)
+            {
+                return true;
+            }
+            var attendance = FinalSession(groupId, "division edit");
+            return !attendance.Absent.Contains(id) &&
+                (attendance.Guests.Contains(id) || FinalMembership(groupId, "division edit").Set.Contains(id));
+        }
         if (!finalDivision.Realized || finalDivision.Mode != oldDivision.Mode ||
-            finalDivision.Value != oldDivision.Value ||
+            (!refresh && !before.Guest && finalDivision.Value != oldDivision.Value) ||
             finalDivision.Teams.Length != oldDivision.Teams.Length)
         {
             Invalid();
@@ -633,17 +657,23 @@ internal sealed class GroupDomain
         {
             var oldTeam = oldDivision.Teams[i];
             var finalTeam = finalDivision.Teams[i];
+            var kept = oldTeam.ParticipantIds.Where(Retained).ToArray();
             if (finalTeam.TeamId != oldTeam.TeamId ||
-                !finalTeam.ParticipantIds.SequenceEqual(oldTeam.ParticipantIds))
+                (!refresh && !before.Guest && finalTeam.ParticipantIds.Length != kept.Length) ||
+                !finalTeam.ParticipantIds.Take(kept.Length).SequenceEqual(kept))
             {
                 Invalid();
             }
         }
         var expectedPins = oldDivision.Pins.Where(id =>
-            !(_changes.GetValueOrDefault(GroupTargets.ProfileOf(groupId, id))?.IsRemove == true)).ToArray();
+            Retained(id) && _changes.GetValueOrDefault(GroupTargets.ProfileOf(groupId, id))?.IsRemove != true).ToArray();
         if (!finalDivision.Pins.SequenceEqual(expectedPins))
         {
             Invalid();
+        }
+        if (refresh)
+        {
+            return;
         }
         var captured = finalDivision.Captured?.FirstOrDefault(entry => entry.ParticipantId == participantId);
         if (captured is null ||
@@ -763,13 +793,16 @@ internal sealed class GroupDomain
             {
                 eligible.Add(guest);
             }
-            if (draw.WinnerId is not null && !eligible.Contains(draw.WinnerId.Value))
+            var captured = draw.Captured?.Select(c => c.ParticipantId).ToHashSet() ?? [];
+            if (draw.WinnerId is { } winner && !eligible.Contains(winner) &&
+                !(oldDraw?.WinnerId == winner && captured.Contains(winner)))
             {
                 Invalid();
             }
+            var previousQueue = oldDraw?.Queue.ToHashSet() ?? [];
             foreach (var queued in draw.Queue)
             {
-                if (!eligible.Contains(queued))
+                if (!eligible.Contains(queued) && !(previousQueue.Contains(queued) && captured.Contains(queued)))
                 {
                     Invalid();
                 }
@@ -954,6 +987,7 @@ internal sealed class GroupDomain
         var beforeDefined = false;
         Guid? before = null;
         Guid? after = null;
+        Guid? retained = null;
         if (slot is not null)
         {
             var current = Current(slot, "quick slot") as QuickValue;
@@ -979,9 +1013,14 @@ internal sealed class GroupDomain
                 {
                     Invalid();
                 }
-                if ((Final(scopeTarget, "previous quick group") as ScopeValue)?.Scope == "quick")
+                var next = Final(scopeTarget, "previous quick group") as ScopeValue;
+                if (next?.Scope == "quick")
                 {
                     Invalid();
+                }
+                if (next is not null && slot.Id == "ocenomat")
+                {
+                    retained = before;
                 }
             }
             if (after is not null)
@@ -999,6 +1038,7 @@ internal sealed class GroupDomain
                 }
             }
         }
+        ValidateQuickAttachments(slot, after ?? retained);
         foreach (var change in _changes.Values)
         {
             var target = change.Target;
@@ -1028,6 +1068,54 @@ internal sealed class GroupDomain
                 Invalid();
             }
         }
+    }
+
+    private void ValidateQuickAttachments(Target? slot, Guid? after)
+    {
+        if (slot is null)
+        {
+            return;
+        }
+        var attached = false;
+        foreach (var change in _edit.Changes.Values)
+        {
+            var target = change.Target;
+            if (GroupTargets.IsOwn(target.Kind))
+            {
+                continue;
+            }
+            if (!attached && after is { } groupId && change.Value is { } value)
+            {
+                attached = (slot.Id, target.Kind) switch
+                {
+                    ("gramy", "game") => IsAttachedGame(target, value, groupId),
+                    ("ocenomat", "cabinet") => IsAttachedCabinet(target, value, groupId),
+                    _ => false,
+                };
+                if (attached)
+                {
+                    continue;
+                }
+            }
+            Invalid();
+        }
+    }
+
+    private static bool IsAttachedGame(Target target, JsonElement value, Guid after)
+    {
+        if (target.Child.Length != 0 || value.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+        var game = GameWireParser.Parse(value, target.Id, "game");
+        return game.Data.Stage == "setup" && game.Roster?.ClassId == after.ToString("D");
+    }
+
+    private static bool IsAttachedCabinet(Target target, JsonElement value, Guid after)
+    {
+        _ = CabinetValues.ValidateTarget(target);
+        var cabinet = CabinetValues.ParseCabinet(value, target.Id, "cabinet");
+        return cabinet.Session?.RosterKey == "class:" + after.ToString("D");
     }
 
     private void ValidateGroupDeletion()
@@ -1087,8 +1175,8 @@ internal sealed class GroupDomain
                     Invalid();
                 }
             }
-            if (target.Kind is "timer" or GroupTargets.Arrangement or "cabinet" ||
-                (target.Kind == "game" && oldScope.Scope != "quick") ||
+            if (target.Kind is "timer" or GroupTargets.Arrangement ||
+                ((target.Kind is "game" or "cabinet") && oldScope.Scope != "quick") ||
                 target.Kind is "play" or "schedule" or "occupancy" or "score")
             {
                 Invalid();
@@ -1219,52 +1307,12 @@ internal sealed class GroupDomain
 
     private static IEnumerable<Target> RequiredReadRefs(Target target)
     {
-        var groupId = GroupTargets.HasGroupOwner(target) ? GroupTargets.GroupId(target) : Guid.Empty;
-        switch (target.Kind)
+        if (!GroupTargets.HasGroupOwner(target))
         {
-            case GroupTargets.Scope:
-                return [GroupTargets.Group(GroupTargets.Lifecycle, groupId)];
-            case GroupTargets.Lifecycle:
-                return [GroupTargets.Group(GroupTargets.Scope, groupId)];
-            case GroupTargets.Name:
-                return
-                [
-                    GroupTargets.Group(GroupTargets.Scope, groupId),
-                    GroupTargets.Group(GroupTargets.Lifecycle, groupId),
-                ];
-            case GroupTargets.Order:
-                return
-                [
-                    GroupTargets.Group(GroupTargets.Scope, groupId),
-                    GroupTargets.Group(GroupTargets.Lifecycle, groupId),
-                    GroupTargets.Group(GroupTargets.Membership, groupId),
-                ];
-            case GroupTargets.Membership:
-                return
-                [
-                    GroupTargets.Group(GroupTargets.Scope, groupId),
-                    GroupTargets.Group(GroupTargets.Lifecycle, groupId),
-                ];
-            case GroupTargets.Session:
-            case GroupTargets.Profile:
-                return
-                [
-                    GroupTargets.Group(GroupTargets.Scope, groupId),
-                    GroupTargets.Group(GroupTargets.Lifecycle, groupId),
-                    GroupTargets.Group(GroupTargets.Membership, groupId),
-                ];
-            case GroupTargets.Draw:
-            case GroupTargets.Division:
-                return
-                [
-                    GroupTargets.Group(GroupTargets.Scope, groupId),
-                    GroupTargets.Group(GroupTargets.Lifecycle, groupId),
-                    GroupTargets.Group(GroupTargets.Membership, groupId),
-                    GroupTargets.Group(GroupTargets.Order, groupId),
-                    GroupTargets.Group(GroupTargets.Session, groupId),
-                ];
-            default:
-                return [];
+            return [];
         }
+        var groupId = GroupTargets.GroupId(target);
+        return RecordDependencies.For(target.Kind)
+            .Select(kind => GroupTargets.Group(kind, groupId));
     }
 }

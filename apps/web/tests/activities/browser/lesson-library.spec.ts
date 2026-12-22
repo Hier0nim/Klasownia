@@ -1,7 +1,117 @@
 import { expect } from "@playwright/test";
 import type { createBackup } from "../../../src/app/backup.ts";
+import { GramyPage } from "../../gramy/browser/gramy-page.ts";
 import { lessonBackup, oneOffBackup } from "../../support/browser/backup-data.ts";
+import { freshSavedRecords } from "../../support/browser/native-backup.ts";
+import { failNextWriteTo } from "../../support/browser/write-failure.ts";
 import { test } from "../../support/browser/journey-test.ts";
+
+async function openNamedGame(gramy: GramyPage, name: string) {
+  await gramy.open();
+  await gramy.typeDraftName(name);
+  await gramy.quickMatch("keyboard");
+  await gramy.expectDraftName(name);
+  await gramy.startGame();
+}
+
+test("a stale Gramy rename cannot overwrite a newer lesson name", async ({
+  context,
+  gramy,
+  page,
+}) => {
+  await openNamedGame(gramy, "Turniej");
+  const library = await gramy.openLibrary();
+  await library.draftRename("Turniej", "Rename A");
+  const secondPage = await context.newPage();
+  try {
+    const other = new GramyPage(secondPage);
+    await other.open();
+    const otherLibrary = await other.openLibrary();
+    await otherLibrary.draftRename("Turniej", "Rename B");
+    await otherLibrary.submitRename();
+    await otherLibrary.expectLessons(["Rename B"]);
+    await page.bringToFront();
+    await library.submitRename();
+    await library.expectFormError();
+    await library.expectRenameDraft("Rename A");
+  } finally {
+    await secondPage.close();
+  }
+  const after = await freshSavedRecords(page);
+  expect(after("game")[0]!.value.header.name).toBe("Rename B");
+});
+
+test("an old deletion prompt cannot remove a revised and rearchived game", async ({
+  gramy,
+  page,
+  context,
+}) => {
+  await openNamedGame(gramy, "Turniej");
+  const library = await gramy.openLibrary();
+  await library.archive("Turniej");
+  await library.expectLessons([]);
+  await library.requestArchivedDeletion("Turniej");
+  await library.expectCancelFocused();
+  const tab = await context.newPage();
+  try {
+    const other = new GramyPage(tab);
+    await other.open();
+    const games = await other.openLibrary();
+    await games.restoreArchived("Turniej");
+    await games.draftRename("Turniej", "Finał");
+    await games.submitRename();
+    await games.expectLessons(["Finał"]);
+    await games.archive("Finał");
+    await games.expectLessons([]);
+    await games.requestArchivedDeletion("Finał");
+    const saved = await freshSavedRecords(page);
+    expect(saved("game").some(({ value }) => value.archived && value.header.name === "Finał")).toBe(
+      true,
+    );
+    await library.tabToConfirm();
+    await library.expectConfirmFocused();
+    await library.confirmDeletion();
+    await library.expectLessons(["Finał"]);
+    expect((await freshSavedRecords(page))("game")).toEqual(saved("game"));
+  } finally {
+    await tab.close();
+  }
+});
+
+test("a failed Gramy rename keeps the editor and retries in the same dialog", async ({
+  gramy,
+  page,
+}) => {
+  await openNamedGame(gramy, "Turniej");
+  const library = await gramy.openLibrary();
+  await library.draftRename("Turniej", "Rename C");
+  await failNextWriteTo(page, "games");
+  await library.submitRename();
+  await library.expectFormError();
+  await library.expectRenameDraft("Rename C");
+  const failed = await freshSavedRecords(page);
+  expect(failed("game")[0]!.value.header.name).toBe("Turniej");
+  await library.submitRename();
+  await library.expectLessons(["Rename C"]);
+  const after = await freshSavedRecords(page);
+  expect(after("game")[0]!.value.header.name).toBe("Rename C");
+});
+
+test("a failed archive leaves the current tournament available for retry", async ({
+  gramy,
+  page,
+}) => {
+  await openNamedGame(gramy, "Turniej");
+  const library = await gramy.openLibrary();
+  await failNextWriteTo(page, "games");
+  await library.archive("Turniej");
+  await library.expectLessonFocused("Turniej");
+  await library.expectCurrent("Turniej");
+  await library.archive("Turniej");
+  await library.expectLessons([]);
+  await library.requestArchivedDeletion("Turniej");
+  await library.expectCancelFocused();
+});
 
 test("the lesson library retains keyboard focus after rename, archive and deletion", async ({
   workspace,

@@ -1,11 +1,50 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { round } from "../../../src/features/losik/round.ts";
-import { observeGroup, setAbsent } from "../../../src/features/participants/index.ts";
+import { decodeDraw, encodeDraw } from "../../../src/app/group-work.ts";
+import { planAttendance, sessionRoster } from "../../../src/app/participant-store.ts";
+import {
+  commitPreview,
+  observeGroup,
+  setAbsent,
+} from "../../../src/features/participants/index.ts";
 import { transactGroupChanges } from "../../../src/features/participants/model.ts";
+import { pickStudent } from "../../../src/features/losik/turns.ts";
 import { createTestContext } from "../../support/storage/store.ts";
 import { drawRef, drawValue, emptyDraw, uuid } from "../../support/records.ts";
 import { seedGroup, setDraw } from "../../support/storage/participants.ts";
+
+function presentStudents(group: Awaited<ReturnType<typeof observeGroup>>) {
+  const roster = sessionRoster(group);
+  return roster.students.filter((person) => !roster.excluded.includes(person.id));
+}
+
+test("returning pupils join the back of the saved queue without repeating served turns", async (t) => {
+  const { store } = await createTestContext(t).open();
+  const groupId = uuid(10);
+  const [a, b, c, d] = [uuid(1), uuid(2), uuid(3), uuid(4)] as const;
+  await seedGroup(store, {
+    groupId,
+    members: [a, b, c, d].map((id, i) => ({ id, label: i + 1, displayName: "Ola" })),
+  });
+  await setDraw(store, groupId, {
+    status: "realized",
+    mode: "queue",
+    winnerId: a,
+    queue: [a, b, c],
+    served: [d],
+    noRepeat: 1,
+    drawnIds: [a],
+  });
+  for (const ids of [[c], [b, c, d], [a, b, c, d]]) {
+    const plan = await planAttendance(store, await store.readGroup(groupId), new Set(ids), []);
+    await commitPreview(store, plan);
+  }
+  const picker = decodeDraw(await store.readGroup(groupId));
+  assert.deepEqual(picker.queue, [c, b, a]);
+  assert.equal(picker.current, "");
+  assert.deepEqual(picker.served, [d]);
+  assert.deepEqual(picker.drawn, [a]);
+});
 
 test("a stale draw or clear cannot replace a winner after the slot is reused", async (t) => {
   const { open, storage } = createTestContext(t);
@@ -33,7 +72,7 @@ test("a stale draw or clear cannot replace a winner after the slot is reused", a
     ]),
     storage.GuardConflictError,
   );
-  assert.equal(round(await store.readGroup(groupId)).winner, uuid(2));
+  assert.equal(decodeDraw(await store.readGroup(groupId)).current, uuid(2));
 });
 
 test("Losik guards eligibility, remembers returning pupils and replaces the same draw 50 times", async (t) => {
@@ -47,7 +86,9 @@ test("Losik guards eligibility, remembers returning pupils and replaces the same
   });
   const read = () => observeGroup(store, groupId);
   const base = await read();
-  const proposed = round(base).pick(false);
+  const proposedPicker = decodeDraw(base);
+  pickStudent(proposedPicker, presentStudents(base));
+  const proposed = encodeDraw(proposedPicker);
   await setAbsent(store, base, [uuid(1)], true);
   await assert.rejects(
     transactGroupChanges(store, base, [
@@ -62,7 +103,9 @@ test("Losik guards eligibility, remembers returning pupils and replaces the same
   );
   for (let i = 0; i < 50; i++) {
     const snap = await read();
-    const value = round(snap).pick(true);
+    const picker = decodeDraw(snap);
+    pickStudent(picker, presentStudents(snap));
+    const value = encodeDraw(picker);
     await transactGroupChanges(store, snap, [
       {
         op: "put",
@@ -76,13 +119,25 @@ test("Losik guards eligibility, remembers returning pupils and replaces the same
   assert.equal((await store.list({ kind: "draw", groupId })).length, 1);
   assert.deepEqual(saved.draw.value, {
     status: "realized",
+    mode: "single",
     winnerId: uuid(2),
     queue: [],
+    served: [],
     drawnIds: [uuid(2)],
     noRepeat: 1,
   });
   await setAbsent(store, saved, [uuid(2)], true);
-  assert.deepEqual(round(await read()).remaining, []);
+  const hidden = decodeDraw(await read());
+  assert.equal(hidden.current, "");
+  assert.deepEqual(hidden.drawn, [uuid(2)]);
   await setAbsent(store, await read(), [uuid(1), uuid(2)], false);
-  assert.deepEqual(round(await read()).remaining, [uuid(1)]);
+  const restored = await read();
+  const decoded = decodeDraw(restored);
+  assert.deepEqual(decoded.drawn, [uuid(2)]);
+  assert.deepEqual(
+    presentStudents(restored)
+      .filter((person) => !decoded.drawn.includes(person.id))
+      .map((person) => person.id),
+    [uuid(1)],
+  );
 });

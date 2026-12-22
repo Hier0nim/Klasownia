@@ -1,10 +1,6 @@
 import type { ActivityHeader, LockerSession, Roster, Tournament } from "../app/workspace-schema.ts";
 import type { CabinetSet } from "../features/ocenomat/types.ts";
 
-/** JSON-safe local recovery data stored beside records in the same transaction. */
-export type JsonValue =
-  null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
-
 export const TOOL_OWNERS = ["losik", "sklady", "gramy", "ocenomat"] as const;
 export type ToolOwner = (typeof TOOL_OWNERS)[number];
 
@@ -306,20 +302,6 @@ export type RecordRemove = {
 
 export type RecordChange = RecordPut | RecordRemove;
 
-export type RecoveryChange =
-  | {
-      readonly op: "put";
-      readonly key: string;
-      readonly owner: string;
-      readonly expected: ExpectedVersion;
-      readonly value: JsonValue;
-    }
-  | {
-      readonly op: "remove";
-      readonly key: string;
-      readonly expected: string;
-    };
-
 declare const fenceBrand: unique symbol;
 
 /** Opaque store generation fence captured by actions before an edit begins. */
@@ -367,15 +349,7 @@ export interface PendingEncodePlan {
 /** Explicit timestamp-free commit intent verified inside one serialized readwrite transaction. */
 export interface TransactionRequest extends PendingEncodePlan {
   readonly fence: StoreFence;
-  readonly recoveries?: readonly RecoveryChange[];
   readonly signal?: AbortSignal;
-}
-
-export interface StoredRecovery {
-  readonly key: string;
-  readonly owner: string;
-  readonly value: JsonValue;
-  readonly version: string;
 }
 
 export interface StoredPending {
@@ -430,7 +404,6 @@ export interface CommittedChange {
 export interface CommitResult {
   readonly revision: number;
   readonly changes: readonly CommittedChange[];
-  readonly recoveryKeys: readonly string[];
 }
 
 export type Unsubscribe = () => void;
@@ -442,7 +415,6 @@ export interface SubscriptionOptions {
 export type RecordsListener<K extends RecordKind> = (
   records: readonly StoredRecordFor<K>[],
 ) => void;
-export type RecoveriesListener = (records: readonly StoredRecovery[]) => void;
 
 /** Metadata needed by the group selector; excludes profiles, work and preferences. */
 export interface GroupDirectoryEntry {
@@ -509,21 +481,13 @@ export interface ClassroomStore {
   read<K extends RecordKind>(ref: RefOf<K>): Promise<StoredRecordFor<K> | undefined>;
   list<K extends RecordKind>(scope: ScopedRefOf<K>): Promise<readonly StoredRecordFor<K>[]>;
 
-  getRecovery(key: string): Promise<StoredRecovery | undefined>;
-  listRecoveries(owner: string): Promise<readonly StoredRecovery[]>;
-
-  /** Atomically verifies fence, mandatory guards and dependencies, then stores changes, revision, recovery and enrolled pending bytes. */
+  /** Atomically verifies fence, mandatory guards and dependencies, then stores changes, revision and enrolled pending bytes. */
   transact(request: TransactionRequest): Promise<CommitResult>;
 
   /** Scoped liveQuery subscriptions deliver committed snapshots and terminate on stale generation. */
   subscribe<K extends RecordKind>(
     scope: ScopedRefOf<K>,
     listener: RecordsListener<K>,
-    options?: SubscriptionOptions,
-  ): Unsubscribe;
-  subscribeRecoveries(
-    owner: string,
-    listener: RecoveriesListener,
     options?: SubscriptionOptions,
   ): Unsubscribe;
 }

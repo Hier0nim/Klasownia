@@ -18,7 +18,8 @@ import {
   readReplicaState,
 } from "../../../src/storage/replica.ts";
 import { StorageDatabase } from "../../../src/storage/schema.ts";
-import { commitToken, rejectionOf } from "../../support/storage/store.ts";
+import { commitToken, createTestContext, rejectionOf } from "../../support/storage/store.ts";
+import { installIdbSpy } from "../../support/storage/indexed-db.ts";
 import { groupInitChanges, profileRef, uuid } from "../../support/records.ts";
 import { hasPending, installSnapshot, openReplica } from "../../../src/sync/delivery.ts";
 import { openTool } from "../../../src/app/tool-store.ts";
@@ -182,23 +183,14 @@ test("openReplica encodes durable pending UTF-8 JSON with optional game bases", 
   assert.deepEqual(decodePending(reopened[1]!.bytes)["gameBases"], [{ gameId, value: firstGame }]);
 });
 
-test("installSnapshot enrolls, replaces, preserves drafts and fences old generations", async (t) => {
+test("installSnapshot requires review for pending edits and fences old generations", async (t) => {
   const workspaceId = workspace();
   const generationOne = crypto.randomUUID();
   const generationTwo = crypto.randomUUID();
   const gameId = "lekcja/gra:1";
   const nextGameId = "lekcja/gra:2";
-  const draftKey = crypto.randomUUID();
-  const owner = uuid(700);
-  const draftValue = { text: "szkic", nested: { step: 2 } };
-  let admin = await openReplica(workspaceId, generationOne);
+  const admin = await openReplica(workspaceId, generationOne);
   t.after(() => admin.close());
-  await admin.store.transact({
-    fence: admin.store.fence,
-    guards: [],
-    changes: [],
-    recoveries: [{ op: "put", key: draftKey, owner, expected: "absent", value: draftValue }],
-  });
   await admin.store.transact({
     fence: admin.store.fence,
     guards: [],
@@ -219,7 +211,10 @@ test("installSnapshot enrolls, replaces, preserves drafts and fences old generat
     expected: uuid(703),
   };
   const snapshotGame = gameRecord(gameId, gameValue(gameId, "Zapis"), uuid(704));
-  await installSnapshot(admin, fullSnapshot(generationOne, 4, [snapshotGame], [deletedGuard]));
+  const snapshot = fullSnapshot(generationOne, 4, [snapshotGame], [deletedGuard]);
+  await assert.rejects(installSnapshot(admin, snapshot), ValidationError);
+  assert.equal(await hasPending(admin), true);
+  await installSnapshot(admin, snapshot, await admin.store.getRevision());
   assert.deepEqual(await admin.listPending(), []);
   assert.deepEqual(await admin.store.read(gameRef(gameId)), snapshotGame);
   const observed = await admin.store.observe([deletedTarget]);
@@ -232,8 +227,6 @@ test("installSnapshot enrolls, replaces, preserves drafts and fences old generat
     cursor: 4,
     installed: true,
   });
-  assert.deepEqual((await admin.store.getRecovery(draftKey))?.value, draftValue);
-  assert.ok((await admin.store.listRecoveries(workspaceId)).length >= 1);
 
   const oldPeers = await openReplica(workspaceId);
   t.after(() => oldPeers.close());
@@ -250,7 +243,11 @@ test("installSnapshot enrolls, replaces, preserves drafts and fences old generat
     ],
   });
   const replacement = gameRecord(nextGameId, gameValue(nextGameId, "Nowa"), uuid(705));
-  await installSnapshot(oldPeers, fullSnapshot(generationTwo, 2, [replacement]));
+  await installSnapshot(
+    oldPeers,
+    fullSnapshot(generationTwo, 2, [replacement]),
+    await oldPeers.store.getRevision(),
+  );
 
   const fencedRead = await rejectionOf(() => admin.store.read(gameRef(gameId)));
   assert.ok(fencedRead instanceof GenerationMismatchError);
@@ -282,7 +279,6 @@ test("installSnapshot enrolls, replaces, preserves drafts and fences old generat
   });
   assert.deepEqual(await next.store.read(gameRef(nextGameId)), replacement);
   assert.equal(await next.store.read(gameRef(gameId)), undefined);
-  assert.deepEqual((await next.store.getRecovery(draftKey))?.value, draftValue);
   assert.deepEqual(await next.listPending(), []);
   const invalidReplacement = await rejectionOf(() =>
     installSnapshot(
@@ -495,6 +491,90 @@ test("complete pulls install same-version game changes and advance the cursor at
   assert.equal((await admin.store.observe([deletedTarget])).records[0]?.status, "present");
 });
 
+test("a pull reads only the changed classroom dependencies", async (t) => {
+  const generation = uuid(800);
+  const admin = await createTestContext(t).open(
+    { kind: "enrolled", workspaceId: workspace() },
+    { generation },
+  );
+  const first = groupRecords(uuid(801), uuid(802), "Ola", uuid(803));
+  const second = groupRecords(uuid(804), uuid(805), "Jan", uuid(806));
+  await installSnapshot(admin, fullSnapshot(generation, 1, [...first, ...second]));
+  const spy = installIdbSpy();
+  t.after(() => spy.restore());
+  let cursor = 1;
+  for (const record of [
+    { kind: "timer", target: timerRef(), value: initialTimerValue(), version: uuid(810) },
+    gameRecord("test", gameValue("test"), uuid(811)),
+    { ...first.find((row) => row.kind === "profile")!, version: uuid(812) },
+  ]) {
+    spy.clear();
+    assert.equal(
+      await applyReplicaPull(admin, generation, cursor, {
+        generation,
+        cursor: ++cursor,
+        records: [record],
+        deleted: [],
+      }),
+      "applied",
+    );
+    const scans = spy.calls.filter(
+      (call) =>
+        call.store !== "dirtyScopes" &&
+        !call.range &&
+        ["getAll", "getAllKeys", "openCursor", "openKeyCursor"].includes(call.method),
+    );
+    assert.deepEqual(
+      scans.map((call) => call.store),
+      [],
+    );
+    const profiles = spy.calls.filter((call) => call.store === "profiles" && call.method !== "put");
+    if (record.kind === "profile") {
+      assert.deepEqual(
+        profiles.map((call) => call.range),
+        [{ lower: uuid(801), upper: uuid(801) }],
+      );
+    } else assert.deepEqual(profiles, []);
+  }
+});
+
+test("a pull cannot leave two active drafts in one slot or orphan an old quick list", async (t) => {
+  const generation = uuid(860);
+  const admin = await createTestContext(t).open(
+    { kind: "enrolled", workspaceId: workspace() },
+    { generation },
+  );
+  const groupId = uuid(861);
+  const roster = { classId: groupId, label: "7B", students: [], excluded: [] };
+  const setup = gameRecord("first", { ...gameValue("first"), roster }, uuid(862));
+  const other = gameRecord("second", { ...gameValue("second"), roster }, uuid(863));
+  const quick = groupRecords(groupId, uuid(864), "Jan", uuid(865)).map((row) => {
+    if (row.kind === "scope") return { ...row, value: { scope: "quick", tool: "losik" } } as const;
+    if (row.kind === "name") return { ...row, value: { name: null } };
+    return row;
+  });
+  const snapshot = fullSnapshot(generation, 1, [setup, ...quick]);
+  const records = snapshot.records.map((row) =>
+    row.kind === "quick" && row.target.tool === "losik" ? { ...row, value: { groupId } } : row,
+  );
+  await installSnapshot(admin, { ...snapshot, records });
+  for (const record of [
+    other,
+    { kind: "quick", target: quickRef("losik"), value: initialQuickValue(), version: uuid(866) },
+  ]) {
+    await assert.rejects(
+      applyReplicaPull(admin, generation, 1, {
+        generation,
+        cursor: 2,
+        records: [record],
+        deleted: [],
+      }),
+      ValidationError,
+    );
+  }
+  assert.equal((await readReplicaState(admin)).cursor, 1);
+});
+
 test("pull integrity validation rolls back an incoherent visible state", async (t) => {
   const workspaceId = workspace();
   const generation = crypto.randomUUID();
@@ -576,12 +656,8 @@ test("quarantine removes only transitive expected-token descendants and keeps un
     [b, c, i],
   );
   assert.equal(await hasDirtyReplicaScopes(admin), true);
-  const recoveries = await admin.store.listRecoveries(workspaceId);
-  const recoveredBatches = recoveries
-    .map((row) => row.value as { payload?: { batchId?: unknown } })
-    .map((value) => value.payload?.batchId)
-    .sort();
-  assert.deepEqual(recoveredBatches, [a, d, e, f, h].sort());
+  assert.equal((await admin.store.read(gameRef("lekcja/gra:a")))?.value.header.name, "A4");
+  assert.equal((await admin.store.read(gameRef("lekcja/gra:b")))?.value.header.name, "B3");
 
   const db = new StorageDatabase(
     `klasownia-classroom-enrolled-${encodeURIComponent(workspaceId)}`,

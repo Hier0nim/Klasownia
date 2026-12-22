@@ -2,14 +2,7 @@ import { Dexie, type Table, type Transaction } from "dexie";
 import { TOOL_OWNERS } from "./types.ts";
 import type { ToolOwner } from "./types.ts";
 import { initialQuickValue, initialTimerValue } from "../classroom/records.ts";
-import type {
-  RecordKind,
-  RecordRef,
-  RefOf,
-  StoredPending,
-  StoredRecovery,
-  StoredRecordFor,
-} from "./types.ts";
+import type { RecordKind, RefOf, StoredPending, StoredRecordFor } from "./types.ts";
 
 export interface RevisionRow {
   readonly id: "workspace";
@@ -21,7 +14,13 @@ export interface GenerationRow {
   readonly generation: string;
 }
 
-export type MetaRow = RevisionRow | GenerationRow;
+/** Local database lifetime. Snapshot installs replace only the server generation. */
+export interface LifetimeRow {
+  readonly id: "lifetime";
+  readonly lifetime: string;
+}
+
+export type MetaRow = RevisionRow | GenerationRow | LifetimeRow;
 
 export type RowFor<K extends RecordKind> = Omit<RefOf<K>, "kind"> & {
   readonly value: StoredRecordFor<K>["value"];
@@ -51,22 +50,6 @@ export interface DirtyScopeRow {
   readonly scope: string;
   readonly reason: string;
 }
-
-/** Latest authoritative server version for a record in a dirty scope. */
-export type ShadowRow =
-  | {
-      readonly key: string;
-      readonly target: RecordRef;
-      readonly status: "present";
-      readonly value: unknown;
-      readonly version: string;
-    }
-  | {
-      readonly key: string;
-      readonly target: RecordRef;
-      readonly status: "deleted";
-      readonly version: string;
-    };
 
 /** Version 1 stores kept so existing integration databases upgrade in place. */
 export const storageSchemaV1 = {
@@ -121,6 +104,7 @@ export async function initializeWorkspace(tx: Transaction, generation: string): 
   await tx.table<MetaRow, string>("meta").bulkPut([
     { id: "generation", generation },
     { id: "workspace", revision: 0 },
+    { id: "lifetime", lifetime: crypto.randomUUID() },
   ]);
   await tx.table("timers").put({
     id: TIMER_ROW_ID,
@@ -161,13 +145,11 @@ export class StorageDatabase extends Dexie {
   declare occupancies: Table<RowFor<"occupancy">, string>;
   declare scores: Table<RowFor<"score">, [string, string]>;
   declare timers: Table<RowFor<"timer"> & { readonly id: string }, string>;
-  declare recoveries: Table<StoredRecovery, string>;
   declare pending: Table<StoredPending, string>;
   declare batches: Table<BatchReservationRow, string>;
   declare tombstones: Table<TombstoneRow, string>;
   declare replica: Table<ReplicaRow, string>;
   declare dirtyScopes: Table<DirtyScopeRow, string>;
-  declare shadows: Table<ShadowRow, string>;
 
   constructor(name: string, options: StorageDatabaseOptions = {}) {
     super(name, {
@@ -182,5 +164,11 @@ export class StorageDatabase extends Dexie {
     this.version(3).stores(storageSchemaV3);
     this.version(4).stores(storageSchemaV4);
     this.version(5).stores({ games: "gameId, [value.data.stage+value.roster.classId]" });
+    // Conflict recovery uses the local records and a fresh pull. Keep dirty scopes and pending bytes.
+    this.version(6)
+      .stores({ shadows: null, recoveries: null })
+      .upgrade(async (tx) => {
+        await tx.table("meta").put({ id: "lifetime", lifetime: crypto.randomUUID() });
+      });
   }
 }

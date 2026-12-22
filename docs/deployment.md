@@ -11,11 +11,15 @@ Create `~/apps/klasownia/` with empty `data/` and `keys/` directories (all
 The rendered Compose config contains the Brevo key.
 
 - Proxy `https://api.klasownia.pl` to `127.0.0.1:$KLASOWNIA_PORT`. Preserve
-  `Origin`, cookies and preflight requests. Set
+  `Origin`, cookies and preflight requests. Forward WebSocket upgrades for
+  `/api/changes` to the same API instance. Set
   `X-Forwarded-For` and `X-Forwarded-Proto`. Omit query strings, cookies and
   bodies from logs.
 - Mount Cytrus outside the project. Test directory renames. Serve `klasownia/`
   at `https://klasownia.pl` without rewriting or caching `/` or `/shell.js`.
+  The public site always offers pairing through `https://api.klasownia.pl`.
+  No build variable is required. Check that an unpaired browser can open
+  "Moje dane" without contacting the API.
 - Restrict GitHub's `production` environment to `main`. Add the variables and
   secrets listed in the [deploy job](../.github/workflows/ci.yml) to that
   environment. Set `KNOWN_PROXY` to the trusted proxy IP as seen by the API

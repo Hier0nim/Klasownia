@@ -161,8 +161,12 @@ export async function nameQuickGroup(
   snapshot: GroupSnapshot,
   name: string,
 ): Promise<CommitResult> {
+  return transactGroupChanges(store, snapshot, quickNameChanges(snapshot, name));
+}
+
+export function quickNameChanges(snapshot: GroupSnapshot, name: string) {
   const occupied = occupiedQuickGroup(snapshot);
-  const changes = quickScopeTransitionChanges(
+  return quickScopeTransitionChanges(
     snapshot,
     occupied.tool,
     occupied.quick.version,
@@ -170,7 +174,6 @@ export async function nameQuickGroup(
     parseGroupName(name),
     null,
   );
-  return await transactGroupChanges(store, snapshot, changes);
 }
 
 export async function promoteGroup(

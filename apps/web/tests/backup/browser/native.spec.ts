@@ -87,8 +87,11 @@ test("a failed directory read after replacement preserves the restored draw thro
   });
   await page.getByTestId("backup-restore").click();
   await expect(page.getByTestId("workspace-status")).toContainText("Wczytano kopię");
+  const after = await workspace.openDataByKeyboard();
+  await after.expectReloadRequired();
   await workspace.reload();
   await losik.expectWinner(winner!);
+  expect(JSON.parse(await workspace.downloadBackup()).version).toBe(4);
 });
 
 test("an inconsistent directory is rejected before replacement", async ({ workspace, classes }) => {

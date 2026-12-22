@@ -15,6 +15,7 @@ export function validateQuickLinks(view: TransactionView): void {
 
   const before = slot ? view.current(slot, "quick slot")?.groupId : undefined;
   const after = slot ? view.requireFinal(slot, "quick slot").groupId : undefined;
+  let cabinetGroup = after;
   if (slot) {
     if (before === undefined)
       throw new ValidationError("Quick slots are initialized only by storage opening.");
@@ -28,11 +29,13 @@ export function validateQuickLinks(view: TransactionView): void {
           `Quick slot ${slot.tool} does not match previous group ${before}.`,
         );
       }
-      if (view.final(ref, "previous quick group")?.scope === "quick") {
+      const retained = view.final(ref, "previous quick group");
+      if (retained?.scope === "quick") {
         throw new ValidationError(
           `Replacing quick group ${before} requires naming, promoting or deleting it.`,
         );
       }
+      if (!after && retained) cabinetGroup = before;
     }
     if (after != null) {
       const ref = scopeRef(after);
@@ -56,6 +59,13 @@ export function validateQuickLinks(view: TransactionView): void {
     if (!attached && slot?.tool === "gramy" && after && target.kind === "game") {
       const game = view.final(target, "quick list attachment");
       if (game?.data.stage === "setup" && game.roster?.classId === after) {
+        attached = true;
+        continue;
+      }
+    }
+    if (!attached && slot?.tool === "ocenomat" && cabinetGroup && target.kind === "cabinet") {
+      const cabinet = view.final(target, "quick list attachment");
+      if (cabinet?.session?.rosterKey === "class:" + cabinetGroup) {
         attached = true;
         continue;
       }

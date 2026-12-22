@@ -121,6 +121,55 @@ test("the active game cannot move a started fixture or rewrite its pairing", asy
   await save(version);
 });
 
+for (const variant of ["missing", "duplicate", "distinct"] as const) {
+  test(`live games with ${variant} team IDs reject reorder but keep score and clock edits`, async (t) => {
+    const { store } = await createTestContext(t).open();
+    const value = gameValue("cup", "Cup");
+    value.data.stage = "live";
+    value.data.teams = ["A", "B"].map((name) => ({
+      name,
+      members: [],
+      ...(variant === "missing"
+        ? {}
+        : { teamId: variant === "duplicate" ? "same" : name.toLowerCase() }),
+    }));
+    value.data.matches = [
+      {
+        a: 0,
+        b: 1,
+        slot: 1,
+        court: 1,
+        started: true,
+        done: false,
+        score: [1, 0],
+        clock: { seconds: 60, left: 60, ends: 0 },
+      },
+    ];
+    const save = (expected: string) =>
+      store.transact({
+        fence: store.fence,
+        guards: [],
+        changes: [{ op: "put", target: gameRef("cup"), expected, value }],
+      });
+    const version = commitToken(await save("absent"));
+    const teams = value.data.teams;
+    value.data.teams = [...teams].reverse();
+    await assert.rejects(save(version), ValidationError);
+    assert.deepEqual((await store.read(gameRef("cup")))?.value, {
+      ...value,
+      data: { ...value.data, teams },
+    });
+    value.data.teams = teams;
+    value.data.matches[0].score = [2, 0];
+    value.data.matches[0].clock.left = 45;
+    await save(version);
+    const saved = (await store.read(gameRef("cup")))?.value.data;
+    assert.deepEqual(saved?.teams, teams);
+    assert.deepEqual(saved?.matches[0].score, [2, 0]);
+    assert.equal(saved?.matches[0].clock.left, 45);
+  });
+}
+
 function cabinetValue(id = cabinetId): CabinetRecord {
   return {
     machine: {
@@ -192,6 +241,11 @@ test("game and cabinet shapes and UI IDs are validated against their targets", (
     /match cabinetId/,
   );
   assert.throws(() => parseGameValue({ ...gameValue(), extra: true }, "game"), ValidationError);
+  assert.throws(
+    () =>
+      parseGameValue({ ...gameValue(), header: { ...gameValue().header, extra: true } }, "game"),
+    ValidationError,
+  );
   assert.throws(
     () => parseGameValue({ ...gameValue(), data: { ...gameValue().data, courts: 0 } }, "game"),
     ValidationError,
@@ -509,7 +563,6 @@ test("a populated version 1 database upgrades in place without losing records", 
   const participantId = uuid(803);
   const removedId = uuid(804);
   const removedVersion = uuid(805);
-  const recoveryKey = uuid(806);
   const legacy = new Dexie("klasownia-classroom-unpaired", {
     indexedDB: ctx.factory,
     IDBKeyRange,
@@ -555,12 +608,6 @@ test("a populated version 1 database upgrades in place without losing records", 
         delete row.kind;
         await tx.table(tables[change.target.kind]!).put(row);
       }
-      await tx.table("recoveries").put({
-        key: recoveryKey,
-        owner: groupId,
-        value: { text: "szkic" },
-        version: generation,
-      });
       await tx.table("tombstones").put({
         key: refKey(profileRef(groupId, removedId)),
         version: removedVersion,
@@ -578,7 +625,6 @@ test("a populated version 1 database upgrades in place without losing records", 
     (await store.readGroup(groupId)).profiles.get(participantId)?.value.displayName,
     "Ola",
   );
-  assert.deepEqual((await store.getRecovery(recoveryKey))?.value, { text: "szkic" });
   const tombstone = await store.observe([profileRef(groupId, removedId)]);
   assert.deepEqual(tombstone.records, [
     {

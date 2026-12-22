@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gameRef, quickRef, refKey, scopeRef, timerRef } from "../../../src/classroom/records.ts";
+import { gameRef, quickRef, scopeRef, timerRef } from "../../../src/classroom/records.ts";
 import {
   TOOL_OWNERS,
   ValidationError,
@@ -12,10 +12,12 @@ import {
   acknowledgeReplicaPending,
   applyReplicaPull,
   hasDirtyReplicaScopes,
+  quarantineReplicaPending,
   readDeliveryHead,
   readReplicaState,
 } from "../../../src/storage/replica.ts";
 import { StorageDatabase } from "../../../src/storage/schema.ts";
+import { getStoreBackend } from "../../../src/storage/store.ts";
 import type {
   GameRecord,
   RecordChange,
@@ -23,7 +25,9 @@ import type {
   StoredRecord,
 } from "../../../src/storage/types.ts";
 import {
+  checkSubmission,
   installSnapshot,
+  DeliveryError,
   openReplica,
   startDelivery,
   hasPending,
@@ -32,7 +36,7 @@ import {
   type ReplicaSnapshot,
 } from "../../../src/sync/delivery.ts";
 import { groupInitChanges, scopeValue, uuid } from "../../support/records.ts";
-import { commitToken, rejectionOf } from "../../support/storage/store.ts";
+import { commitToken, createTestContext, rejectionOf } from "../../support/storage/store.ts";
 
 function gameValue(id: string, name = "Lekcja"): GameRecord {
   return {
@@ -230,7 +234,8 @@ test("delivery retries immutable bytes after backoff and preserves them across r
       attempts += 1;
       times.push(Date.now());
       sent.push(new Uint8Array(bytes));
-      if (attempts === 1) throw new Error("network down");
+      // Only a typed rejection permits quarantine, even if a network error has the same message.
+      if (attempts === 1) throw new Error("conflict");
     },
     async pull() {
       return { generation, cursor: 1, records: [], deleted: [] };
@@ -277,21 +282,184 @@ test("delivery retries immutable bytes after backoff and preserves them across r
   assert.equal(await hasPending(durable), false);
 });
 
+test("stopping delivery aborts unfinished write preparation without dropping pending work", async (t) => {
+  const workspaceId = crypto.randomUUID();
+  const generation = crypto.randomUUID();
+  const admin = await openReplica(workspaceId, generation);
+  t.after(() => admin.close());
+  await installSnapshot(admin, baselineSnapshot(generation, 0));
+  const version = await editGame(admin, "lekcja/gra:1", "absent", "Lokalna");
+  const storedBytes = (await admin.getPending(version))!.bytes;
+  const started = deferred<AbortSignal>();
+  const reply = deferred<void>();
+  const states = recordStates();
+  const stop = startDelivery(
+    admin,
+    {
+      write(_bytes, _batch, signal) {
+        assert.ok(signal);
+        started.resolve(signal);
+        return reply.promise;
+      },
+      async pull() {
+        throw new Error("unexpected pull");
+      },
+    },
+    states.notify,
+  );
+  t.after(stop);
+  const signal = await started.promise;
+  assert.equal(signal.aborted, false);
+  stop();
+  assert.equal(signal.aborted, true);
+  reply.resolve();
+  assert.equal(states.states.includes("offline"), false);
+  assert.equal(await hasPending(admin), true);
+  assert.deepEqual((await admin.getPending(version))!.bytes, storedBytes);
+});
+
+test("a missing pending revision cannot hide unsent work from sign-out or delivery", async (t) => {
+  const context = createTestContext(t);
+  const profile = { kind: "enrolled", workspaceId: crypto.randomUUID() } as const;
+  const generation = uuid(902);
+  const admin = await context.open(profile, { generation });
+  await installSnapshot(admin, baselineSnapshot(generation, 1));
+  const target = timerRef();
+  for (const workMs of [70000, 80000]) {
+    const timer = await admin.store.read(target);
+    assert.ok(timer);
+    const value = { status: "stopped", settings: { ...timer.value.settings, workMs } } as const;
+    await admin.store.transact({
+      fence: admin.store.fence,
+      guards: [],
+      changes: [{ op: "put", target, expected: timer.version, value }],
+    });
+    if (workMs === 70000) {
+      const { head } = await readDeliveryHead(admin);
+      assert.ok(head);
+      await getStoreBackend(admin).db.pending.put(Object.assign({}, head, { revision: null }));
+      assert.equal(await hasPending(admin), true);
+    }
+  }
+  admin.close();
+  const reopened = await context.open(profile);
+  await assert.rejects(readDeliveryHead(reopened), ValidationError);
+  await assert.rejects(installSnapshot(reopened, baselineSnapshot(generation, 2)), ValidationError);
+  assert.match(await reopened.exportBackup(), /"workMs":80000/);
+});
+
+test("unreadable pending bytes block pulls through reopen until a reviewed replacement", async (t) => {
+  const context = createTestContext(t);
+  const profile = { kind: "enrolled", workspaceId: crypto.randomUUID() } as const;
+  const generation = uuid(901);
+  const admin = await context.open(profile, {
+    generation,
+    encodePending: () => new Uint8Array([0xff]),
+  });
+  const snapshot = baselineSnapshot(generation, 1);
+  await installSnapshot(admin, snapshot, 0);
+  const target = timerRef();
+  const timer = await admin.store.read(target);
+  assert.ok(timer);
+  const local = {
+    status: "stopped",
+    settings: { ...timer.value.settings, workMs: 70000 },
+  } as const;
+  await admin.store.transact({
+    fence: admin.store.fence,
+    guards: [],
+    changes: [{ op: "put", target, expected: timer.version, value: local }],
+  });
+  const revision = await admin.store.getRevision();
+  const remote = baselineSnapshot(generation, 2);
+  const calls: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const handle = attempt === 0 ? admin : await context.open(profile);
+    const states = recordStates();
+    const stop = startDelivery(
+      handle,
+      {
+        async write() {
+          calls.push("write");
+        },
+        async pull() {
+          calls.push("pull");
+          return remote;
+        },
+      },
+      states.notify,
+    );
+    t.after(stop);
+    await states.waitFor("attention");
+    stop();
+    assert.deepEqual(calls, []);
+    assert.equal(await applyReplicaPull(handle, generation, 1, remote), "pending");
+    assert.equal((await readReplicaState(handle)).cursor, 1);
+    assert.deepEqual((await handle.store.read(target))?.value, local);
+    assert.match(await handle.exportBackup(), /"workMs":70000/);
+    handle.close();
+  }
+  const reopened = await context.open(profile);
+  await assert.rejects(installSnapshot(reopened, remote, revision - 1), ValidationError);
+  await installSnapshot(reopened, remote, revision);
+  assert.equal(await hasPending(reopened), false);
+  assert.deepEqual((await reopened.store.read(target))?.value, initialTimerValue());
+});
+
+test("a malformed game base keeps the pending edit available for recovery", async (t) => {
+  const workspaceId = crypto.randomUUID();
+  const generation = uuid(902);
+  const gameId = "game";
+  const before = gameRecord(gameId, gameValue(gameId), uuid(903));
+  const admin = await createTestContext(t).open(
+    { kind: "enrolled", workspaceId },
+    {
+      generation,
+      encodePending: ({ batchId, plan }) =>
+        new TextEncoder().encode(
+          JSON.stringify({
+            workspaceId,
+            generation,
+            batchId,
+            ...plan,
+            gameBases: [{ gameId, value: gameValue("different") }],
+          }),
+        ),
+    },
+  );
+  await installSnapshot(admin, baselineSnapshot(generation, 1, [before]), 0);
+  const batch = await editGame(admin, gameId, before.version, "Lokalna");
+  await assert.rejects(quarantineReplicaPending(admin, batch, "invalid"), ValidationError);
+  const states = recordStates();
+  const calls: string[] = [];
+  t.after(
+    startDelivery(
+      admin,
+      {
+        async write() {
+          calls.push("write");
+          throw new DeliveryError("invalid");
+        },
+        async pull() {
+          calls.push("pull");
+          return baselineSnapshot(generation, 2, [before]);
+        },
+      },
+      states.notify,
+    ),
+  );
+  await states.waitFor("attention");
+  assert.deepEqual(calls, []);
+  assert.equal((await readDeliveryHead(admin)).head?.batchId, batch);
+  assert.match(await admin.exportBackup(), /Lokalna/);
+});
+
 test("delivery quarantines rejected descendants and lets unrelated batches continue", async (t) => {
   const workspaceId = crypto.randomUUID();
   const generation = crypto.randomUUID();
   const admin = await openReplica(workspaceId, generation);
   t.after(() => admin.close());
   await installSnapshot(admin, baselineSnapshot(generation, 0));
-  const draftKey = crypto.randomUUID();
-  const owner = uuid(910);
-  const draft = { text: "szkic", step: 4 };
-  await admin.store.transact({
-    fence: admin.store.fence,
-    guards: [],
-    changes: [],
-    recoveries: [{ op: "put", key: draftKey, owner, expected: "absent", value: draft }],
-  });
   const first = await editGame(admin, "lekcja/gra:1", "absent", "Pierwsza");
   const second = await editGame(admin, "lekcja/gra:2", "absent", "Druga");
   const third = await editGame(admin, "lekcja/gra:1", first, "Trzecia");
@@ -309,7 +477,7 @@ test("delivery quarantines rejected descendants and lets unrelated batches conti
       async write(bytes) {
         const body = decodeBatch(bytes);
         writes.push(body.batchId);
-        if (body.batchId === first) throw new Error("conflict");
+        if (body.batchId === first) throw new DeliveryError("conflict");
       },
       async pull(requestedGeneration, cursor) {
         pulls.push({ generation: requestedGeneration, cursor });
@@ -325,18 +493,12 @@ test("delivery quarantines rejected descendants and lets unrelated batches conti
   assert.deepEqual(writes, [first, second]);
   assert.deepEqual(pulls[0], { generation, cursor: 0 });
   assert.equal(await hasPending(admin), false);
-  assert.deepEqual((await admin.store.getRecovery(draftKey))?.value, draft);
-  const recoveries = await admin.store.listRecoveries(workspaceId);
-  const quarantined = recoveries
-    .map((row) => row.value as { batchId?: unknown; reason?: unknown })
-    .filter((value) => value && value.reason === "conflict")
-    .map((value) => value.batchId)
-    .sort();
-  assert.deepEqual(quarantined, [first, third].sort());
+  assert.equal(await hasDirtyReplicaScopes(admin), true);
+  assert.equal((await admin.store.read(gameRef("lekcja/gra:1")))?.version, third);
   assert.equal((await readReplicaState(admin)).cursor, 1);
 });
 
-test("delivery shadows dirty scopes, preserves local export, reports durable attention and clears on installSnapshot", async (t) => {
+test("delivery preserves conflicting local records for export until a reviewed replacement", async (t) => {
   const workspaceId = crypto.randomUUID();
   const generation = crypto.randomUUID();
   const gameA = "lekcja/gra:a";
@@ -366,7 +528,7 @@ test("delivery shadows dirty scopes, preserves local export, reports durable att
       async write(bytes) {
         const body = decodeBatch(bytes);
         writes.push(body.batchId);
-        if (body.batchId === batchA) throw new Error("conflict");
+        if (body.batchId === batchA) throw new DeliveryError("conflict");
       },
       async pull(requestedGeneration, cursor) {
         pulls.push({ generation: requestedGeneration, cursor });
@@ -382,7 +544,7 @@ test("delivery shadows dirty scopes, preserves local export, reports durable att
   );
   t.after(stop);
   await states.waitFor("attention");
-  await waitFor(async () => (await readReplicaState(admin)).cursor === 2, "shadow installation");
+  await waitFor(async () => (await readReplicaState(admin)).cursor === 2, "post-conflict pull");
   assert.deepEqual(writes, [batchA, batchB]);
   assert.deepEqual(pulls, [{ generation, cursor: 1 }]);
   assert.equal(await hasPending(admin), false);
@@ -398,26 +560,6 @@ test("delivery shadows dirty scopes, preserves local export, reports durable att
   assert.equal(exportedGameA.value.header.name, "Lokalna A");
   assert.equal(exported.includes("Scalona"), false);
 
-  const inspect = new StorageDatabase(
-    `klasownia-classroom-enrolled-${encodeURIComponent(workspaceId)}`,
-    {},
-  );
-  await inspect.open();
-  try {
-    const shadows = await inspect.shadows.toArray();
-    assert.equal(shadows.length, 1);
-    assert.equal(shadows[0]?.key, refKey(gameRef(gameA)));
-    assert.equal(shadows[0]?.status, "present");
-    if (shadows[0]?.status === "present") {
-      assert.equal((shadows[0].value as GameRecord).header.name, "Scalona");
-    }
-    assert.deepEqual(
-      (await inspect.dirtyScopes.toArray()).map((row) => row.scope),
-      [`game:${gameA}`],
-    );
-  } finally {
-    inspect.close();
-  }
   stop();
 
   const restarted = await openReplica(workspaceId, generation);
@@ -442,13 +584,11 @@ test("delivery shadows dirty scopes, preserves local export, reports durable att
   stopRestart();
   assert.equal(restartStates.states.includes("confirmed"), false);
 
-  assert.equal((await restarted.store.listRecoveries(workspaceId)).length, 1);
   await installSnapshot(
     restarted,
     baselineSnapshot(generation, 3, [serverGameA, serverGameC]),
     await restarted.store.getRevision(),
   );
-  assert.deepEqual(await restarted.store.listRecoveries(workspaceId), []);
   assert.equal(await hasDirtyReplicaScopes(restarted), false);
   assert.equal((await restarted.store.read(gameRef(gameA)))?.value.header.name, "Scalona");
   const resolvedExport = await restarted.exportBackup();
@@ -656,7 +796,7 @@ test("delivery reports generation fences, revoked devices and validation failure
     admin,
     {
       async write() {
-        throw new Error("generation");
+        throw new DeliveryError("generation");
       },
       async pull() {
         throw new Error("unexpected pull");
@@ -674,7 +814,7 @@ test("delivery reports generation fences, revoked devices and validation failure
     admin,
     {
       async write() {
-        throw new Error("revoked");
+        throw new DeliveryError("revoked");
       },
       async pull() {
         throw new Error("unexpected pull");
@@ -849,13 +989,13 @@ test("pulling a winning quick list expands dirty scopes and still installs unrel
       async write(bytes) {
         const body = decodeBatch(bytes);
         writes.push(body.batchId);
-        if (body.batchId === localQuickBatch) throw new Error("conflict");
+        if (body.batchId === localQuickBatch) throw new DeliveryError("conflict");
       },
       async pull(requestedGeneration, cursor) {
         return {
           generation: requestedGeneration,
-          cursor: cursor + 1,
-          records: [...remoteRecords, remoteGame],
+          cursor: 2,
+          records: cursor === 1 ? [...remoteRecords, remoteGame] : [],
           deleted: [],
         };
       },
@@ -894,9 +1034,6 @@ test("pulling a winning quick list expands dirty scopes and still installs unrel
       (await inspect.dirtyScopes.toArray()).map((row) => row.scope).sort(),
       [`group:${localGroupId}`, `group:${remoteGroupId}`, "quick:losik"].sort(),
     );
-    const shadowKeys = new Set((await inspect.shadows.toArray()).map((row) => row.key));
-    assert.equal(shadowKeys.has(refKey(scopeRef(remoteGroupId))), true);
-    assert.equal(shadowKeys.has(refKey(quickRef("losik"))), true);
   } finally {
     inspect.close();
   }
@@ -1094,10 +1231,15 @@ test("installSnapshot rejects a stale expected local revision without replacing 
   assert.equal((await admin.store.read(gameRef(gameId)))?.value.header.name, "Lokalna");
   assert.equal(await admin.store.getRevision(), revision + 1);
   assert.equal((await readReplicaState(admin)).cursor, 1);
-  await installSnapshot(admin, replacement, await admin.store.getRevision());
+  const reviewed = { revision: await admin.store.getRevision() };
+  const pending = { batchId: localBatch };
+  await checkSubmission(admin, pending);
+  await checkSubmission(admin, reviewed);
+  await installSnapshot(admin, replacement, reviewed.revision);
+  await assert.rejects(checkSubmission(admin, pending), /Classroom changed/);
+  await assert.rejects(checkSubmission(admin, reviewed), /Classroom changed/);
   assert.deepEqual(await admin.listPending(), []);
   assert.deepEqual(await admin.store.read(gameRef(gameId)), serverGame);
   assert.equal((await readReplicaState(admin)).cursor, 2);
   assert.equal(await admin.store.getRevision(), revision + 2);
-  assert.equal(localBatch.length > 0, true);
 });

@@ -62,23 +62,6 @@ export class GuardConflictError extends Error {
   }
 }
 
-export interface RecoveryConflict {
-  readonly key: string;
-  readonly expected: ExpectedVersion;
-  readonly current: CurrentVersion;
-}
-
-export class RecoveryConflictError extends Error {
-  readonly code = "conflict";
-  readonly issue: RecoveryConflict;
-
-  constructor(issue: RecoveryConflict) {
-    super("The recovery entry version no longer matches.");
-    this.name = "RecoveryConflictError";
-    this.issue = issue;
-  }
-}
-
 export class PendingBatchConflictError extends Error {
   readonly code = "pendingConflict";
   readonly batchId: string;

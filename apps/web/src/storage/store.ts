@@ -5,17 +5,16 @@ import {
   GenerationMismatchError,
   GuardConflictError,
   PendingBatchConflictError,
-  RecoveryConflictError,
   StoreClosedError,
   StoreFenceError,
   TransactionAbortedError,
   ValidationError,
   type GuardIssue,
-  type RecoveryConflict,
 } from "./errors.ts";
 import {
   initializeWorkspace,
   StorageDatabase,
+  type LifetimeRow,
   type MetaRow,
   type RevisionRow,
   type GenerationRow,
@@ -68,8 +67,6 @@ import {
   type RecordKind,
   type RecordRef,
   type RecordsListener,
-  type RecoveriesListener,
-  type RecoveryChange,
   type RefOf,
   type ScopedRef,
   type ScopedRefOf,
@@ -78,7 +75,6 @@ import {
   type StoreProfile,
   type StoredPending,
   type StoredRecordFor,
-  type StoredRecovery,
   type SubscriptionOptions,
   type TransactionRequest,
   type UnpairedOpenOptions,
@@ -105,6 +101,13 @@ function requireGeneration(row: MetaRow | undefined, generation: string): Genera
   return row;
 }
 
+function requireLifetime(row: MetaRow | undefined, lifetime: string): LifetimeRow {
+  if (!row || row.id !== "lifetime" || row.lifetime !== lifetime) {
+    throw new GenerationMismatchError();
+  }
+  return row;
+}
+
 function requireRevision(row: MetaRow | undefined): RevisionRow {
   if (!row || row.id !== "workspace" || !Number.isSafeInteger(row.revision) || row.revision < 0) {
     throw new GenerationMismatchError("Workspace metadata has an invalid revision.");
@@ -121,25 +124,11 @@ function planTables(
   for (const { target } of [...plan.guards, ...plan.changes]) {
     tables.add(targetTable(db, target.kind));
   }
-  if (plan.guards.length > 0 || plan.changes.length > 0) {
-    tables.add(db.tombstones);
-  }
-  if ((plan.recoveries?.length ?? 0) > 0) {
-    tables.add(db.recoveries);
-  }
+  tables.add(db.tombstones);
   if (queuesPending) {
     tables.add(db.pending);
   }
   return [...tables];
-}
-
-function mapRecoveryRow(row: StoredRecovery): StoredRecovery {
-  return {
-    key: row.key,
-    owner: row.owner,
-    value: row.value,
-    version: requireStoredVersion(row.version, "Stored recovery"),
-  };
 }
 
 function fingerprint(value: unknown): string {
@@ -150,14 +139,18 @@ function fingerprint(value: unknown): string {
 export interface StoreBackend {
   readonly db: StorageDatabase;
   readonly generation: string;
+  readonly lifetime: string;
   readonly workspaceId: string | undefined;
   assertOpen(): void;
+  /** Rejects inside a meta transaction if the handle belongs to another local database lifetime or generation. */
+  assertLifetime(): Promise<void>;
 }
 
 export interface StoreImplementationOptions {
   readonly encoder?: PendingEncoder;
   readonly newId?: () => string;
   readonly workspaceId?: string;
+  readonly lifetime: string;
 }
 
 class StoreImplementation {
@@ -165,6 +158,7 @@ class StoreImplementation {
   private readonly db: StorageDatabase;
   private readonly generation: string;
   private readonly workspaceId: string | undefined;
+  private readonly lifetime: string;
   private readonly encoder: PendingEncoder | undefined;
   private readonly newId: (() => string) | undefined;
   private readonly cleanups = new Set<Unsubscribe>();
@@ -175,6 +169,7 @@ class StoreImplementation {
     this.db = db;
     this.generation = generation;
     this.workspaceId = options.workspaceId;
+    this.lifetime = options.lifetime;
     this.encoder = options.encoder;
     this.newId = options.newId;
     this.fence = Object.freeze({ generation }) as unknown as StoreFence;
@@ -184,8 +179,10 @@ class StoreImplementation {
     return {
       db: this.db,
       generation: this.generation,
+      lifetime: this.lifetime,
       workspaceId: this.workspaceId,
       assertOpen: () => this.assertOpen(),
+      assertLifetime: () => this.assertLifetime(),
     };
   }
 
@@ -449,21 +446,6 @@ class StoreImplementation {
     return entries;
   }
 
-  async getRecovery(keyInput: string): Promise<StoredRecovery | undefined> {
-    this.assertOpen();
-    const key = validateUuidField(keyInput, "key");
-    return this.readChecked([this.db.meta, this.db.recoveries], async () => {
-      const row = await this.db.recoveries.get(key);
-      return row ? mapRecoveryRow(row) : undefined;
-    });
-  }
-
-  async listRecoveries(ownerInput: string): Promise<readonly StoredRecovery[]> {
-    this.assertOpen();
-    const owner = validateUuidField(ownerInput, "owner");
-    return this.readChecked([this.db.meta, this.db.recoveries], () => this.queryRecoveries(owner));
-  }
-
   async getPending(batchIdInput: string): Promise<StoredPending | undefined> {
     this.assertOpen();
     const batchId = validateUuidField(batchIdInput, "batchId");
@@ -494,16 +476,14 @@ class StoreImplementation {
     const plan = prepareTransaction(request);
     this.assertFence(plan.fence);
     const batchId = this.nextBatchId();
-    const pendingEncoder =
-      this.encoder !== undefined && plan.changes.length > 0 ? this.encoder : undefined;
+    const pendingEncoder = this.encoder;
 
-    const { signal, recoveries = [] } = plan;
+    const { signal } = plan;
     return this.write(
       planTables(this.db, plan, !!pendingEncoder),
       async () => {
         const revisionRow = await this.readWritableRevisionRow();
         const observed = await this.checkGuardsAndChanges(plan);
-        await this.checkRecoveries(recoveries);
         await this.checkBatchUnused(batchId, pendingEncoder !== undefined);
         validateClassroomDomain(plan.changes, observed, await this.loadAddedProfileLabels(plan));
         await this.checkGameDrafts(plan);
@@ -523,7 +503,6 @@ class StoreImplementation {
           nextRevision,
           signal,
         );
-        await this.applyRecoveries(recoveries, batchId, signal);
         if (pendingBytes) {
           this.assertLive(signal);
           await this.db.pending.put({ batchId, bytes: pendingBytes, revision: nextRevision });
@@ -535,7 +514,6 @@ class StoreImplementation {
         return {
           revision: nextRevision,
           changes: committedChanges,
-          recoveryKeys: recoveries.map((recovery) => recovery.key),
         };
       },
       signal,
@@ -571,9 +549,8 @@ class StoreImplementation {
   }
 
   private async readWritableRevisionRow(): Promise<RevisionRow> {
-    requireGeneration(await this.db.meta.get("generation"), this.generation);
+    await this.assertLifetime();
     const revisionRow = requireRevision(await this.db.meta.get("workspace"));
-    this.assertOpen();
     if (revisionRow.revision >= Number.MAX_SAFE_INTEGER) {
       throw new ValidationError("Workspace revision cannot advance past Number.MAX_SAFE_INTEGER.");
     }
@@ -658,21 +635,6 @@ class StoreImplementation {
     return labels;
   }
 
-  private async checkRecoveries(recoveries: readonly RecoveryChange[]): Promise<void> {
-    for (const recovery of recoveries) {
-      const row = await this.db.recoveries.get(recovery.key);
-      const current = row ? requireStoredVersion(row.version, "Stored recovery") : "absent";
-      if (recovery.expected !== current) {
-        const issue: RecoveryConflict = {
-          key: recovery.key,
-          expected: recovery.expected,
-          current,
-        };
-        throw new RecoveryConflictError(issue);
-      }
-    }
-  }
-
   private async checkBatchUnused(batchId: string, queuesPending: boolean): Promise<void> {
     if (await this.db.batches.get(batchId)) {
       throw new PendingBatchConflictError(batchId);
@@ -748,27 +710,6 @@ class StoreImplementation {
     return committedChanges;
   }
 
-  private async applyRecoveries(
-    recoveries: readonly RecoveryChange[],
-    token: string,
-    signal: AbortSignal | undefined,
-  ): Promise<void> {
-    for (const recovery of recoveries) {
-      this.assertLive(signal);
-      if (recovery.op === "put") {
-        await this.db.recoveries.put({
-          key: recovery.key,
-          owner: recovery.owner,
-          value: recovery.value,
-          version: token,
-        });
-      } else {
-        await this.db.recoveries.delete(recovery.key);
-      }
-      this.assertLive(signal);
-    }
-  }
-
   subscribe<K extends RecordKind>(
     scopeInput: ScopedRefOf<K>,
     listener: RecordsListener<K>,
@@ -794,31 +735,11 @@ class StoreImplementation {
     );
   }
 
-  subscribeRecoveries(
-    ownerInput: string,
-    listener: RecoveriesListener,
-    options?: SubscriptionOptions,
-  ): Unsubscribe {
-    this.assertOpen();
-    const owner = validateUuidField(ownerInput, "owner");
-    return this.subscribeScoped<readonly StoredRecovery[]>(
-      [this.db.recoveries],
-      () => this.queryRecoveries(owner),
-      listener,
-      options,
-    );
-  }
-
   private async queryRecords<K extends RecordKind>(
     scope: ScopedRefOf<K>,
   ): Promise<readonly StoredRecordFor<K>[]> {
     const rows = await findRows(this.db, scope as unknown as ScopedRef);
     return rows.map((row) => storedFromRow(scope.kind, row) as unknown as StoredRecordFor<K>);
-  }
-
-  private async queryRecoveries(owner: string): Promise<readonly StoredRecovery[]> {
-    const rows = await this.db.recoveries.where("owner").equals(owner).sortBy("key");
-    return rows.map(mapRecoveryRow);
   }
 
   private subscribeScoped<T>(
@@ -875,8 +796,7 @@ class StoreImplementation {
   private readChecked<T>(tables: readonly Table[], reader: () => Promise<T>): Promise<T> {
     this.assertOpen();
     return this.db.transaction("r", tables, async () => {
-      this.assertOpen();
-      requireGeneration(await this.db.meta.get("generation"), this.generation);
+      await this.assertLifetime();
       return await reader();
     });
   }
@@ -893,6 +813,16 @@ class StoreImplementation {
     if (this.closed) {
       throw new StoreClosedError();
     }
+  }
+
+  private async assertLifetime(): Promise<void> {
+    this.assertOpen();
+    const [generationRow, lifetimeRow] = await Promise.all([
+      this.db.meta.get("generation"),
+      this.db.meta.get("lifetime"),
+    ]);
+    requireGeneration(generationRow, this.generation);
+    requireLifetime(lifetimeRow, this.lifetime);
   }
 
   private assertLive(signal: AbortSignal | undefined): void {
@@ -930,12 +860,9 @@ function createFeatureStore(impl: StoreImplementation): ClassroomStore & GroupDi
     read: impl.read.bind(impl),
     list: impl.list.bind(impl),
     listDirectory: impl.listDirectory.bind(impl),
-    getRecovery: impl.getRecovery.bind(impl),
-    listRecoveries: impl.listRecoveries.bind(impl),
     transact: impl.transact.bind(impl),
     subscribe: impl.subscribe.bind(impl),
     subscribeDirectory: impl.subscribeDirectory.bind(impl),
-    subscribeRecoveries: impl.subscribeRecoveries.bind(impl),
   });
 }
 
@@ -977,23 +904,29 @@ export async function openClassroomStore(
       return initializeWorkspace(tx, generation);
     });
     await db.open();
-    const generation = await db.transaction("r", db.meta, async () => {
+    const { generation, lifetime } = await db.transaction("r", db.meta, async () => {
       const generationRow = await db.meta.get("generation");
       const revisionRow = await db.meta.get("workspace");
+      const lifetimeRow = await db.meta.get("lifetime");
       if (!generationRow || generationRow.id !== "generation") {
         throw new GenerationMismatchError("The workspace generation metadata is missing.");
       }
       if (!revisionRow || revisionRow.id !== "workspace") {
         throw new GenerationMismatchError("The workspace revision metadata is missing.");
       }
+      if (!lifetimeRow || lifetimeRow.id !== "lifetime") {
+        throw new GenerationMismatchError("The workspace lifetime metadata is missing.");
+      }
       validateGeneration(generationRow.generation);
+      validateUuidField(lifetimeRow.lifetime, "Workspace lifetime");
       requireRevision(revisionRow);
       if (generationOption !== undefined && generationRow.generation !== generationOption) {
         throw new GenerationMismatchError();
       }
-      return generationRow.generation;
+      return { generation: generationRow.generation, lifetime: lifetimeRow.lifetime };
     });
     const impl = new StoreImplementation(db, generation, {
+      lifetime,
       ...(typeof encodePending === "function" ? { encoder: encodePending } : {}),
       ...(options.newId ? { newId: options.newId } : {}),
       ...(profile.kind === "enrolled" ? { workspaceId: profile.workspaceId } : {}),

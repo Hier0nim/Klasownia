@@ -1,8 +1,9 @@
 import { participantDialogs } from "./participant-dialogs.tsx";
 import { initialSelection, rememberSelections } from "./tab-session.ts";
 import { openWork } from "./tool-work.ts";
+import { activeGame, encodeGame } from "./game-work.ts";
 import { toolError } from "./tool-store.ts";
-import { decodeCopy } from "./group-work.ts";
+import { decodeCopy, saveTeamEdits } from "./group-work.ts";
 import { GroupResults } from "./group-results.tsx";
 import { planArrangement } from "../features/teams/arrangement.ts";
 import { displayNames } from "../features/participants/names.ts";
@@ -30,7 +31,6 @@ import { exportTools, previewTools, restoredClassroom, resumeBackupClocks } from
 import { id, initialGame, initialWorkspace, seedDemoRosters } from "./storage.ts";
 import {
   openParticipants,
-  reconcileTeams,
   CommittedReadError,
   directoryEntry,
   sessionRoster,
@@ -39,7 +39,6 @@ import {
   saveError,
   type ParticipantStore,
 } from "./participant-store.ts";
-import { setAbsent, removeGuest, nameQuickGroup } from "../features/participants/index.ts";
 import { tools, type Tool } from "./tools.ts";
 import { mountLibrary } from "../features/activities/library.tsx";
 import { createTimerCommands } from "../features/cyk/commands.ts";
@@ -48,7 +47,7 @@ import { createGameCommands } from "../features/gramy/commands.tsx";
 import { animateDraw } from "../features/losik/roulette.ts";
 import { mountTeamEditor } from "../features/teams/team-editor.tsx";
 import { TeamRosters } from "../features/teams/rosters.tsx";
-import { expireMatchClocks, pauseGameClocks, saveMatchTeams } from "../features/gramy/session.ts";
+import { pauseGameClocks, saveMatchTeams } from "../features/gramy/session.ts";
 import {
   activityIndex,
   activityRecord,
@@ -120,7 +119,7 @@ function choicesFor(tool: ActivityTool) {
 
 function publishGroups(removed?: string) {
   if (!local) return;
-  work?.groupsChanged();
+  work?.groupsChanged(removed);
   replaceClasses(
     [...local.groups.values()]
       .filter((group) => group.scope.value.scope === "class")
@@ -138,6 +137,10 @@ function publishGroups(removed?: string) {
         activateActivity(state, tool, freshActivity(tool, id()), false);
     }
     const group = local.groups.get(source(tool).classId);
+    if (tool !== "gramy" && group?.lifecycle.value.state === "archived") {
+      activateActivity(state, tool, freshActivity(tool, id()), false);
+      continue;
+    }
     if (group) {
       if (tool !== "gramy") work?.show(tool, group);
       projectSession(state, tool, group);
@@ -175,7 +178,6 @@ const boardWindowNotice = "Pełny ekran jest niedostępny. Tablica działa w okn
 let toastTimeout: ReturnType<typeof setTimeout> | undefined;
 let feedbackFrame = 0;
 let dialogAction: DialogAction | null = null;
-let dialogUsesWorkspaceSave = true;
 let dialogCompletion: {
   message?: string;
   resetForm?: () => void;
@@ -341,6 +343,13 @@ function prepareDialog() {
   clearDialog();
 }
 
+function publishGames(draft: Workspace) {
+  state.game = draft.game;
+  if (draft.sources.gramy) state.sources.gramy = draft.sources.gramy;
+  else delete state.sources.gramy;
+  (state.activities ??= {}).gramy = activityIndex(draft, "gramy");
+}
+
 /** Open the tool's lesson library. @param classFilter Limit the initial list to a class, if supplied. */
 function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
   if (local && tool !== "gramy") return showGroupWork(tool, local);
@@ -384,13 +393,32 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       dialog.close();
       if (changed) commit(tool);
     },
-    rename(key, name) {
-      const record = activityRecord(state, tool, key);
-      if (!record) return;
-      if (key === index().active.id) index().active.name = name;
-      else record.name = name;
-      if (tool === "gramy") work?.save(tool);
-      render();
+    rename(form, record, name, saved) {
+      void runDialogSave(
+        form,
+        async () => {
+          const key = record.id;
+          if (tool === "gramy" && work) {
+            const game = activityRecord(state, "gramy", key);
+            if (!game || game.data !== record.data) return staleGame;
+            try {
+              await work.saveGameProposal(encodeGame({ ...game, name }));
+            } catch (error) {
+              return toolError(error);
+            }
+          }
+          if (key === index().active.id) index().active.name = name;
+          else {
+            const library = index();
+            library.saved = library.saved.map((item) =>
+              item.id === key ? { ...item, name } : item,
+            );
+          }
+          render();
+          return "";
+        },
+        saved,
+      );
     },
     renameActions: (cancel) => (
       <DialogSaveActions
@@ -401,24 +429,12 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
       />
     ),
     resetRename: resetDialogSave,
-    archive(record) {
-      if (record.id === index().active.id) switchActivity(tool, freshActivity(tool, id()));
-      const archived = activityRecord(state, tool, record.id);
-      if (archived) archived.archived = true;
-      if (tool === "gramy") work?.save(tool);
-      render();
-    },
-    remove(record) {
-      const library = index();
-      if (!library.saved.some((item) => item.id === record.id && item.archived)) return;
-      library.saved = library.saved.filter((item) => item.id !== record.id || !item.archived);
-      if (tool === "gramy") work?.removeGame(record.id);
-      render();
-    },
-    restore(record) {
+    async change(record, action) {
       const latest = activityRecord(state, tool, record.id);
-      if (!latest) return;
+      if (!latest || latest.data !== record.data || !!latest.archived !== (action !== "archive"))
+        return announce(staleGame);
       if (
+        action === "restore" &&
         tool === "gramy" &&
         "stage" in latest.data &&
         latest.data.stage === "setup" &&
@@ -426,8 +442,28 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
         groupDraft(latest.roster.classId)
       )
         return announce("Ta grupa ma już szkic. Najpierw przenieś go do archiwum.");
-      delete latest.archived;
-      if (tool === "gramy") work?.save(tool);
+      const store = tool === "gramy" ? work : undefined;
+      const draft = store ? structuredClone(state) : state;
+      const library = activityIndex(draft, tool);
+      if (action === "remove") {
+        library.saved = library.saved.filter((item) => item.id !== record.id);
+      } else {
+        if (record.id === library.active.id) switchActivity(tool, freshActivity(tool, id()), draft);
+        const item = activityRecord(draft, tool, record.id)!;
+        if (action === "archive") item.archived = true;
+        else delete item.archived;
+      }
+      if (store) {
+        try {
+          await whileSubmitting(dialog, () =>
+            action === "remove" ? store.removeGame(record.id) : store.saveGames(draft),
+          );
+        } catch {
+          // The write queue reports the failure. Keep the saved list available for retry.
+          return;
+        }
+        publishGames(draft);
+      }
       render();
     },
   });
@@ -438,7 +474,7 @@ function showActivities<K extends ActivityTool>(tool: K, classFilter?: string) {
 async function showGroupWork(tool: "losik" | "sklady", db: ParticipantStore) {
   const key = source(tool).classId;
   try {
-    await work?.flush();
+    await work?.flushGroups();
     const copies =
       tool === "sklady" ? await db.store.list<"arrangement">({ kind: "arrangement" }) : [];
     if (db !== local || currentPage !== tool || dialog.open || key !== source(tool).classId) return;
@@ -599,6 +635,43 @@ function hasRosterChange(list: Roster) {
         JSON.stringify(entry.students))
   );
 }
+/** Back can change the route while the dialog still edits its original record. */
+function workspaceAction(action: DialogAction): DialogAction {
+  const tool = currentPage;
+  const db = local;
+  const game = state.game;
+  const clock = state.timer.clock;
+  return async (data, draft) => {
+    if (local !== db || (db && !work)) return "Otwórz edytor ponownie.";
+    if (tool === "gramy" && game !== state.game) return staleGame;
+    if (tool === "cyk" && clock !== state.timer.clock)
+      return "Odliczanie się zmieniło. Sprawdź je i ponów zmianę.";
+    const result = await action(data, draft);
+    if (result !== "" || !dialog.open) return result;
+    if (!work || (tool !== "gramy" && tool !== "cyk")) {
+      applyWorkspace(draft);
+      return "";
+    }
+    try {
+      if (tool === "gramy") await work.saveGameProposal(activeGame(draft));
+      else await work.saveTimerProposal(draft.timer);
+    } catch (error) {
+      return toolError(error);
+    }
+    if (tool === "gramy") {
+      state.game = draft.game;
+      activityIndex(state, "gramy").active = activityIndex(draft, "gramy").active;
+      if (draft.sources.gramy) state.sources.gramy = draft.sources.gramy;
+      else delete state.sources.gramy;
+      publishWorkspace();
+    } else {
+      Object.assign(state.timer, draft.timer);
+      render();
+    }
+    return "";
+  };
+}
+
 /** Open a native modal; a submit label supplies a form and its cancel action. */
 function openDialog(
   title: string,
@@ -609,12 +682,7 @@ function openDialog(
   { changed, ...completion }: typeof dialogCompletion & { changed?: () => boolean } = {},
 ) {
   prepareDialog();
-  const game = state.game;
-  dialogAction =
-    action && currentPage === "gramy" && saveScope === "workspace"
-      ? (data, draft) => (game === state.game ? action(data, draft) : staleGame)
-      : action;
-  dialogUsesWorkspaceSave = saveScope === "workspace";
+  dialogAction = action && saveScope === "workspace" ? workspaceAction(action) : action;
   dialogCompletion = completion;
   disposeDialog = renderSolid(() => {
     const frame = (
@@ -761,14 +829,15 @@ function drawGroups(form: HTMLFormElement, submitter: HTMLElement | null) {
         </p>
       ),
       "Odepnij i losuj",
-      (_, draft) => {
+      async (_, draft) => {
         if (group && local?.groups.get(current.classId) !== group)
           return "Lista się zmieniła. Ponów losowanie.";
         draft.sources.sklady = current;
         drawDivision(draft.groups, students);
+        if (group && local) await saveTeamEdits(local, group, draft.groups, []);
         return "";
       },
-      "workspace",
+      group ? "item" : "workspace",
       { message: "Wylosowano składy.", afterSave },
     );
     return;
@@ -816,32 +885,34 @@ function editTeams(forGame = false) {
       void runDialogSave(
         form,
         async () => {
-          // A live fixture references stable team indices, so only setup can change the team count.
+          if (local !== db || (db && !work)) return "Otwórz edytor ponownie.";
           if (forGame) {
             if (game !== state.game) return staleGame;
-            for (const match of game.matches.filter((match) => match.done))
-              saveMatchTeams(game, match);
-            game.teams = teams;
+            const next = structuredClone(game);
+            for (const match of next.matches.filter((match) => match.done))
+              saveMatchTeams(next, match);
+            next.teams = teams;
+            try {
+              await work?.saveGameProposal({ ...activeGame(state), data: next });
+            } catch (error) {
+              return toolError(error);
+            }
+            if (state.game === game) Object.assign(game, next);
           } else {
             if (
               state.groups !== groups ||
-              db !== local ||
-              (group && db?.groups.get(roster.classId) !== group)
+              (db && (!group || db.groups.get(roster.classId) !== group))
             )
               return "Lista się zmieniła. Sprawdź obecność i otwórz składy ponownie.";
             const existing = new Set(roster.students.map((student) => student.id));
             const added = teams.flatMap((team) =>
               team.members.filter((member) => !existing.has(member.id)),
             );
-            if (db && group && added.length) {
-              const current = sessionRoster(group);
-              const present = new Set(
-                current.students
-                  .filter((person) => !current.excluded.includes(person.id))
-                  .map((person) => person.id),
-              );
+            const locked = [...locks, ...added.map((member) => member.id)];
+            if (db && group) {
               try {
-                await db.saveAttendance(group, present, added);
+                await saveTeamEdits(db, group, { ...groups, teams, locked }, added);
+                if (local !== db || !dialog.contains(form)) return null;
               } catch (error) {
                 if (error instanceof CommittedReadError) {
                   if (dialog.contains(form)) dialog.close();
@@ -850,18 +921,11 @@ function editTeams(forGame = false) {
                 }
                 return saveError(error);
               }
-              if (local !== db || state.groups !== groups || !dialog.contains(form)) return null;
-            } else roster.students.push(...added);
-            locks.push(...added.map((member) => member.id));
-            groups.locked = locks;
-            groups.teams = teams;
-            const latest = db?.groups.get(roster.classId);
-            if (latest && added.length) reconcileTeams(state, latest);
-          }
-          try {
-            await work?.save(forGame ? "gramy" : "sklady");
-          } catch (error) {
-            return toolError(error);
+            } else {
+              roster.students.push(...added);
+              groups.locked = locked;
+              groups.teams = teams;
+            }
           }
           render();
           return "";
@@ -981,57 +1045,40 @@ async function configureLockerTurns() {
     "Zapisz zmiany",
     async (data, draft) => {
       const next = draft.lockerSessions?.[setId];
+      if (!db) return settings.apply(next) ?? "Sprawdź imiona gości.";
       const stale = "Zestaw się zmienił. Otwórz ustawienia ponownie.";
-      if (db && (local !== db || lockerSession !== session)) return stale;
-      if (db && slot && settings.key() === "new:ocenomat") {
+      if (local !== db || lockerSession !== session || !next) return stale;
+      const machine = ocenomat.active();
+      if (!work || machine?.id !== setId || machine.round?.boxes[0]?.id !== next.roundId)
+        return stale;
+      let refreshId: string | undefined;
+      if (slot && settings.key() === "new:ocenomat") {
         const students = readRoster(data, [], "edit");
         if (!students?.length) return "Wpisz co najmniej jedno imię.";
-        const saved = await db.saveQuick(slot, students).catch(async (error) => {
+        try {
+          refreshId = await work.attachLockerList(slot, students, machine, next, settings.mode());
+        } catch (error) {
           if (!(error instanceof GuardConflictError)) throw error;
           slot = await db.store.readQuickSlot("ocenomat");
           setQuickList(quickLabel());
-          return null;
-        });
-        if (!saved) return "Lista zmieniła się w innej karcie. Sprawdź ją i zapisz ponownie.";
-        if (local !== db || lockerSession !== session) return stale;
-        Object.assign(session, {
-          rosterKey: "class:" + saved.groupId,
-          mode: settings.mode(),
-          drawn: [],
-          served: [],
-          queue: [],
-          current: "",
-        });
-        projectLocker(session, saved);
-        await saveLockerTurns();
-        renderLockerTurns();
-        return "";
-      }
-      const result = settings.apply(next);
-      if (!db || result !== "" || !next) return result ?? "Sprawdź imiona gości.";
-      const group = groups.get(next.rosterKey);
-      if (group) {
-        const present = new Set(next.students.map((person) => person.id));
+          return "Lista zmieniła się w innej karcie. Sprawdź ją i zapisz ponownie.";
+        }
+      } else {
+        const result = settings.apply(next);
+        if (result !== "") return result ?? "Sprawdź imiona gości.";
+        const group = groups.get(next.rosterKey);
+        if (group && db.groups.get(next.rosterKey.slice(6)) !== group) return stale;
         const name = settings.listName().trim();
         if (settings.promote() && !name) return "Wpisz nazwę klasy.";
         if (name && settings.attendance()?.changed())
           return "Zapisz obecność i zmianę nazwy osobno.";
-        const latest = name
-          ? group.scope.value.scope === "quick" && !settings.promote()
-            ? await nameQuickGroup(db.store, group, name).then(() => db.refresh(group.groupId))
-            : await db.saveRoster(group, directoryEntry(group).students, name)
-          : await db.saveAttendance(
-              group,
-              present,
-              next.students.filter((person) => !group.profiles.has(person.id)),
-            );
-        if (latest.lifecycle.value.state !== "active") return "Ta lista jest w archiwum.";
-        projectLocker(next, latest);
+        refreshId = await work.saveLockerSettings(machine, next, group, name, settings.promote());
       }
-      if (local !== db || lockerSession !== session) return stale;
+      if (local !== db || lockerSession !== session) return "";
+      // A failed refresh must not let the next turn save the previous roster.
       Object.assign(session, next);
-      await saveLockerTurns();
       renderLockerTurns();
+      if (refreshId) await db.refresh(refreshId);
       return "";
     },
     db ? "item" : "workspace",
@@ -1120,7 +1167,7 @@ export const lockerTurnPicker = {
     delete lockerSessions[setId];
   },
   show: showLockerTurns,
-  configure: configureLockerTurns,
+  configure: () => openGroupEditor("ocenomat", configureLockerTurns),
   session: displayedLockerTurns,
   actions: {
     draw: () => changeLockerTurn("draw"),
@@ -1166,9 +1213,7 @@ function handOffTeams(teams: Team[]) {
     draft.game.teams = teams;
     draft.sources.gramy = structuredClone(roster);
     await work?.saveGames(draft);
-    state.game = draft.game;
-    state.sources.gramy = draft.sources.gramy;
-    (state.activities ??= {}).gramy = activityIndex(draft, "gramy");
+    publishGames(draft);
     clearTeamDestination();
     location.hash = "/gramy";
     return "";
@@ -1216,11 +1261,18 @@ const timerCommands = createTimerCommands(state.timer, {
   commit: () => commit("cyk"),
   confirm: confirmAction,
   setNow,
-  applySettings(apply, restore) {
-    apply(state.timer);
-    commit("cyk");
+  async applySettings(apply) {
+    const next = structuredClone(state.timer);
+    apply(next);
+    try {
+      await work?.saveTimerProposal(next);
+    } catch (error) {
+      return toolError(error);
+    }
+    Object.assign(state.timer, next);
+    render();
     flush();
-    restore();
+    return "";
   },
 });
 const routeCallbacks = {
@@ -1318,6 +1370,8 @@ const routeCallbacks = {
       if (state.game.stage !== "finished") return;
       if (board) endBoard(false);
       const draft = replayDraft(activityRecord(state, "gramy"));
+      if (draft.roster?.classId && local && !local.groups.has(draft.roster.classId))
+        delete draft.roster;
       if (draft.roster && groupDraft(draft.roster.classId))
         return announce("Ta grupa ma już szkic. Najpierw przenieś go do archiwum.");
       switchActivity("gramy", {
@@ -1334,15 +1388,7 @@ const routeCallbacks = {
 
 /** Check inline settings that have not yet been applied or saved. */
 export function hasInlineDraft() {
-  if (currentPage === "cyk") {
-    const form = document.querySelector<HTMLFormElement>("#timer-form");
-    if (!form) return false;
-    const settings = new FormData(form);
-    return (["work", "workSeconds", "rest", "restSeconds", "rounds"] as const).some((key) => {
-      const value = settings.get(key);
-      return value !== null && value !== String(state.timer[key]);
-    });
-  }
+  if (currentPage === "cyk") return !!timerCommands.pending();
   if (currentPage === "sklady") {
     const field = main.querySelector<HTMLInputElement>("#group-form input[type=number]");
     return Boolean(
@@ -1400,7 +1446,19 @@ export function storageDescription() {
     : "Zapis w tej przeglądarce jest niedostępny. Przed odświeżeniem pobierz kopię.";
 }
 
+export function restoreRequiresReload() {
+  return restoreNeedsReload;
+}
+
+export function hasDurableWorkspace() {
+  return !!local;
+}
+
 export async function exportSession() {
+  if (restoreNeedsReload)
+    throw new Error(
+      "Wczytano kopię. Odśwież stronę, aby ponownie połączyć się z zapisanymi klasami.",
+    );
   await work?.flush();
   return exportTools(state, ocenomat.cabinets(), local);
 }
@@ -1480,16 +1538,10 @@ export async function importSession(file: Awaited<ReturnType<typeof previewSessi
 /** Advance expired timer phases and update countdown faces across the active page. */
 function tick() {
   const time = Date.now();
-  const cykChanged = timerCommands.tick(time);
-  const matchChanged = expireMatchClocks(state.game, time);
-  if (cykChanged) work?.save("cyk");
-  if (matchChanged) work?.saveActiveGame();
+  // Every device can derive elapsed time from the saved deadline without submitting an edit.
+  const cykChanged = !work?.savingTimer() && timerCommands.tick(time);
   setNow(time);
-  if (
-    (currentPage === "gramy" && matchChanged) ||
-    ((currentPage === "cyk" || currentPage === "home") && cykChanged)
-  )
-    render();
+  if ((currentPage === "cyk" || currentPage === "home") && cykChanged) render();
 }
 /** Focus the replacement control, its court card, or the main landmark.
  * @param control Previously focused control.
@@ -1803,6 +1855,28 @@ function confirmAction(
     { resetForm },
   );
 }
+
+/** A redraw can still be saving when an editor captures the group's versions. */
+async function openGroupEditor(tool: ActivityTool | "ocenomat", open: () => void | Promise<void>) {
+  const selection = () => (tool === "ocenomat" ? lockerSession : source(tool).classId);
+  const selected = selection();
+  const pending = work;
+  try {
+    await pending?.flushGroups();
+  } catch {
+    // The queue reports the failed write and rolls back the displayed result.
+    return;
+  }
+  if (
+    pending !== work ||
+    currentPage !== tool ||
+    selected !== selection() ||
+    document.querySelector("dialog[open]")
+  )
+    return;
+  return open();
+}
+
 function handleAction(control: HTMLElement) {
   // Ignore repeat draws while the result is animating.
   if (control.closest("[data-draw-stage]")?.querySelector(".draw-result[aria-busy=true]")) return;
@@ -1814,25 +1888,31 @@ function handleAction(control: HTMLElement) {
     case "show-activities":
       return isActivityTool(tool) ? showActivities(tool) : undefined;
     case "save-roster-class":
-      return isActivityTool(tool) ? editClass(undefined, tool) : undefined;
-    case "name-list":
-      return isActivityTool(tool) ? nameList(tool) : undefined;
-    case "edit-roster":
-      if (tool === "gramy" && state.game.stage === "setup") {
-        const entry = findClass(source(tool).classId);
-        if (entry && !entry.archived) editClass(entry.id);
-        else void openRoster(tool, true);
-      } else if (tool === "losik" || tool === "sklady") openRoster(tool, true);
+      if (isActivityTool(tool)) return openGroupEditor(tool, () => editClass(undefined, tool));
       return;
+    case "name-list":
+      if (isActivityTool(tool)) return openGroupEditor(tool, () => nameList(tool));
+      return;
+    case "edit-roster":
+      if (!isActivityTool(tool)) return;
+      return openGroupEditor(tool, () => {
+        if (tool === "gramy") {
+          if (state.game.stage !== "setup") return;
+          const entry = findClass(source(tool).classId);
+          if (entry && !entry.archived) return editClass(entry.id);
+        }
+        return openRoster(tool, true);
+      });
     case "paste":
-      if (isActivityTool(tool)) void openRoster(tool, false);
+      if (isActivityTool(tool)) return openGroupEditor(tool, () => openRoster(tool, false));
       return;
     case "participants":
-      return isActivityTool(tool) ? editParticipants(tool) : undefined;
+      if (isActivityTool(tool)) return openGroupEditor(tool, () => editParticipants(tool));
+      return;
     case "refresh-roster":
       return isActivityTool(tool) ? refreshSource(tool) : undefined;
     case "edit-teams":
-      return editTeams();
+      return openGroupEditor("sklady", () => editTeams());
     case "play-teams": {
       const excluded = new Set(source("sklady").excluded);
       const teams = state.groups.teams
@@ -1861,17 +1941,14 @@ function handleAction(control: HTMLElement) {
       const db = local;
       const group = db?.groups.get(list.classId);
       if (db && group?.lifecycle.value.state === "active") {
-        const winner = picker.current;
-        const save = group.session.value.guestIds.includes(winner)
-          ? removeGuest(db.store, group, winner)
-          : setAbsent(db.store, group, [winner], true);
-        void save
-          .then(() => db.refresh(group.groupId))
-          .then(() => {
+        void db
+          .saveAttendance(group, new Set(present.map((person) => person.id)), [])
+          .then((saved) => {
             if (
               local === db &&
-              state.picker === picker &&
-              !picker.current &&
+              source("losik").classId === list.classId &&
+              saved.draw.version === db.groups.get(list.classId)?.draw.version &&
+              !state.picker.current &&
               currentPage === "losik" &&
               redraw
             )
@@ -1962,7 +2039,6 @@ async function submitForm(event: SubmitEvent) {
   const data = new FormData(form);
   if (dialog.contains(form) && dialogAction) {
     const apply = dialogAction;
-    const workspaceSave = dialogUsesWorkspaceSave;
     const { message, resetForm, focusAfterSave, afterSave } = dialogCompletion;
     const close = () => {
       if (resetForm) {
@@ -1975,9 +2051,8 @@ async function submitForm(event: SubmitEvent) {
       form,
       async () => {
         const proposal = structuredClone(state);
-        let result;
         try {
-          result = await apply(data, proposal);
+          return await apply(data, proposal);
         } catch (error) {
           if (error instanceof CommittedReadError) {
             if (dialog.contains(form)) close();
@@ -1986,17 +2061,6 @@ async function submitForm(event: SubmitEvent) {
           }
           return saveError(error);
         }
-        if (result === "" && workspaceSave && dialog.contains(form)) {
-          applyWorkspace(proposal);
-          if (currentPage === "cyk" || isActivityTool(currentPage)) {
-            try {
-              await work?.save(currentPage);
-            } catch (error) {
-              return toolError(error);
-            }
-          }
-        }
-        return result;
       },
       () => {
         close();
@@ -2012,7 +2076,20 @@ async function submitForm(event: SubmitEvent) {
     const groups = state.groups;
     if (data.has("group-count")) groups.count = Number(data.get("group-count"));
     if (data.has("group-size")) groups.size = Number(data.get("group-size"));
-    drawGroups(form, event.submitter);
+    if (groups.locked.length) {
+      const { mode } = groups;
+      const quantity = groups[mode];
+      await openGroupEditor("sklady", () => {
+        if (
+          form.isConnected &&
+          groups === state.groups &&
+          groups.mode === mode &&
+          groups[mode] === quantity &&
+          form.checkValidity()
+        )
+          drawGroups(form, event.submitter);
+      });
+    } else drawGroups(form, event.submitter);
   }
 }
 async function connectWork(db: ParticipantStore, restoring = false) {
@@ -2041,6 +2118,7 @@ async function connectWork(db: ParticipantStore, restoring = false) {
       else ocenomat.refresh(cabinets);
     },
     changed(tool) {
+      if (tool === "cyk") timerCommands.receivedTimer();
       if (currentPage === tool || currentPage === "home") render();
     },
     failed(error) {

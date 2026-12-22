@@ -24,20 +24,16 @@ import {
   profileRef,
   profileValue,
   scopeRef,
-  scoreRef,
-  scoreValue,
   sessionRef,
-  tournamentInitChanges,
   uuid,
 } from "../../support/records.ts";
 
 const groupA = uuid(1);
+const groupB = uuid(11);
 const participantA = uuid(3);
-const tournamentA = uuid(5);
-const matchA = uuid(7);
+const participantB = uuid(12);
 const workspaceA = uuid(9);
 const workspaceB = uuid(10);
-const recoveryKeyOne = uuid(20);
 
 test("rejects empty no-effect transactions without encoding or changing state", async (t) => {
   const ctx = createTestContext(t);
@@ -74,15 +70,6 @@ test("rejects empty no-effect transactions without encoding or changing state", 
     }),
   );
   assert.ok(guardsOnly instanceof storage.ValidationError);
-  const emptyRecoveries = await rejectionOf(() =>
-    enrolledAdmin.store.transact({
-      fence: enrolledAdmin.store.fence,
-      guards: [],
-      changes: [],
-      recoveries: [],
-    }),
-  );
-  assert.ok(emptyRecoveries instanceof storage.ValidationError);
   assert.equal(encoderCalls, 0);
   assert.equal(await enrolledAdmin.store.getRevision(), 0);
   assert.deepEqual(await enrolledAdmin.listPending(), []);
@@ -122,18 +109,6 @@ test("rejects non-canonical UUIDs and disallows the generation UUID as a batch I
     }),
   );
   assert.ok(badVersion instanceof storage.ValidationError);
-
-  const badRecoveryKey = await rejectionOf(() =>
-    store.transact({
-      fence: store.fence,
-      guards: [],
-      changes: [],
-      recoveries: [
-        { op: "put", key: "draft", owner: groupA, expected: "absent", value: { text: "x" } },
-      ],
-    }),
-  );
-  assert.ok(badRecoveryKey instanceof storage.ValidationError);
 
   const badGeneration = await rejectionOf(() =>
     ctx.open({ kind: "unpaired" }, { generation: "not-a-uuid" }),
@@ -217,7 +192,6 @@ test("rejects stale observation guards, stale write versions and all tombstoned 
   assert.notEqual(versionTwo, versionOne);
   assert.equal(await store.getRevision(), 2);
 
-  const draft = { text: "nie zapisuj" };
   const conflict = await rejectionOf(() =>
     store.transact({
       fence: observation.fence,
@@ -231,15 +205,6 @@ test("rejects stale observation guards, stale write versions and all tombstoned 
           },
           expected: versionOne,
           value: { state: "archived" },
-        },
-      ],
-      recoveries: [
-        {
-          op: "put",
-          key: recoveryKeyOne,
-          owner: groupA,
-          expected: "absent",
-          value: draft,
         },
       ],
     }),
@@ -270,8 +235,6 @@ test("rejects stale observation guards, stale write versions and all tombstoned 
 
   assert.equal(await store.getRevision(), 2);
   assert.equal((await store.read(profileRef(groupA, participantA)))?.value.displayName, "Ola 2");
-  assert.equal(await store.getRecovery(recoveryKeyOne), undefined);
-  assert.deepEqual(draft, { text: "nie zapisuj" });
 
   const removal = await store.transact({
     fence: store.fence,
@@ -391,7 +354,7 @@ test("commits concurrent independent owner edits without losing either change", 
   const ctx = createTestContext(t);
   const firstAdmin = await ctx.open({ kind: "unpaired" });
   const secondAdmin = await ctx.open({ kind: "unpaired" });
-  const [groupResult, tournamentResult] = await Promise.all([
+  const [groupResult, otherGroupResult] = await Promise.all([
     firstAdmin.store.transact({
       fence: firstAdmin.store.fence,
       guards: [],
@@ -400,20 +363,20 @@ test("commits concurrent independent owner edits without losing either change", 
     secondAdmin.store.transact({
       fence: secondAdmin.store.fence,
       guards: [],
-      changes: tournamentInitChanges(tournamentA, matchA),
+      changes: groupInitChanges(groupB, participantB, "Kasia 1"),
     }),
   ]);
 
-  assert.equal(new Set([groupResult.revision, tournamentResult.revision]).size, 2);
+  assert.equal(new Set([groupResult.revision, otherGroupResult.revision]).size, 2);
   assert.equal(await firstAdmin.store.getRevision(), 2);
   assert.equal(await secondAdmin.store.getRevision(), 2);
   assert.equal(
     (await secondAdmin.store.read(profileRef(groupA, participantA)))?.value.displayName,
     "Ola 1",
   );
-  assert.deepEqual(
-    (await firstAdmin.store.read(scoreRef(tournamentA, matchA)))?.value,
-    scoreValue(0, 0),
+  assert.equal(
+    (await firstAdmin.store.read(profileRef(groupB, participantB)))?.value.displayName,
+    "Kasia 1",
   );
 });
 

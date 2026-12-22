@@ -16,7 +16,21 @@ export class BackupDialog {
     await expect(this.root.getByTestId("data-heading")).toBeFocused();
     await expect(this.root.getByTestId("data-back")).toHaveCount(0);
     await expect(this.root.getByTestId("backup-restore")).toHaveCount(0);
-    await expect(this.root.getByTestId("backup-download")).toBeEnabled();
+  }
+
+  async expectPairingAvailable() {
+    await expect(this.root.getByTestId("sync-pair-start")).toBeEnabled();
+    await expect(this.root.getByTestId("sync-add-device")).toBeEnabled();
+  }
+
+  async startPairing() {
+    await this.root.getByTestId("sync-pair-start").click();
+  }
+
+  async expectReloadRequired() {
+    await this.expectNoSyncActions();
+    await expect(this.root.getByTestId("backup-download")).toBeDisabled();
+    await expect(this.root.getByTestId("backup-choose-file")).toBeDisabled();
   }
 
   async expectNoSyncActions() {
@@ -29,6 +43,7 @@ export class BackupDialog {
   async expectDraftProtected() {
     await this.expectHomeFocused();
     await this.expectNoSyncActions();
+    await expect(this.root.getByTestId("backup-download")).toBeEnabled();
     await expect(this.root.getByTestId("backup-choose-file")).toBeDisabled();
   }
 

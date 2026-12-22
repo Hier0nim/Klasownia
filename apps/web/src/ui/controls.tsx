@@ -4,7 +4,10 @@ import type { Workspace } from "../app/workspace-schema.ts";
 import { discardDraft, keepEditing, requestDismiss } from "./dismiss.ts";
 
 /** Apply form data to a disposable workspace proposal, or return a validation message. */
-export type DialogAction = (data: FormData, draft: Workspace) => string | null | Promise<string>;
+export type DialogAction = (
+  data: FormData,
+  draft: Workspace,
+) => string | null | Promise<string | null>;
 export type OpenDialog = (
   title: string,
   content: () => JSX.Element,

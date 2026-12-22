@@ -39,6 +39,18 @@ public sealed class MatchEditTests
         Assert.Throws<StaleEditException>(() => MatchEdits.Merge(Game(0, 0), Game(1, 0), updated));
     }
 
+    [Theory]
+    [InlineData("started")]
+    [InlineData("done")]
+    public void AnAssignedCourtStaysFixedAfterKickoff(string flag)
+    {
+        var before = Game(0, 0);
+        before["data"]!["matches"]![0]![flag] = true;
+        var edited = before.DeepClone();
+        edited["data"]!["matches"]![0]!["court"] = 2;
+        Assert.Throws<StaleEditException>(() => MatchEdits.Merge(before, edited, before.DeepClone()));
+    }
+
     [Fact]
     public void AFinishedGameCannotAcceptLateScores()
     {

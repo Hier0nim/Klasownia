@@ -19,27 +19,20 @@ import {
   drawRef,
   emptyDraw,
   groupInitChanges,
-  playRef,
-  playValue,
   profileRef,
   profileValue,
   scopeRef,
   scopeValue,
-  scoreRef,
   uuid,
 } from "../../support/records.ts";
 
 const groupA = uuid(1);
 const groupB = uuid(2);
 const participantA = uuid(3);
-const tournamentA = uuid(5);
-const matchA = uuid(7);
 const workspaceA = uuid(9);
 const workspaceB = uuid(10);
-const recoveryKeyOne = uuid(20);
-const recoveryKeyTwo = uuid(21);
 
-test("commits records, revision, recovery and enrolled pending bytes atomically", async (t) => {
+test("commits records, revision and enrolled pending bytes atomically", async (t) => {
   const ctx = createTestContext(t);
   const generation = uuid(30);
   let encodedInput: PendingEncodeInput | undefined;
@@ -53,33 +46,21 @@ test("commits records, revision, recovery and enrolled pending bytes atomically"
     { generation, encodePending: encoder },
   );
   const store = admin.store;
-  const observation = await store.observe([scoreRef(tournamentA, matchA)]);
-  const draft = { text: "szkic", locked: false };
+  const observation = await store.observe([profileRef(groupB, participantA)]);
   const changes = groupInitChanges(groupA, participantA, "Ola 1");
-  const recoveries = [
-    {
-      op: "put" as const,
-      key: recoveryKeyOne,
-      owner: groupA,
-      expected: "absent" as const,
-      value: draft,
-    },
-  ];
   const result = await store.transact({
     fence: observation.fence,
     guards: observation.guards,
     changes,
-    recoveries,
   });
 
-  assert.deepEqual(Object.keys(result).sort(), ["changes", "recoveryKeys", "revision"]);
+  assert.deepEqual(Object.keys(result).sort(), ["changes", "revision"]);
   assert.equal(result.revision, 1);
   const version = commitToken(result);
   assert.deepEqual(
     result.changes,
     changes.map((change) => ({ op: change.op, target: change.target, token: version })),
   );
-  assert.deepEqual(result.recoveryKeys, [recoveryKeyOne]);
   assert.equal(await store.getRevision(), 1);
   assert.deepEqual(await store.read(drawRef(groupA)), {
     kind: "draw",
@@ -93,22 +74,12 @@ test("commits records, revision, recovery and enrolled pending bytes atomically"
     value: profileValue("Ola 1"),
     version,
   });
-  assert.deepEqual(await store.getRecovery(recoveryKeyOne), {
-    key: recoveryKeyOne,
-    owner: groupA,
-    value: draft,
-    version,
-  });
 
   assert.ok(encodedInput);
   assert.equal(encodedInput.generation, generation);
   assert.equal(encodedInput.batchId, version);
   assert.deepEqual(Object.keys(encodedInput).sort(), ["batchId", "generation", "plan"]);
   assert.deepEqual(Object.keys(encodedInput.plan).sort(), ["changes", "guards"]);
-  assert.equal("recoveries" in encodedInput, false);
-  assert.equal("recoveries" in encodedInput.plan, false);
-  assert.equal(JSON.stringify(encodedInput).includes(recoveryKeyOne), false);
-  assert.equal(JSON.stringify(encodedInput).includes("szkic"), false);
   assert.deepEqual(encodedInput.plan.changes, changes);
   assert.deepEqual(encodedInput.plan.guards, observation.guards);
 
@@ -116,113 +87,6 @@ test("commits records, revision, recovery and enrolled pending bytes atomically"
   assert.equal(storedPending?.revision, 1);
   assert.equal(bytesToText(storedPending!.bytes), "encoded-batch");
   assert.deepEqual(await admin.listPending(), [storedPending]);
-});
-
-test("keeps recovery data out of encoder input and does not queue recovery-only commits", async (t) => {
-  const ctx = createTestContext(t);
-  const generation = uuid(60);
-  const batchOne = uuid(61);
-  const batchTwo = uuid(62);
-  const batchThree = uuid(63);
-  const batchIds = [batchOne, batchTwo, batchThree];
-  let batchIndex = 0;
-  let encoderCalls = 0;
-  let captured: PendingEncodeInput | undefined;
-  const admin = await ctx.open(
-    { kind: "enrolled", workspaceId: workspaceA },
-    {
-      generation,
-      newId: () => batchIds[batchIndex++]!,
-      encodePending: (input) => {
-        encoderCalls += 1;
-        captured = input;
-        assertPendingEncodeInputShape(input);
-        return encodeBytes(`encoded:${input.batchId}`);
-      },
-    },
-  );
-  const store = admin.store;
-  const recoveryValue = { text: "RECOVERY-ONLY-MARKER", nested: { hint: "never-encoded" } };
-  const first = await store.transact({
-    fence: store.fence,
-    guards: [],
-    changes: groupInitChanges(groupA, participantA, "Ola 1"),
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKeyOne,
-        owner: groupA,
-        expected: "absent",
-        value: recoveryValue,
-      },
-    ],
-  });
-  assert.equal(first.revision, 1);
-  assert.equal(commitToken(first), batchOne);
-  assert.deepEqual(first.recoveryKeys, [recoveryKeyOne]);
-  assert.equal(encoderCalls, 1);
-  assert.ok(captured);
-  assert.deepEqual(Object.keys(captured).sort(), ["batchId", "generation", "plan"]);
-  assert.deepEqual(Object.keys(captured.plan).sort(), ["changes", "guards"]);
-  assert.equal("recoveries" in captured, false);
-  assert.equal("recoveries" in captured.plan, false);
-  assert.equal(JSON.stringify(captured).includes(recoveryKeyOne), false);
-  assert.equal(JSON.stringify(captured).includes("RECOVERY-ONLY-MARKER"), false);
-  assert.deepEqual((await store.read(scopeRef(groupA)))?.value, scopeValue("named", "losik"));
-  const baselinePending = await admin.listPending();
-  assert.equal(baselinePending.length, 1);
-  assert.equal(baselinePending[0]?.batchId, batchOne);
-  assert.equal(bytesToText(baselinePending[0]!.bytes), `encoded:${batchOne}`);
-  assert.deepEqual(await store.getRecovery(recoveryKeyOne), {
-    key: recoveryKeyOne,
-    owner: groupA,
-    value: recoveryValue,
-    version: batchOne,
-  });
-
-  const recoveryOnlyPut = await store.transact({
-    fence: store.fence,
-    guards: [],
-    changes: [],
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKeyTwo,
-        owner: groupA,
-        expected: "absent",
-        value: recoveryValue,
-      },
-    ],
-  });
-  assert.deepEqual(Object.keys(recoveryOnlyPut).sort(), ["changes", "recoveryKeys", "revision"]);
-  assert.equal(recoveryOnlyPut.revision, 2);
-  assert.deepEqual(recoveryOnlyPut.changes, []);
-  assert.deepEqual(recoveryOnlyPut.recoveryKeys, [recoveryKeyTwo]);
-  assert.equal(encoderCalls, 1);
-  assert.deepEqual(await admin.listPending(), baselinePending);
-  assert.deepEqual(await store.getRecovery(recoveryKeyTwo), {
-    key: recoveryKeyTwo,
-    owner: groupA,
-    value: recoveryValue,
-    version: batchTwo,
-  });
-  assert.equal(await store.getRevision(), 2);
-
-  const recoveryOnlyRemove = await store.transact({
-    fence: store.fence,
-    guards: [],
-    changes: [],
-    recoveries: [{ op: "remove", key: recoveryKeyOne, expected: batchOne }],
-  });
-  assert.deepEqual(Object.keys(recoveryOnlyRemove).sort(), ["changes", "recoveryKeys", "revision"]);
-  assert.equal(recoveryOnlyRemove.revision, 3);
-  assert.deepEqual(recoveryOnlyRemove.changes, []);
-  assert.deepEqual(recoveryOnlyRemove.recoveryKeys, [recoveryKeyOne]);
-  assert.equal(encoderCalls, 1);
-  assert.deepEqual(await admin.listPending(), baselinePending);
-  assert.equal(await store.getRecovery(recoveryKeyOne), undefined);
-  assert.equal((await store.getRecovery(recoveryKeyTwo))?.version, batchTwo);
-  assert.equal(await store.getRevision(), 3);
 });
 
 test("exposes a feature facade without pending capability and never queues unpaired writes", async (t) => {
@@ -248,8 +112,8 @@ test("exposes a feature facade without pending capability and never queues unpai
     guards: [],
     changes: groupInitChanges(groupB, participantA, "B"),
   });
-  assert.deepEqual(Object.keys(unpairedResult).sort(), ["changes", "recoveryKeys", "revision"]);
-  assert.deepEqual(Object.keys(enrolledResult).sort(), ["changes", "recoveryKeys", "revision"]);
+  assert.deepEqual(Object.keys(unpairedResult).sort(), ["changes", "revision"]);
+  assert.deepEqual(Object.keys(enrolledResult).sort(), ["changes", "revision"]);
   assert.equal("batchId" in unpairedResult, false);
   assert.equal("pendingBatchId" in enrolledResult, false);
 
@@ -289,7 +153,7 @@ test("exposes a feature facade without pending capability and never queues unpai
 });
 
 for (const failure of ["throws", "returns empty bytes"]) {
-  test(`rolls back records and recovery when the enrolled encoder ${failure}`, async (t) => {
+  test(`rolls back records when the enrolled encoder ${failure}`, async (t) => {
     const ctx = createTestContext(t);
     let failEncoder = true;
     const admin = await ctx.open(
@@ -307,27 +171,17 @@ for (const failure of ["throws", "returns empty bytes"]) {
       },
     );
     const store = admin.store;
-    const observation = await store.observe([scoreRef(tournamentA, matchA)]);
+    const observation = await store.observe([profileRef(groupB, participantA)]);
     const error = await rejectionOf(() =>
       store.transact({
         fence: observation.fence,
         guards: observation.guards,
         changes: groupInitChanges(groupA, participantA, "Ola"),
-        recoveries: [
-          {
-            op: "put",
-            key: recoveryKeyOne,
-            owner: groupA,
-            expected: "absent",
-            value: { text: "draft" },
-          },
-        ],
       }),
     );
     assert.match(String(error), failure === "throws" ? /encoder failed/ : /non-empty Uint8Array/);
     assert.equal(await store.getRevision(), 0);
     assert.equal(await store.read(profileRef(groupA, participantA)), undefined);
-    assert.equal(await store.getRecovery(recoveryKeyOne), undefined);
     assert.deepEqual(await admin.listPending(), []);
 
     failEncoder = false;
@@ -417,20 +271,13 @@ test("keeps pending bytes immutable and rejects a duplicate generated batch ID",
     store.transact({
       fence: store.fence,
       guards: [],
-      changes: [
-        {
-          op: "put",
-          target: playRef(tournamentA),
-          expected: "absent",
-          value: playValue("open"),
-        },
-      ],
+      changes: groupInitChanges(groupB, participantA, "Nowa"),
     }),
   );
   assert.ok(duplicate instanceof storage.PendingBatchConflictError);
   assert.equal(duplicate.batchId, fixedBatchId);
   assert.equal(encoderCalls, 1);
-  assert.equal(await store.read(playRef(tournamentA)), undefined);
+  assert.equal(await store.read(profileRef(groupB, participantA)), undefined);
   assert.equal(await store.getRevision(), 1);
   assert.equal(bytesToText((await admin.getPending(fixedBatchId))!.bytes), "oryginał");
 });

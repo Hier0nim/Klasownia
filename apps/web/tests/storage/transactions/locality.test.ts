@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ProfileRecord, RecordChange, ScoreRecord } from "../../../src/storage/index.ts";
+import type { ProfileRecord, RecordChange } from "../../../src/storage/index.ts";
+import { timerRef } from "../../../src/storage/index.ts";
 import { bytesToText, commitToken, createTestContext } from "../../support/storage/store.ts";
 import { drawValue as draw } from "../../support/records.ts";
 import {
+  drawRef,
   groupDrawGuards,
   groupInitChanges,
   groupProfileGuards,
@@ -12,17 +14,6 @@ import {
   profileRef,
   profileValue,
   scopeRef,
-  scoreRef,
-  scoreValue,
-  drawRef,
-  occupancyRef,
-  occupancyValue,
-  playRef,
-  playValue,
-  scheduleRef,
-  scheduleValue,
-  tournamentInitChanges,
-  tournamentScoreGuards,
   uuid,
 } from "../../support/records.ts";
 import { installIdbSpy } from "../../support/storage/indexed-db.ts";
@@ -32,22 +23,11 @@ const groupB = uuid(402);
 const participantA1 = uuid(403);
 const participantA2 = uuid(404);
 const participantB1 = uuid(405);
-const tournamentA = uuid(406);
-const tournamentB = uuid(407);
-const matchA1 = uuid(408);
-const matchA2 = uuid(409);
-const matchB1 = uuid(410);
-const recoveryKeyA = uuid(411);
-const recoveryKeyB = uuid(412);
 const workspaceA = uuid(413);
 const generationA = uuid(414);
 
 function pupil(displayName: string, label = 1): ProfileRecord {
   return profileValue(displayName, false, label);
-}
-
-function score(home: number, away: number): ScoreRecord {
-  return scoreValue(home, away);
 }
 
 function stores(calls: readonly { store: string }[]): string[] {
@@ -153,6 +133,7 @@ test("writes one profile without touching unrelated tables or full-table scans",
       metaCalls.map((call) => [call.method, call.key]),
       [
         ["get", "generation"],
+        ["get", "lifetime"],
         ["get", "workspace"],
         ["put", undefined],
       ],
@@ -230,57 +211,25 @@ test("writes one profile without touching unrelated tables or full-table scans",
   }
 });
 
-test("keeps draw and score edits on their own owners", async (t) => {
+test("keeps draw and timer edits on their own owners", async (t) => {
   const ctx = createTestContext(t);
   const spy = installIdbSpy();
   try {
     const admin = await ctx.open();
     const store = admin.store;
-    const setupChanges: RecordChange[] = [
-      ...groupInitChanges(groupA, participantA1, "Ola 1"),
-      ...groupInitChanges(groupB, participantB1, "Kasia 1"),
-      {
-        op: "put",
-        target: playRef(tournamentA),
-        expected: "absent",
-        value: playValue("open"),
-      },
-      {
-        op: "put",
-        target: scheduleRef(tournamentA),
-        expected: "absent",
-        value: scheduleValue([matchA1, matchA2]),
-      },
-      {
-        op: "put",
-        target: occupancyRef(tournamentA),
-        expected: "absent",
-        value: occupancyValue([0, 1]),
-      },
-      {
-        op: "put",
-        target: scoreRef(tournamentA, matchA1),
-        expected: "absent",
-        value: score(0, 0),
-      },
-      {
-        op: "put",
-        target: scoreRef(tournamentA, matchA2),
-        expected: "absent",
-        value: score(0, 0),
-      },
-      ...tournamentInitChanges(tournamentB, matchB1),
-    ];
     await store.transact({
       fence: store.fence,
       guards: [],
-      changes: setupChanges,
+      changes: [
+        ...groupInitChanges(groupA, participantA1, "Ola 1"),
+        ...groupInitChanges(groupB, participantB1, "Kasia 1"),
+      ],
     });
     const existingScope = await store.read(scopeRef(groupA));
     assert.ok(existingScope);
     const versionOne = existingScope.version;
-    const existingScore = await store.read(scoreRef(tournamentA, matchA1));
-    assert.ok(existingScore);
+    const existingTimer = await store.read(timerRef());
+    assert.ok(existingTimer);
 
     spy.clear();
     await store.transact({
@@ -315,31 +264,27 @@ test("keeps draw and score edits on their own owners", async (t) => {
     assert.ok(spy.calls.every((call) => call.method !== "clear"));
 
     spy.clear();
-    await store.transact({
+    const firstTimer = await store.transact({
       fence: store.fence,
-      guards: tournamentScoreGuards(tournamentA, versionOne),
+      guards: [],
       changes: [
         {
           op: "put",
-          target: scoreRef(tournamentA, matchA1),
-          expected: existingScore.version,
-          value: score(5, 2),
+          target: timerRef(),
+          expected: existingTimer.version,
+          value: {
+            status: "stopped",
+            settings: { ...existingTimer.value.settings, workMs: 70_000 },
+          },
         },
       ],
     });
-    assert.deepEqual(stores(spy.calls), [
-      "batches",
-      "meta",
-      "occupancies",
-      "plays",
-      "schedules",
-      "scores",
-    ]);
+    assert.deepEqual(stores(spy.calls), ["batches", "meta", "timers"]);
     assert.deepEqual(
       spy.calls
-        .filter((call) => call.store === "scores" && call.method === "get")
+        .filter((call) => call.store === "timers" && call.method === "get")
         .map((call) => call.key),
-      [[tournamentA, matchA1]],
+      ["workspace"],
     );
     assert.ok(spy.calls.every((call) => call.method !== "getAll"));
     assert.ok(spy.calls.every((call) => call.method !== "clear"));
@@ -347,33 +292,25 @@ test("keeps draw and score edits on their own owners", async (t) => {
     spy.clear();
     await store.transact({
       fence: store.fence,
-      guards: [
-        ...tournamentScoreGuards(tournamentA, versionOne),
-        { target: drawRef(groupB), expected: versionOne },
-      ],
+      guards: [{ target: drawRef(groupB), expected: versionOne }],
       changes: [
         {
           op: "put",
-          target: scoreRef(tournamentA, matchA2),
-          expected: versionOne,
-          value: score(3, 1),
+          target: timerRef(),
+          expected: commitToken(firstTimer),
+          value: {
+            status: "stopped",
+            settings: { ...existingTimer.value.settings, workMs: 80_000 },
+          },
         },
       ],
     });
-    assert.deepEqual(stores(spy.calls), [
-      "batches",
-      "draws",
-      "meta",
-      "occupancies",
-      "plays",
-      "schedules",
-      "scores",
-    ]);
+    assert.deepEqual(stores(spy.calls), ["batches", "draws", "meta", "timers"]);
     assert.deepEqual(
       spy.calls
-        .filter((call) => call.store === "scores" && call.method === "get")
+        .filter((call) => call.store === "timers" && call.method === "get")
         .map((call) => call.key),
-      [[tournamentA, matchA2]],
+      ["workspace"],
     );
     const drawGets = spy.calls
       .filter((call) => call.store === "draws" && call.method === "get")
@@ -381,6 +318,8 @@ test("keeps draw and score edits on their own owners", async (t) => {
     assert.ok(drawGets.length >= 1);
     assert.ok(drawGets.every((key) => key === groupB));
     assert.ok(spy.calls.every((call) => call.store !== "draws" || call.key === groupB));
+    assert.ok(spy.calls.every((call) => call.method !== "getAll"));
+    assert.ok(spy.calls.every((call) => call.method !== "clear"));
   } finally {
     spy.restore();
   }
@@ -417,46 +356,11 @@ test("uses indexed owner ranges for scoped list reads", async (t) => {
         value: pupil("Ola 2", 2),
       },
       ...groupInitChanges(groupB, participantB1, "Kasia 1"),
-      {
-        op: "put",
-        target: playRef(tournamentA),
-        expected: "absent",
-        value: playValue("open"),
-      },
-      {
-        op: "put",
-        target: scheduleRef(tournamentA),
-        expected: "absent",
-        value: scheduleValue([matchA1, matchA2]),
-      },
-      {
-        op: "put",
-        target: occupancyRef(tournamentA),
-        expected: "absent",
-        value: occupancyValue([0, 1]),
-      },
-      {
-        op: "put",
-        target: scoreRef(tournamentA, matchA1),
-        expected: "absent",
-        value: score(0, 0),
-      },
-      {
-        op: "put",
-        target: scoreRef(tournamentA, matchA2),
-        expected: "absent",
-        value: score(0, 0),
-      },
-      ...tournamentInitChanges(tournamentB, matchB1),
     ];
     await store.transact({
       fence: store.fence,
       guards: [],
       changes: setupChanges,
-      recoveries: [
-        { op: "put", key: recoveryKeyA, owner: groupA, expected: "absent", value: { text: "A1" } },
-        { op: "put", key: recoveryKeyB, owner: groupB, expected: "absent", value: { text: "B1" } },
-      ],
     });
 
     spy.clear();
@@ -490,52 +394,6 @@ test("uses indexed owner ranges for scoped list reads", async (t) => {
     assert.ok(
       pupilQueries.some((call) => call.index === "groupId"),
       JSON.stringify(pupilQueries),
-    );
-
-    spy.clear();
-    const scores = await store.list({ kind: "score", tournamentId: tournamentA });
-    assert.deepEqual(
-      scores.map((row) => row.target.matchId),
-      [matchA1, matchA2],
-    );
-    assert.deepEqual(stores(spy.calls), ["meta", "scores"]);
-    const scoreQueries = spy.calls.filter((call) => call.store === "scores");
-    assert.ok(
-      scoreQueries.every(
-        (call) =>
-          call.method !== "clear" &&
-          call.range !== undefined &&
-          call.range.lower === tournamentA &&
-          call.range.upper === tournamentA,
-      ),
-      JSON.stringify(scoreQueries),
-    );
-    assert.ok(
-      scoreQueries.some((call) => call.index === "tournamentId"),
-      JSON.stringify(scoreQueries),
-    );
-
-    spy.clear();
-    const recoveries = await store.listRecoveries(groupA);
-    assert.deepEqual(
-      recoveries.map((row) => row.key),
-      [recoveryKeyA],
-    );
-    assert.deepEqual(stores(spy.calls), ["meta", "recoveries"]);
-    const recoveryQueries = spy.calls.filter((call) => call.store === "recoveries");
-    assert.ok(
-      recoveryQueries.every(
-        (call) =>
-          call.method !== "clear" &&
-          call.range !== undefined &&
-          call.range.lower === groupA &&
-          call.range.upper === groupA,
-      ),
-      JSON.stringify(recoveryQueries),
-    );
-    assert.ok(
-      recoveryQueries.some((call) => call.index === "owner"),
-      JSON.stringify(recoveryQueries),
     );
   } finally {
     spy.restore();

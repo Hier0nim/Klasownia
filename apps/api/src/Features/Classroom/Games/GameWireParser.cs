@@ -141,8 +141,7 @@ internal static class GameWireParser
 
     private static GameWire.Header ParseHeader(JsonElement value, string label)
     {
-        var properties = WireParser.Object(value, label);
-        var fields = Known(properties, HeaderKeys);
+        var fields = WireParser.Closed(value, label, HeaderKeys);
         return new GameWire.Header
         {
             Id = WireParser.UiId(WireParser.Required(fields, "id", label), $"{label}.id"),

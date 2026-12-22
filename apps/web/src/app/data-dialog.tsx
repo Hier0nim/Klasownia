@@ -5,6 +5,7 @@ import { BackupPanel } from "./backup-dialog.tsx";
 import { SyncPanel } from "../features/sync/account/panel.tsx";
 import { apiOrigin } from "../features/sync/transport/http.ts";
 import { focusNavigation } from "./navigation.ts";
+import { hasDurableWorkspace } from "./workspace.tsx";
 import "./data-dialog.css";
 
 const headings = {
@@ -59,7 +60,7 @@ function DataBody(props: { flow: DataFlow; dirty: boolean }) {
       >
         {flow.status().text}
       </p>
-      {apiOrigin && !dirty && <SyncPanel flow={flow} />}
+      {apiOrigin && !dirty && hasDurableWorkspace() && <SyncPanel flow={flow} />}
       <BackupPanel flow={flow} dirty={dirty} />
     </div>
   );
@@ -134,6 +135,7 @@ export function createDataDialog(hasDraft: () => boolean) {
     openInvitation(id: string) {
       if (
         !apiOrigin ||
+        !hasDurableWorkspace() ||
         hasDraft() ||
         document.querySelector("dialog[open]") ||
         document.body.classList.contains("board")

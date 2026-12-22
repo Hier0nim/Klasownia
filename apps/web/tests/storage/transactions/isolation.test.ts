@@ -28,7 +28,6 @@ const generationTwo = uuid(304);
 const generationThree = uuid(305);
 const workspaceOne = uuid(306);
 const workspaceTwo = uuid(307);
-const recoveryKey = uuid(308);
 
 function profile(displayName: string): ProfileRecord {
   return profileValue(displayName);
@@ -53,29 +52,11 @@ test("isolates unpaired and enrolled profiles and rejects cross-profile fences",
     fence: unpaired.fence,
     guards: [],
     changes: groupInitChanges(groupId, participantId, "Unpaired Ola"),
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKey,
-        owner: groupId,
-        expected: "absent",
-        value: { text: "unpaired" },
-      },
-    ],
   });
   const enrolledOneResult = await enrolledOne.transact({
     fence: enrolledOne.fence,
     guards: [],
     changes: groupInitChanges(groupId, participantId, "Enrolled One Ola"),
-    recoveries: [
-      {
-        op: "put",
-        key: recoveryKey,
-        owner: groupId,
-        expected: "absent",
-        value: { text: "enrolled-one" },
-      },
-    ],
   });
   const enrolledTwoResult = await enrolledTwo.transact({
     fence: enrolledTwo.fence,
@@ -110,13 +91,6 @@ test("isolates unpaired and enrolled profiles and rejects cross-profile fences",
   );
   assert.equal(enrolledTwoPending[0]?.batchId, commitToken(enrolledTwoResult));
   assert.equal(await enrolledTwoAdmin.getPending(enrolledOneVersion), undefined);
-  assert.deepEqual((await enrolledOne.getRecovery(recoveryKey))?.value, {
-    text: "enrolled-one",
-  });
-  assert.deepEqual((await unpaired.getRecovery(recoveryKey))?.value, {
-    text: "unpaired",
-  });
-  assert.equal(await enrolledTwo.getRecovery(recoveryKey), undefined);
 
   const observation = await unpaired.observe([profileRef(groupId, participantId)]);
   const crossProfile = await rejectionOf(() =>

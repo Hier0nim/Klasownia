@@ -60,6 +60,17 @@ export function reviewBackup(input: unknown) {
       (file.version === 1 || file.version === 2) &&
       Array.isArray(file.records),
   );
+  const result = reviewRows(file.records, file.version);
+  requireValid(result.timer !== undefined);
+  return { ...result, timer: result.timer };
+}
+
+/** Check complete changed groups, their occupied quick slots and imported tournaments. */
+export function reviewRelatedRecords(rows: readonly PortableRow[]) {
+  reviewRows(rows, 2, true);
+}
+
+function reviewRows(rows: readonly unknown[], version: 1 | 2, partial = false) {
   const remaining = new Map<string, unknown>();
   const groups: string[] = [];
   const classIds: string[] = [];
@@ -67,7 +78,7 @@ export function reviewBackup(input: unknown) {
   const arrangements: RecordRef[] = [];
   const games: RecordRef[] = [];
   const cabinets: RecordRef[] = [];
-  for (const item of file.records) {
+  for (const item of rows) {
     const row = expectObject(item, "record");
     expectClosedKeys(row, ["target", "value"], "record");
     const target = validateRecordRef(row.target, "target");
@@ -76,19 +87,19 @@ export function reviewBackup(input: unknown) {
     remaining.set(key, row.value);
     if (target.kind === "scope") groups.push(target.groupId);
     if (target.kind === "play") {
-      requireValid(file.version === 2);
+      requireValid(version === 2);
       tournaments.push(target.tournamentId);
     }
     if (target.kind === "arrangement") {
-      requireValid(file.version === 2);
+      requireValid(version === 2);
       arrangements.push(target);
     }
     if (target.kind === "game") {
-      requireValid(file.version === 2);
+      requireValid(version === 2);
       games.push(target);
     }
     if (target.kind === "cabinet") {
-      requireValid(file.version === 2);
+      requireValid(version === 2);
       cabinets.push(target);
     }
   }
@@ -102,7 +113,7 @@ export function reviewBackup(input: unknown) {
     return value;
   }
 
-  const timer = take(timerRef(), parseTimerValue);
+  const timer = partial ? undefined : take(timerRef(), parseTimerValue);
   const slots = new Map<string, string>();
   const removed: RecordRef[] = [];
   const removedKeys = new Set<string>();
@@ -160,7 +171,7 @@ export function reviewBackup(input: unknown) {
     }
 
     const divisionKey = refKey(divisionRef(id));
-    if (file.version === 1 && !remaining.has(divisionKey)) {
+    if (version === 1 && !remaining.has(divisionKey)) {
       remaining.set(divisionKey, initialDivisionValue());
     }
     const division = take(divisionRef(id), parseDivisionValue);
@@ -181,6 +192,7 @@ export function reviewBackup(input: unknown) {
     }
   }
   for (const tool of TOOL_OWNERS) {
+    if (partial && !slots.has(tool) && !remaining.has(refKey(quickRef(tool)))) continue;
     const slot = take(quickRef(tool), parseQuickValue);
     requireValid(slot.groupId === (slots.get(tool) ?? null));
   }
@@ -223,6 +235,6 @@ export function reviewBackup(input: unknown) {
     arrangements: arrangements.length,
     cabinets: cabinets.length,
     people,
-    timer: timer.status,
+    timer: timer?.status,
   };
 }

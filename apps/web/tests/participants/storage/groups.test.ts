@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { TimerRecord } from "../../../src/storage/index.ts";
-import { initialTimerValue, timerRef } from "../../../src/storage/index.ts";
+import type { GameRecord, TimerRecord } from "../../../src/storage/index.ts";
+import { gameRef, initialTimerValue, timerRef } from "../../../src/storage/index.ts";
+import { initialGame } from "../../../src/app/storage.ts";
 import {
   addGuest,
   archiveGroup,
@@ -18,26 +19,45 @@ import {
   renameGroup,
   restoreGroup,
 } from "../../../src/features/participants/index.ts";
-import { commitToken, createTestContext, rejectionOf } from "../../support/storage/store.ts";
+import { createTestContext, rejectionOf } from "../../support/storage/store.ts";
 import {
   drawRef,
   membershipRef,
   nameRef,
-  occupancyRef,
   orderRef,
-  playRef,
   profileRef,
   quickRef,
-  scheduleRef,
-  scoreRef,
   scopeRef,
   sessionRef,
-  tournamentInitChanges,
-  tournamentScoreGuards,
-  scoreValue,
   uuid,
 } from "../../support/records.ts";
 import { idSequence, seedGroup, setDraw } from "../../support/storage/participants.ts";
+
+function startedGame(id: string): GameRecord {
+  return {
+    header: { id, name: "Gra" },
+    data: {
+      ...initialGame(),
+      stage: "live",
+      teams: [
+        { name: "Sowy", members: [] },
+        { name: "Lisy", members: [] },
+      ],
+      matches: [
+        {
+          a: 0,
+          b: 1,
+          slot: 1,
+          court: 1,
+          score: [0, 0],
+          started: true,
+          done: false,
+          clock: { seconds: 240, left: 240, ends: 0 },
+        },
+      ],
+    },
+  };
+}
 
 test("promotion guards the reviewed roster and cleans up only removed pupils' absences", async (t) => {
   const { open, storage } = createTestContext(t);
@@ -200,49 +220,16 @@ test("archive and restore hide and show a group while preserving state, Cyk and 
     guards: [],
     changes: [{ op: "put", target: timerRef(), expected: timer.version, value: running }],
   });
-  const tournamentId = uuid(560);
-  const matchId = uuid(561);
-  const initialized = await store.transact({
-    fence: store.fence,
-    guards: [],
-    changes: tournamentInitChanges(tournamentId, matchId),
-  });
-  const initToken = commitToken(initialized);
-  const scored = await store.transact({
-    fence: store.fence,
-    guards: tournamentScoreGuards(tournamentId, initToken),
-    changes: [
-      {
-        op: "put",
-        target: scoreRef(tournamentId, matchId),
-        expected: initToken,
-        value: scoreValue(2, 1),
-      },
-    ],
-  });
-  const scoreToken = commitToken(scored);
-  const play = await store.read(playRef(tournamentId));
-  assert.ok(play);
+  const gameId = "gra-7b";
+  const game = startedGame(gameId);
   await store.transact({
     fence: store.fence,
     guards: [],
-    changes: [
-      {
-        op: "put",
-        target: playRef(tournamentId),
-        expected: play.version,
-        value: { state: "started" },
-      },
-    ],
+    changes: [{ op: "put", target: gameRef(gameId), expected: "absent", value: game }],
   });
-  const externalBefore = {
-    timer: await store.read(timerRef()),
-    play: await store.read(playRef(tournamentId)),
-    schedule: await store.read(scheduleRef(tournamentId)),
-    occupancy: await store.read(occupancyRef(tournamentId)),
-    score: await store.read(scoreRef(tournamentId, matchId)),
-  };
-  assert.equal(externalBefore.score?.version, scoreToken);
+  const timerBefore = await store.read(timerRef());
+  const gameBefore = await store.read(gameRef(gameId));
+  assert.ok(gameBefore);
 
   const snapshot = await observeGroup(store, groupId);
   await archiveGroup(store, snapshot);
@@ -251,11 +238,8 @@ test("archive and restore hide and show a group while preserving state, Cyk and 
   assert.equal(archived.draw.version, snapshot.draw.version);
   assert.equal(archived.session.version, snapshot.session.version);
   assert.equal(archived.profiles.get(member)?.version, snapshot.profiles.get(member)?.version);
-  assert.deepEqual(await store.read(timerRef()), externalBefore.timer);
-  assert.deepEqual(await store.read(playRef(tournamentId)), externalBefore.play);
-  assert.deepEqual(await store.read(scheduleRef(tournamentId)), externalBefore.schedule);
-  assert.deepEqual(await store.read(occupancyRef(tournamentId)), externalBefore.occupancy);
-  assert.deepEqual(await store.read(scoreRef(tournamentId, matchId)), externalBefore.score);
+  assert.deepEqual(await store.read(timerRef()), timerBefore);
+  assert.deepEqual(await store.read(gameRef(gameId)), gameBefore);
   assert.equal((await discoverToolGroups(store, "losik")).classes.length, 0);
   assert.deepEqual(
     (await discoverToolGroups(store, "losik")).archived.map((entry) => entry.groupId),
@@ -272,9 +256,8 @@ test("archive and restore hide and show a group while preserving state, Cyk and 
     (await discoverToolGroups(store, "losik")).classes.map((entry) => entry.groupId),
     [groupId],
   );
-  assert.deepEqual(await store.read(timerRef()), externalBefore.timer);
-  assert.deepEqual(await store.read(playRef(tournamentId)), externalBefore.play);
-  assert.deepEqual(await store.read(scoreRef(tournamentId, matchId)), externalBefore.score);
+  assert.deepEqual(await store.read(timerRef()), timerBefore);
+  assert.deepEqual(await store.read(gameRef(gameId)), gameBefore);
 });
 
 test("deletes the exact reviewed group graph while preserving Cyk and started game records", async (t) => {
@@ -303,20 +286,17 @@ test("deletes the exact reviewed group graph while preserving Cyk and started ga
   });
   const timer = await store.read(timerRef());
   assert.ok(timer);
-  const tournamentId = uuid(610);
-  const matchId = uuid(611);
-  const initialized = await store.transact({
+  const gameId = "gra-delete";
+  await store.transact({
     fence: store.fence,
     guards: [],
-    changes: tournamentInitChanges(tournamentId, matchId),
+    changes: [
+      { op: "put", target: gameRef(gameId), expected: "absent", value: startedGame(gameId) },
+    ],
   });
-  const token = commitToken(initialized);
   assert.equal(initialTimerValue().status, "stopped");
   const timerBefore = await store.read(timerRef());
-  const playBefore = await store.read(playRef(tournamentId));
-  const scheduleBefore = await store.read(scheduleRef(tournamentId));
-  const occupancyBefore = await store.read(occupancyRef(tournamentId));
-  const scoreBefore = await store.read(scoreRef(tournamentId, matchId));
+  const gameBefore = await store.read(gameRef(gameId));
 
   const snapshot = await observeGroup(store, groupId);
   const preview = await previewDeleteGroup(store, groupId);
@@ -393,12 +373,8 @@ test("deletes the exact reviewed group graph while preserving Cyk and started ga
     quick: null,
     archived: [],
   });
-  assert.equal(token.length > 0, true);
   assert.deepEqual(await store.read(timerRef()), timerBefore);
-  assert.deepEqual(await store.read(playRef(tournamentId)), playBefore);
-  assert.deepEqual(await store.read(scheduleRef(tournamentId)), scheduleBefore);
-  assert.deepEqual(await store.read(occupancyRef(tournamentId)), occupancyBefore);
-  assert.deepEqual(await store.read(scoreRef(tournamentId, matchId)), scoreBefore);
+  assert.deepEqual(await store.read(gameRef(gameId)), gameBefore);
   assert.equal(timerBefore?.value.status, "stopped");
 });
 

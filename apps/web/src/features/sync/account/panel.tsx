@@ -28,6 +28,7 @@ import {
   adoption,
   apiOrigin,
   clearEnrollment,
+  current,
   destination,
   devices,
   exclusive,
@@ -43,7 +44,6 @@ import { Pairing } from "../pairing/pairing.tsx";
 import { Account } from "./account.tsx";
 import "../sync.css";
 
-type Run = (work: () => Promise<void>) => Promise<void>;
 type DeviceListData = Awaited<ReturnType<typeof devices>>;
 type Proposal = {
   target: Destination;
@@ -153,7 +153,7 @@ export function SyncPanel(props: { flow: DataFlow }) {
   const [resume, setResume] = createSignal(canResume());
   const [canManage, setCanManage] = createSignal(!scope());
   const [proposal, setProposal] = createSignal<Proposal>();
-  const [provisionalDevices, setProvisionalDevices] = createSignal<DeviceListData>([]);
+  const [deviceList, setDeviceList] = createSignal<DeviceListData>([]);
   const clock = createClock();
   const message = (text: string) => flow.notify("sync", text);
   const effectiveScope = () => scope() ?? proposal()?.provisional;
@@ -267,7 +267,7 @@ export function SyncPanel(props: { flow: DataFlow }) {
     } else {
       if (!flow.active()) return;
       const records = mode === "upload" ? current.records : emptyRecords();
-      snapshot = await tx.replace(target.generation, target.cursor, records);
+      snapshot = await tx.replace(target.generation, target.cursor, records, current.revision);
     }
     if (!flow.active()) return;
     await activateFreshEnrollment(workspaceId, target.deviceId, snapshot);
@@ -304,11 +304,29 @@ export function SyncPanel(props: { flow: DataFlow }) {
     if (flow.active() && flow.page() === "waiting") scheduleWaiting();
   }
 
-  async function run(work: () => Promise<void>) {
+  function showDevices() {
+    const bound = effectiveScope();
+    if (!bound) return;
+    return run(async () => {
+      const all = await devices();
+      if (!flow.active() || !current(scope()) || bound !== effectiveScope()) return;
+      if (!all.some((device) => device.isCurrent && device.id === bound.deviceId))
+        throw new Error("Different session");
+      setDeviceList(all);
+      flow.go("devices");
+    }, "read");
+  }
+
+  async function run(work: () => Promise<void>, mode: "read" | "change" = "change") {
     if (flow.busy() || !flow.active()) return;
     flow.setBusy(true);
     message("");
     try {
+      // Reading the device list must not block logout in this or another tab.
+      if (mode === "read") {
+        if (current(scope())) await work();
+        return;
+      }
       await exclusive(scope(), async () => {
         if (!flow.active()) return;
         try {
@@ -318,7 +336,7 @@ export function SyncPanel(props: { flow: DataFlow }) {
           if (error.status === 401) {
             const bound = scope();
             if (bound) {
-              if (clearEnrollment(bound, false))
+              if (clearEnrollment(bound))
                 window.dispatchEvent(new Event("klasownia-enrollment-changed"));
             } else {
               const pending = adoption();
@@ -337,18 +355,20 @@ export function SyncPanel(props: { flow: DataFlow }) {
         }
       });
     } catch (error) {
-      if (!flow.active()) return;
+      if (!flow.active() || (mode === "read" && !current(scope()))) return;
       if (error instanceof ApiError && error.status === 429 && error.retryAt && error.path)
         rememberLimit(error.path, error.retryAt);
       const status = error instanceof ApiError ? error.status : 0;
       message(
         error instanceof ApiError && error.code === "deviceLimitExceeded"
           ? "Osiągnięto limit połączonych urządzeń. Odłącz inne urządzenie przed ponowną próbą."
-          : status === 429
-            ? "Zbyt wiele prób. Spróbuj ponownie później."
-            : status === 404
-              ? "Sprawdź kod. Mógł już wygasnąć."
-              : "Nie udało się połączyć. Sprawdź połączenie i spróbuj ponownie.",
+          : status === 413
+            ? "Kopia jest za duża. Pobierz ją i zmniejsz przed udostępnieniem."
+            : status === 429
+              ? "Zbyt wiele prób. Spróbuj ponownie później."
+              : status === 404
+                ? "Sprawdź kod. Mógł już wygasnąć."
+                : "Nie udało się połączyć. Sprawdź połączenie i spróbuj ponownie.",
       );
     } finally {
       flow.setBusy(false);
@@ -370,7 +390,7 @@ export function SyncPanel(props: { flow: DataFlow }) {
     if (pending?.deviceId) fenceAdoptionLogout(pending);
     else if (pending) expireAdoption(pending);
     setProposal(undefined);
-    setProvisionalDevices([]);
+    setDeviceList([]);
     setCanManage(true);
     flow.go("home");
     message("Wylogowano.");
@@ -378,7 +398,6 @@ export function SyncPanel(props: { flow: DataFlow }) {
   }
 
   function tools(bound: Enrollment | undefined) {
-    const provisional = () => !!bound && bound === proposal()?.provisional;
     return (
       <>
         <Pairing
@@ -398,7 +417,8 @@ export function SyncPanel(props: { flow: DataFlow }) {
           run={run}
           join={prepareEnrollment}
           message={message}
-          devices={provisional() ? () => provisionalDevices() : undefined}
+          devices={deviceList()}
+          showDevices={showDevices}
         />
       </>
     );
@@ -534,14 +554,7 @@ export function SyncPanel(props: { flow: DataFlow }) {
               variant="text"
               data-testid="sync-devices"
               disabled={flow.busy()}
-              onClick={() =>
-                run(async () => {
-                  const all = await devices();
-                  if (!flow.active() || !proposal()) return;
-                  setProvisionalDevices(all);
-                  flow.go("devices");
-                })
-              }
+              onClick={showDevices}
             >
               <Icon name="devices" /> Urządzenia
             </Button>

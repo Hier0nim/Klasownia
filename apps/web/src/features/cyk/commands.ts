@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import type { Timer } from "../../app/workspace-schema.ts";
 import type { ConfirmAction } from "../../ui/controls.tsx";
 import { requireElement } from "../../ui/dom.ts";
@@ -12,15 +13,25 @@ export function createTimerCommands(
     commit: () => void;
     confirm: ConfirmAction;
     setNow: (time: number) => void;
-    applySettings: (apply: (timer: Timer) => void, restore: () => void) => void;
+    applySettings: (apply: (timer: Timer) => void) => Promise<string>;
   },
 ) {
   let reportedSecond: number | undefined;
+  const [pending, setPending] = createSignal<ReturnType<typeof draft>>();
+  const [conflict, setConflict] = createSignal(false);
+  const [message, setMessage] = createSignal("");
+  let saving = false;
+
+  function clearDraft() {
+    setPending(undefined);
+    setConflict(false);
+    setMessage("");
+  }
 
   /** Read the mounted inputs for validation, preview and submission. @param form Timer form. */
   function draft(form: HTMLFormElement) {
     const values = new FormData(form);
-    const interval = timer.mode === "interval";
+    const interval = values.has("rounds");
     const keys = interval
       ? ["work", "workSeconds", "rest", "restSeconds", "rounds"]
       : ["work", "workSeconds"];
@@ -28,6 +39,8 @@ export function createTimerCommands(
     const candidate = { ...timer, ...settings };
     const work = phaseSeconds(candidate, "work");
     return {
+      values,
+      interval,
       settings,
       changed: keys.some((key) => values.get(key) !== String(timer[key])),
       invalid: form.matches(":invalid"),
@@ -36,20 +49,21 @@ export function createTimerCommands(
     };
   }
 
+  function edit(form: HTMLFormElement) {
+    const next = draft(form);
+    if (!next.changed && !saving && !conflict()) clearDraft();
+    else {
+      setMessage("");
+      setPending(next);
+    }
+  }
+
   /** Restore saved settings without replacing controls.
    * @param form Timer form. @param close Close the sheet unless a newer edit is pending.
    */
   function restoreFields(form: HTMLFormElement, close = false) {
-    for (const key of ["work", "workSeconds", "rest", "restSeconds", "rounds"] as const) {
-      const input = form.elements.namedItem(key);
-      if (input instanceof HTMLInputElement && input.value !== String(timer[key]))
-        input.value = String(timer[key]);
-    }
-    queueMicrotask(() => {
-      if (!form.isConnected) return;
-      form.dispatchEvent(new Event("input", { bubbles: true }));
-      if (close && !draft(form).changed) closeSheet(form);
-    });
+    clearDraft();
+    if (close) closeSheet(form);
     requireElement("#timer-settings-error", form).hidden = true;
   }
 
@@ -72,12 +86,20 @@ export function createTimerCommands(
     apply: (timer: Timer) => void,
     action: "apply" | "start" | "mode" | "reset" = "apply",
   ) {
+    if (saving) return;
     const run = (target: Timer) => {
       apply(target);
       resetTimer(target);
       if (action === "start") toggleClock(target.clock);
     };
-    const restore = () => restoreFields(form, action === "apply");
+    const submitted = pending();
+    const restore = () => {
+      if (!form.isConnected) return;
+      const current = pending();
+      if (current === submitted) restoreFields(form, action === "apply");
+      // Revalidate newer input against the controls mounted for the saved mode.
+      else if (current) edit(form);
+    };
     if (timer.clock.ends || (timer.clock.left > 0 && timer.clock.left < timer.clock.seconds)) {
       closeSheet(form);
       if (action === "start") {
@@ -98,12 +120,22 @@ export function createTimerCommands(
         );
       }
     } else {
-      ui.applySettings(run, restore);
+      saving = true;
+      void ui.applySettings(run).then((error) => {
+        saving = false;
+        if (!form.isConnected) return;
+        if (error) {
+          setMessage(error);
+          revealSettings(form);
+        } else restore();
+      });
     }
   }
 
   /** Read pending form settings before applying or starting. @param form Timer form. @param start Start the countdown. */
   function apply(form: HTMLFormElement, start = false) {
+    if (saving) return;
+    if (conflict()) return revealSettings(form);
     const { settings, emptyPhase, invalid } = draft(form);
     if (invalid) {
       revealSettings(form);
@@ -134,7 +166,16 @@ export function createTimerCommands(
 
   return {
     apply,
-    draft,
+    pending,
+    conflict,
+    message,
+    clearDraft,
+    restoreFields,
+    edit,
+    // Only a storage publication supersedes an edit. Local pauses and phase changes do not.
+    receivedTimer() {
+      if (pending()) setConflict(true);
+    },
     /** Advance phases and play cues even when another route is open. @param time Current time in milliseconds. */
     tick(time: number) {
       const advanced = updateTimer(timer, time);
@@ -160,6 +201,7 @@ export function createTimerCommands(
     },
     /** Extend the current phase. @param seconds Seconds to add. */
     extend(seconds: number) {
+      if (saving) return;
       if (timer.clock.ends) timer.clock.ends += seconds * 1000;
       else timer.clock.left += seconds;
       timer.clock.seconds = Math.max(timer.clock.seconds, secondsLeft(timer.clock));
@@ -167,6 +209,7 @@ export function createTimerCommands(
     },
     /** Set the work duration. @param form Timer form. @param seconds Preset duration. */
     preset(form: HTMLFormElement, seconds: number) {
+      if (saving) return;
       if (
         phaseSeconds(timer, "work") === seconds &&
         !timer.clock.ends &&
@@ -200,6 +243,7 @@ export function createTimerCommands(
     },
     /** Toggle timer audio. */
     toggleSound() {
+      if (saving) return;
       timer.sound = timer.sound === false;
       if (timer.sound) enableTimerAudio();
       ui.commit();

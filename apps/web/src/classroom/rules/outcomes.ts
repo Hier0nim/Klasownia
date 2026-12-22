@@ -198,11 +198,21 @@ export function validateDraw(view: TransactionView, change: PutFor<"draw">): voi
     for (const guestId of session.guestIds) {
       eligible.add(guestId);
     }
-    if (draw.winnerId !== null && !eligible.has(draw.winnerId)) {
+    const captured = profileCaptures(draw);
+    if (
+      draw.winnerId !== null &&
+      !eligible.has(draw.winnerId) &&
+      !(
+        oldDraw?.status === "realized" &&
+        oldDraw.winnerId === draw.winnerId &&
+        captured.has(draw.winnerId)
+      )
+    ) {
       invalid(`Draw winner ${draw.winnerId} for ${target.groupId} is not eligible.`);
     }
+    const previousQueue = new Set(oldDraw?.status === "realized" ? oldDraw.queue : []);
     for (const queuedId of draw.queue) {
-      if (!eligible.has(queuedId)) {
+      if (!eligible.has(queuedId) && !(previousQueue.has(queuedId) && captured.has(queuedId))) {
         invalid(`Draw queue entry ${queuedId} for ${target.groupId} is not eligible.`);
       }
     }

@@ -1,7 +1,8 @@
 import { createSignal } from "solid-js";
-import { openClassroomStore, type StoreAdmin } from "../storage/index.ts";
+import { GenerationMismatchError, openClassroomStore, type StoreAdmin } from "../storage/index.ts";
 import { hasDirtyReplicaScopes, readReplicaState } from "../storage/replica.ts";
 import { eraseReplica } from "../storage/sign-out.ts";
+import { getStoreBackend } from "../storage/store.ts";
 import { transport, type Snapshot as SyncSnapshot } from "../sync/http.ts";
 import type { DeliveryState } from "../sync/delivery.ts";
 import { hasPending, installSnapshot, openReplica, startDelivery } from "../sync/delivery.ts";
@@ -12,8 +13,11 @@ import {
   current,
   destination,
   enrollment,
-  exclusive,
+  resumeLogout,
+  fenceEnrollmentLogout,
   logoutPending,
+  pendingEnrollmentLogout,
+  releaseLogoutMarker,
   type Enrollment,
 } from "../features/sync/transport/http.ts";
 import { restoredClassroom } from "./backup.ts";
@@ -48,7 +52,7 @@ function handleDelivery(active: SharedSession, state: DeliveryState) {
   setDeliveryState(state);
   if (state !== "revoked") return;
   active.stopDelivery();
-  if (clearEnrollment(active.scope, false) && typeof window !== "undefined")
+  if (current(active.scope) && clearEnrollment(active.scope) && typeof window !== "undefined")
     window.dispatchEvent(new Event("klasownia-enrollment-changed"));
 }
 
@@ -66,6 +70,23 @@ function scheduleLogoutRetry(delay: number) {
   logoutRetry = window.setTimeout(() => void resumePendingLogout(), delay);
 }
 
+/** Finish local erasure left by an interrupted logout before the marker is dropped. */
+async function recoverPendingReplicaLogout() {
+  const pending = pendingEnrollmentLogout();
+  if (!pending) return;
+  const admin = await openReplica(pending.workspaceId);
+  try {
+    if (getStoreBackend(admin).lifetime === pending.lifetime)
+      await eraseReplica(admin, pending.revision);
+  } catch (error) {
+    // A changed revision or lifetime means newer edits or a completed erase; keep the data.
+    if (!(error instanceof GenerationMismatchError)) throw error;
+  } finally {
+    admin.close();
+  }
+  clearEnrollment(pending);
+}
+
 /** Finish a durable local logout fence when the network allows, without blocking local use. */
 export async function resumePendingLogout() {
   clearTimeout(logoutRetry);
@@ -75,7 +96,7 @@ export async function resumePendingLogout() {
     window.addEventListener("online", () => void resumePendingLogout());
   }
   try {
-    await exclusive(undefined, async () => {});
+    await resumeLogout(recoverPendingReplicaLogout);
   } catch {
     /* Retried below or on reconnect. */
   }
@@ -88,8 +109,8 @@ export async function initializeSession(): Promise<ActiveSession> {
   if (session) return session;
   const scope = enrollment();
   if (scope && current(scope)) {
-    const tx = transport(scope.workspaceId);
     const admin = await openReplica(scope.workspaceId);
+    const tx = transport(scope.workspaceId, { scope, admin });
     const active: SharedSession = {
       kind: "shared",
       scope,
@@ -148,9 +169,24 @@ export async function signOutShared(discard: boolean, revision: number) {
   try {
     if (revision !== (await active.admin.store.getRevision())) return false;
     if (!discard && (await hasPendingSession())) return false;
-    await eraseReplica(active.admin, revision);
-    clearEnrollment(active.scope, true);
-    location.reload();
+    const marker = fenceEnrollmentLogout(
+      active.scope,
+      revision,
+      getStoreBackend(active.admin).lifetime,
+    );
+    try {
+      await eraseReplica(active.admin, revision);
+    } catch (error) {
+      releaseLogoutMarker(marker);
+      if (error instanceof GenerationMismatchError) return false;
+      throw error;
+    }
+    try {
+      clearEnrollment(active.scope);
+    } finally {
+      // The marker keeps the erased replica inaccessible if binding removal failed.
+      location.reload();
+    }
     return true;
   } finally {
     if (current(active.scope)) restartDelivery(active);
@@ -160,8 +196,12 @@ export async function signOutShared(discard: boolean, revision: number) {
 async function commitSnapshot(active: SharedSession, snapshot: SyncSnapshot, revision: number) {
   if (!current(active.scope)) throw new Error("Enrollment changed");
   await installSnapshot(active.admin, snapshot, revision);
-  if (snapshot.generation === active.scope.generation) return;
-  const next: Enrollment = { ...active.scope, generation: snapshot.generation };
+  // Invalidate submissions other tabs prepared before this explicit replacement.
+  const next: Enrollment = {
+    ...active.scope,
+    generation: snapshot.generation,
+    enrollmentId: crypto.randomUUID(),
+  };
   activate(next, active.scope);
   active.scope = next;
 }
@@ -224,7 +264,12 @@ export async function restoreSharedClassroom(
   try {
     if ((await hasPendingSession()) || (await active.admin.store.getRevision()) !== basis.revision)
       throw new Error("Classroom changed");
-    const snapshot = await active.transport.replace(basis.generation, basis.cursor, records);
+    const snapshot = await active.transport.replace(
+      basis.generation,
+      basis.cursor,
+      records,
+      basis.revision,
+    );
     await commitSnapshot(active, snapshot, basis.revision);
   } catch (error) {
     restartDelivery(active);

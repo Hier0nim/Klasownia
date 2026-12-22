@@ -587,6 +587,11 @@ export function requiredGuardsForChanges(
       add(dependency);
     }
     const target = change.target;
+    if (target.kind === "session") {
+      // Attendance also depends on outcomes that did not need adjusting when reviewed.
+      add(drawRef(target.groupId));
+      add(divisionRef(target.groupId));
+    }
     if (target.kind === "membership") {
       add(orderRef(target.groupId));
       add(sessionRef(target.groupId));

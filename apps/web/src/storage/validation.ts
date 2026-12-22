@@ -3,7 +3,6 @@ import {
   assertDenseList,
   buildPutChange,
   buildRemoveChange,
-  cloneJsonValue,
   expectClosedKeys,
   expectObject,
   isRemovableRef,
@@ -17,7 +16,6 @@ import type {
   RecordChange,
   RecordGuard,
   RecordRef,
-  RecoveryChange,
   StoreFence,
   StoreProfile,
   TransactionRequest,
@@ -97,30 +95,6 @@ function validateChange(value: unknown, label: string): RecordChange {
   invalid(`${label}.op must be "put" or "remove".`);
 }
 
-function validateRecoveryChange(value: unknown, label: string): RecoveryChange {
-  const object = expectObject(value, label);
-  const op = object["op"];
-  if (op === "put") {
-    expectClosedKeys(object, ["op", "key", "owner", "expected", "value"], label);
-    return {
-      op,
-      key: validateUuidField(object["key"], `${label}.key`),
-      owner: validateUuidField(object["owner"], `${label}.owner`),
-      expected: validateExpectedVersion(object["expected"], `${label}.expected`),
-      value: cloneJsonValue(object["value"], `${label}.value`),
-    };
-  }
-  if (op === "remove") {
-    expectClosedKeys(object, ["op", "key", "expected"], label);
-    return {
-      op,
-      key: validateUuidField(object["key"], `${label}.key`),
-      expected: validateUuidField(object["expected"], `${label}.expected`),
-    };
-  }
-  invalid(`${label}.op must be "put" or "remove".`);
-}
-
 function validateSignal(value: unknown): AbortSignal {
   if (typeof AbortSignal === "undefined" || !(value instanceof AbortSignal)) {
     invalid("signal must be an AbortSignal.");
@@ -154,11 +128,8 @@ function validateFenceShape(value: unknown): StoreFence {
   return value as StoreFence;
 }
 
-/** Validate untrusted input before checking versions against the database. */
-export function prepareTransaction(request: unknown): TransactionRequest {
-  const object = expectObject(request, "transaction");
-  expectClosedKeys(object, ["fence", "guards", "changes", "recoveries", "signal"], "transaction");
-  const fence = validateFenceShape(object["fence"]);
+/** Local transactions and durable requests use the same targets, versions and guards. */
+export function parsePlan(object: Record<string, unknown>) {
   const seenTargets = new Set<string>();
   const guards = parseUnique(
     expectArray(object["guards"], "guards"),
@@ -174,24 +145,7 @@ export function prepareTransaction(request: unknown): TransactionRequest {
     (change) => refKey(change.target),
     seenTargets,
   );
-
-  const recoveries: RecoveryChange[] = [];
-  const recoveriesValue = object["recoveries"];
-  if (recoveriesValue !== undefined) {
-    const seenRecoveryKeys = new Set<string>();
-    for (const [index, value] of expectArray(recoveriesValue, "recoveries").entries()) {
-      const recovery = validateRecoveryChange(value, `recoveries[${index}]`);
-      if (seenRecoveryKeys.has(recovery.key)) {
-        invalid(`Duplicate recovery key ${recovery.key}.`);
-      }
-      seenRecoveryKeys.add(recovery.key);
-      recoveries.push(recovery);
-    }
-  }
-
-  if (changes.length === 0 && recoveries.length === 0) {
-    invalid("Transaction must include at least one record change or recovery change.");
-  }
+  if (!changes.length) invalid("Transaction must include at least one record change.");
 
   const missingGuards: string[] = [];
   const seenMissing = new Set<string>();
@@ -208,6 +162,15 @@ export function prepareTransaction(request: unknown): TransactionRequest {
   if (missingGuards.length > 0) {
     invalid(`Missing mandatory read guard(s): ${missingGuards.join("; ")}.`);
   }
+  return { guards, changes };
+}
+
+/** Validate untrusted input before checking versions against the database. */
+export function prepareTransaction(request: unknown): TransactionRequest {
+  const object = expectObject(request, "transaction");
+  expectClosedKeys(object, ["fence", "guards", "changes", "signal"], "transaction");
+  const fence = validateFenceShape(object["fence"]);
+  const { guards, changes } = parsePlan(object);
 
   const signalValue = object["signal"];
   const signal = signalValue === undefined ? undefined : validateSignal(signalValue);
@@ -215,7 +178,6 @@ export function prepareTransaction(request: unknown): TransactionRequest {
     fence,
     guards,
     changes,
-    recoveries,
     ...(signal ? { signal } : {}),
   };
 }

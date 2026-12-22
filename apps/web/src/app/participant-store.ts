@@ -2,6 +2,7 @@ import {
   openClassroomStore,
   GuardConflictError,
   ValidationError,
+  type ClassroomStore,
   type StoreAdmin,
 } from "../storage/index.ts";
 import {
@@ -69,9 +70,44 @@ export function saveError(error: unknown) {
 
 export type ParticipantStore = Awaited<ReturnType<typeof openParticipants>>;
 
+/** Persist each affected queue with the attendance change, including queues outside the open tool. */
+export async function planAttendance(
+  store: ClassroomStore,
+  group: GroupSnapshot,
+  present: ReadonlySet<string>,
+  added: readonly Student[],
+  editingCabinet?: string,
+) {
+  const absent = new Set(group.order.value.participantIds.filter((id) => !present.has(id)));
+  const removed = group.session.value.guestIds.filter((id) => !present.has(id));
+  const plan = attendancePlan(group, absent, added, removed);
+  if (!plan.changes.length) return plan;
+
+  const changes = [...plan.changes];
+  const roster = sessionRoster(group);
+  roster.students = [...roster.students.filter((p) => !p.temporary || present.has(p.id)), ...added];
+  roster.excluded = [...absent];
+  for (const { target, value, version } of await store.list<"cabinet">({ kind: "cabinet" })) {
+    const { machine, session } = value;
+    if (machine.id === editingCabinet || session?.rosterKey !== "class:" + roster.classId) continue;
+    const next = { ...session };
+    applyLockerRoster(next, roster);
+    if (
+      next.current === session.current &&
+      JSON.stringify(next.queue) === JSON.stringify(session.queue)
+    )
+      continue;
+    changes.push({ op: "put", target, expected: version, value: { machine, session: next } });
+  }
+  return { ...plan, changes };
+}
+
 export function projectLocker(session: LockerSession, group: GroupSnapshot) {
   if (group.lifecycle.value.state !== "active") return;
-  const roster = sessionRoster(group);
+  applyLockerRoster(session, sessionRoster(group));
+}
+
+function applyLockerRoster(session: LockerSession, roster: Roster) {
   const students = roster.students.filter((person) => !roster.excluded.includes(person.id));
   updateAttendance(session, students);
   Object.assign(session, {
@@ -119,19 +155,38 @@ export function projectSession(
   if (tool === "sklady") reconcileTeams(state, group);
 }
 
-/** Apply live attendance to the current lineup, including a newly edited team. */
+/** Apply live attendance to a lineup without reshuffling its members. */
 export function reconcileTeams(state: Workspace, group: GroupSnapshot) {
-  const next = state.sources.sklady;
-  const present = next.students.filter((person) => !next.excluded.includes(person.id));
+  const roster = state.sources.sklady;
+  const division = state.groups;
+  const present = roster.students.filter((person) => !roster.excluded.includes(person.id));
   // Keep removed members in their previous teams until refresh. Changes to live
   // attendance still apply immediately to everyone who remains on the roster.
   const assigned = new Set(
-    state.groups.teams.flatMap((team) => team.members.map((person) => person.id)),
+    division.teams.flatMap((team) => team.members.map((person) => person.id)),
   );
-  const retained = next.students.filter(
+  const retained = roster.students.filter(
     (person) => !person.temporary && !group.profiles.has(person.id) && assigned.has(person.id),
   );
-  updateDivisionAttendance(state.groups, [...present, ...retained]);
+  updateDivisionAttendance(division, [...present, ...retained]);
+}
+
+export function prepareRosterDraft(
+  store: ClassroomStore,
+  group: GroupSnapshot,
+  students: Student[],
+) {
+  const draft = createRosterDraft(store, group);
+  const ids = new Set(students.map((person) => person.id));
+  for (const entry of draft.entries)
+    if (!ids.has(entry.participantId)) draft.removeParticipant(entry.participantId);
+  const order = students.map((person) => {
+    if (!group.profiles.has(person.id)) return draft.addName(person.name).participantId;
+    draft.setDisplayName(person.id, person.name);
+    return person.id;
+  });
+  draft.reorder(order);
+  return draft;
 }
 
 export async function openParticipants(
@@ -240,16 +295,7 @@ export async function openParticipants(
       );
       return refresh(created.groupId);
     }
-    const draft = createRosterDraft(store, group);
-    const ids = new Set(students.map((person) => person.id));
-    for (const entry of draft.entries)
-      if (!ids.has(entry.participantId)) draft.removeParticipant(entry.participantId);
-    const order = students.map((person) => {
-      if (!group.profiles.has(person.id)) return draft.addName(person.name).participantId;
-      draft.setDisplayName(person.id, person.name);
-      return person.id;
-    });
-    draft.reorder(order);
+    const draft = prepareRosterDraft(store, group, students);
     await draft.save(name);
     return refresh(group.groupId);
   }
@@ -258,9 +304,7 @@ export async function openParticipants(
     present: ReadonlySet<string>,
     added: Student[],
   ) {
-    const absent = new Set(group.order.value.participantIds.filter((id) => !present.has(id)));
-    const removed = group.session.value.guestIds.filter((id) => !present.has(id));
-    const commit = await commitPreview(store, attendancePlan(group, absent, added, removed));
+    const commit = await commitPreview(store, await planAttendance(store, group, present, added));
     return commit ? refresh(group.groupId) : load(group.groupId);
   }
   async function saveQuick(slot: QuickSlotSnapshot, students: Student[]) {

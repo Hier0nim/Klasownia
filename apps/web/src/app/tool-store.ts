@@ -9,6 +9,21 @@ import type {
 
 type ToolKind = "timer" | "game" | "cabinet";
 
+// Validation can reorder object fields. Array order still determines fixtures and turns.
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a))
+    return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  return (
+    Object.keys(left).every((key) => sameValue(left[key], right[key])) &&
+    Object.keys(right).every((key) => right[key] === undefined || Object.hasOwn(left, key))
+  );
+}
+
 export function toolError(error: unknown) {
   return error instanceof GuardConflictError
     ? "Dane zmieniły się w innej karcie. Sprawdź je i ponów zmianę."
@@ -52,9 +67,11 @@ export async function openTool<K extends ToolKind>(
 ) {
   type Value = StoredRecordFor<K>["value"];
   const rows = new Map<string, { value: Value; version: string }>();
+  let optimistic = false;
   const queue = writeQueue((error) => {
     failed(error);
-    void reload().catch(failed);
+    // A staged proposal never changed the UI. Keep the editor's identity guard on retry.
+    void reload(optimistic).catch(failed);
   });
   let missedUpdate = false;
   let closed = false;
@@ -71,9 +88,7 @@ export async function openTool<K extends ToolKind>(
           const previous = rows.get(id(row.value));
           if (force || previous?.version !== row.version) return false;
           // A complete pull can reconcile the local game under its existing token.
-          return (
-            scope.kind !== "game" || JSON.stringify(previous.value) === JSON.stringify(row.value)
-          );
+          return scope.kind !== "game" || sameValue(previous.value, row.value);
         })
         .map((row) => id(row.value)),
     );
@@ -82,30 +97,40 @@ export async function openTool<K extends ToolKind>(
     for (const row of incoming) rows.set(id(row.value), row);
     publish(structuredClone(incoming.map((row) => row.value)), unchanged);
   }
-  async function reload() {
-    accept(await store.list<K>(scope), true);
+  async function reload(force = true) {
+    accept(await store.list<K>(scope), force);
   }
   await reload();
   const stop = store.subscribe<K>(scope, (items) => accept(items), { onError: failed });
 
   function save(
     values: readonly Value[],
-    { related, remove }: { related?: TransactionRequest; remove?: string } = {},
+    {
+      related,
+      remove,
+      staged = !!related,
+    }: { related?: TransactionRequest; remove?: string; staged?: boolean } = {},
   ) {
     // Capture before the next button press can mutate the displayed object.
     const next = new Map(structuredClone(values).map((value) => [id(value), value]));
     const task = queue.run(async () => {
+      optimistic = !staged;
       const changes: RecordChange[] = [];
+      const guards = [...(related?.guards ?? [])];
       const keys: string[] = [];
       for (const [key, value] of next) {
         const old = rows.get(key);
-        if (JSON.stringify(value) === JSON.stringify(old?.value)) continue;
-        const target =
+        const target: RecordChange["target"] =
           scope.kind === "game"
             ? { kind: "game", gameId: key }
             : scope.kind === "cabinet"
               ? { kind: "cabinet", cabinetId: key }
               : { kind: "timer" };
+        if (old && sameValue(value, old.value)) {
+          // A related attendance edit still depends on the round shown in the form.
+          if (related?.changes.length) guards.push({ target, expected: old.version });
+          continue;
+        }
         // The scope fixes both the target and value type for this collection.
         changes.push({
           op: "put",
@@ -131,10 +156,10 @@ export async function openTool<K extends ToolKind>(
           keys.push(remove);
         }
       }
-      if (!changes.length) return;
+      if (!changes.length && !related?.changes.length) return;
       const result = await store.transact({
         fence: related?.fence ?? store.fence,
-        guards: related?.guards ?? [],
+        guards,
         changes: related ? [...changes, ...related.changes] : changes,
       });
       result.changes.slice(0, keys.length).forEach(({ token, op }, index) => {
@@ -157,6 +182,7 @@ export async function openTool<K extends ToolKind>(
   }
   return {
     save,
+    busy: queue.busy,
     flush: queue.flush,
     reload,
     close() {

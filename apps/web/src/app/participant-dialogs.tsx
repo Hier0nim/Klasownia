@@ -33,6 +33,7 @@ import {
   sessionRoster,
   type ParticipantStore,
 } from "./participant-store.ts";
+import { saveRosterWithDivision } from "./group-work.ts";
 import type { Workspace, Student, SavedClass } from "./workspace-schema.ts";
 import { id } from "./storage.ts";
 
@@ -349,7 +350,11 @@ export function participantDialogs(ui: ParticipantUI) {
         }
         if (db && activeGroup) {
           try {
-            const saved = await db.saveRoster(activeGroup, students);
+            const saved =
+              tool === "sklady" && state.groups.teams.length
+                ? await saveRosterWithDivision(db, activeGroup, students, state.groups)
+                : await db.saveRoster(activeGroup, students);
+            activeGroup = saved;
             if (db === ui.local() && ui.page() === tool) {
               projectSession(state, tool, saved, true);
               render();

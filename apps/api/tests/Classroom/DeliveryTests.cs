@@ -366,8 +366,114 @@ public sealed class DeliveryTests
         Assert.Equal(2, saved.Cursor);
     }
 
-    [Fact]
-    public async Task OfflineMatchEditsOnDifferentCourtsPreserveBothScores()
+    [Theory]
+    [InlineData(1, 2, false)]
+    [InlineData(2, 1, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(1, 2, true)]
+    public async Task ConcurrentMatchEditsRespectCourtOccupancyAndCompletionAsync(
+        int leftCourt, int rightCourt, bool finishing)
+    {
+        await using var api = new TestApi();
+        var id = await api.CreateWorkspaceAsync();
+        using var first = await api.SyncClientAsync(id);
+        using var second = await api.SyncClientAsync(id);
+        const string gameId = "cup";
+        var target = new { kind = "game", gameId };
+        var teams = Enumerable.Range(0, 4).Select(n => new
+        {
+            teamId = $"team-{n}",
+            name = $"Team {n + 1}",
+            members = new[] { new { id = $"pupil-{n}", name = $"Pupil {n}" } },
+        }).ToArray();
+        object Match(int a, int b, int planned, int selected, bool changed)
+        {
+            var match = new Dictionary<string, object?>
+            {
+                ["a"] = a,
+                ["b"] = b,
+                ["slot"] = 1,
+                ["court"] = changed ? selected : planned,
+                ["score"] = new[] { finishing || changed ? 1 : 0, 0 },
+                ["clock"] = new { seconds = 240, left = 240, ends = 0 },
+                ["done"] = finishing && changed,
+                ["started"] = finishing || changed,
+            };
+            if (finishing && changed)
+            {
+                match["teams"] = new[] { teams[a], teams[b] };
+            }
+            return match;
+        }
+        object Game(bool left, bool right) => new
+        {
+            header = new { id = gameId, name = "Turniej" },
+            data = new
+            {
+                teams,
+                matches = new[] { Match(0, 1, 1, leftCourt, left), Match(2, 3, 2, rightCourt, right) },
+                courtChoices = new Dictionary<string, int> { ["1"] = leftCourt == 2 ? 1 : 0 },
+                courts = 2,
+                duration = 30,
+                minutes = 4,
+                change = 1,
+                score = true,
+                stage = "live",
+            },
+        };
+        var before = Game(false, false);
+        object[] records = [.. Records(), new { target, value = before }];
+        var start = await SaveAsync(first, Replace, new
+        {
+            workspaceId = id,
+            generation = Guid.Empty,
+            batchId = Guid.NewGuid(),
+            cursor = 0,
+            records,
+        });
+        object Score(object after) => new
+        {
+            workspaceId = id,
+            start.Generation,
+            batchId = Guid.NewGuid(),
+            guards = Array.Empty<object>(),
+            changes = new[] { new { op = "put", target, expected = start.BatchId, value = after } },
+            gameBases = new[] { new { gameId, value = before } },
+        };
+        await SaveAsync(first, Write, Score(Game(true, false)));
+        using var result = await second.PostAsJsonAsync(Write, Score(Game(false, true)), Token);
+        if (leftCourt == rightCourt)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, result.StatusCode);
+            return;
+        }
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        var pull = await first.GetFromJsonAsync<JsonElement>(
+            $"/api/sync/pull?workspaceId={id}&generation={start.Generation}&cursor=1", Token);
+        var data = Assert.Single(pull.GetProperty("records").EnumerateArray()).GetProperty("value").GetProperty("data");
+        var matches = data.GetProperty("matches");
+        Assert.Equal(leftCourt, matches[0].GetProperty("court").GetInt32());
+        Assert.Equal(rightCourt, matches[1].GetProperty("court").GetInt32());
+        foreach (var match in matches.EnumerateArray())
+        {
+            Assert.Equal(1, match.GetProperty("score")[0].GetInt32());
+            Assert.Equal(finishing, match.GetProperty("done").GetBoolean());
+            Assert.Equal(finishing, match.TryGetProperty("teams", out var frozen));
+            if (finishing)
+            {
+                var a = match.GetProperty("a").GetInt32();
+                var b = match.GetProperty("b").GetInt32();
+                Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(new[] { teams[a], teams[b] }, Json),
+                    frozen));
+            }
+        }
+        Assert.Equal(finishing ? "finished" : "live", data.GetProperty("stage").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OfflineMatchEditsOnDifferentCourtsPreserveBothScoresAsync(bool revertedBeforeMerge)
     {
         await using var api = new TestApi();
         var id = await api.CreateWorkspaceAsync();
@@ -422,7 +528,11 @@ public sealed class DeliveryTests
             changes = new[] { new { op = "put", target, expected = basis.BatchId, value = after } },
             gameBases = new[] { new { gameId, value = before } },
         };
-        await SaveAsync(first, Write, Score(start, Game(0, 0), Game(1, 0)));
+        var scored = await SaveAsync(first, Write, Score(start, Game(0, 0), Game(1, 0)));
+        if (revertedBeforeMerge)
+        {
+            await SaveAsync(first, Write, Score(scored, Game(1, 0), Game(0, 0)));
+        }
         var right = await SaveAsync(second, Write, Score(start, Game(0, 0), Game(0, 2)));
         using var blind = await second.PostAsJsonAsync(Write, new
         {
@@ -442,18 +552,236 @@ public sealed class DeliveryTests
             changes = new[] { new { op = "remove", target, expected = right.BatchId } },
         }, Token);
         Assert.Equal(HttpStatusCode.Conflict, removal.StatusCode);
-        await SaveAsync(second, Write, Score(right, Game(0, 2), Game(0, 3)));
+        var queued = await SaveAsync(second, Write, Score(right, Game(0, 2), Game(0, 3)));
+        using var unseen = await second.PostAsJsonAsync(Write, Score(queued, Game(0, 3), Game(2, 3)), Token);
+        Assert.Equal(HttpStatusCode.Conflict, unseen.StatusCode);
         using var stale = await first.PostAsJsonAsync(Write, Score(start, Game(0, 0), Game(2, 0)), Token);
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         var pull = await first.GetFromJsonAsync<JsonElement>(
             $"/api/sync/pull?workspaceId={id}&generation={start.Generation}&cursor=1", Token);
         var row = Assert.Single(pull.GetProperty("records").EnumerateArray());
-        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(Game(1, 3), Json), row.GetProperty("value")));
+        var combined = Game(revertedBeforeMerge ? 0 : 1, 3);
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(combined, Json), row.GetProperty("value")));
         var observed = start with { BatchId = row.GetProperty("version").GetGuid() };
-        var next = await SaveAsync(first, Write, Score(observed, Game(1, 3), Game(2, 3)));
-        await SaveAsync(first, Write, Score(next, Game(2, 3), Game(1, 3)));
-        using var reverted = await second.PostAsJsonAsync(Write, Score(observed, Game(1, 3), Game(4, 3)), Token);
+        var next = await SaveAsync(first, Write, Score(observed, combined, Game(2, 3)));
+        await SaveAsync(first, Write, Score(next, Game(2, 3), combined));
+        using var reverted = await second.PostAsJsonAsync(Write, Score(observed, combined, Game(4, 3)), Token);
         Assert.Equal(HttpStatusCode.Conflict, reverted.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReplacementImportsPopulatedTournamentRecordsAndRejectsOrdinaryWritesAsync()
+    {
+        await using var api = new TestApi();
+        var id = await api.CreateWorkspaceAsync();
+        using var client = await api.SyncClientAsync(id);
+        var tournamentId = Guid.NewGuid().ToString("D");
+        var matchId = Guid.NewGuid().ToString("D");
+        object[] records =
+        [
+            .. Records(),
+            new { target = new { kind = "play", tournamentId }, value = new { state = "started" } },
+            new
+            {
+                target = new { kind = "schedule", tournamentId },
+                value = new { matchIds = new[] { matchId } },
+            },
+            new
+            {
+                target = new { kind = "occupancy", tournamentId },
+                value = new { slotIndices = new[] { 0, 1 } },
+            },
+            new
+            {
+                target = new { kind = "score", tournamentId, matchId },
+                value = new { home = 3, away = 2 },
+            },
+        ];
+        var start = await SaveAsync(client, Replace, new
+        {
+            workspaceId = id,
+            generation = Guid.Empty,
+            batchId = Guid.NewGuid(),
+            cursor = 0,
+            records,
+        });
+        var pull = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/sync/pull?workspaceId={id}&generation={start.Generation}&cursor=0", Token);
+        var rows = pull.GetProperty("records").EnumerateArray().ToArray();
+        var play = rows.Single(row =>
+            row.GetProperty("target").GetProperty("kind").GetString() == "play");
+        Assert.Equal("started", play.GetProperty("value").GetProperty("state").GetString());
+        var score = rows.Single(row =>
+            row.GetProperty("target").GetProperty("kind").GetString() == "score");
+        Assert.Equal(3, score.GetProperty("value").GetProperty("home").GetInt32());
+        Assert.Equal(2, score.GetProperty("value").GetProperty("away").GetInt32());
+
+        using var rejected = await client.PostAsJsonAsync(Write, new
+        {
+            workspaceId = id,
+            start.Generation,
+            batchId = Guid.NewGuid(),
+            guards = Array.Empty<object>(),
+            changes = new[]
+            {
+                new
+                {
+                    op = "put",
+                    target = new { kind = "score", tournamentId, matchId },
+                    expected = start.BatchId,
+                    value = new { home = 4, away = 2 },
+                },
+            },
+        }, Token);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+    }
+
+    [Fact]
+    public async Task CombinedQuickGroupReplacementAcceptsRelatedCabinetAndRejectsUnrelatedAsync()
+    {
+        await using var api = new TestApi();
+        var id = await api.CreateWorkspaceAsync();
+        using var client = await api.SyncClientAsync(id);
+        var oldGroup = Guid.NewGuid();
+        var oldParticipant = Guid.NewGuid();
+        var newGroup = Guid.NewGuid();
+        var newParticipant = Guid.NewGuid();
+        const string cabinetId = "lockers";
+
+        static Dictionary<string, object?> GroupRecord(string kind, Guid groupId, object value) => new()
+        {
+            ["target"] = new { kind, groupId },
+            ["value"] = value,
+        };
+        static Dictionary<string, object?> ProfileRecord(Guid groupId, Guid participantId, string name) => new()
+        {
+            ["target"] = new { kind = "profile", groupId, participantId },
+            ["value"] = new { displayName = name, label = 1, guest = false },
+        };
+        static Dictionary<string, object?>[] QuickGroupRecords(Guid groupId, Guid participantId, string name) =>
+        [
+            GroupRecord("scope", groupId, new { scope = "quick", tool = "ocenomat" }),
+            GroupRecord("lifecycle", groupId, new { state = "active" }),
+            GroupRecord("name", groupId, new { name = (string?)null }),
+            GroupRecord("membership", groupId, new { participantIds = new[] { participantId } }),
+            GroupRecord("order", groupId, new { participantIds = new[] { participantId } }),
+            GroupRecord("session", groupId, new
+            {
+                absentIds = Array.Empty<Guid>(),
+                guestIds = Array.Empty<Guid>(),
+            }),
+            GroupRecord("draw", groupId, new { status = "empty" }),
+            GroupRecord("division", groupId, new { status = "empty" }),
+            ProfileRecord(groupId, participantId, name),
+        ];
+        static Dictionary<string, object?> Change(string op, object target, string expected,
+            object? value = null)
+        {
+            var change = new Dictionary<string, object?>
+            {
+                ["op"] = op,
+                ["target"] = target,
+                ["expected"] = expected,
+            };
+            if (value is not null)
+            {
+                change["value"] = value;
+            }
+            return change;
+        }
+        object Cabinet(string rosterKey) => new
+        {
+            machine = new
+            {
+                id = cabinetId,
+                name = "Skrytki",
+                color = 0,
+                tasks = new[] { new { id = "t1", title = "Zadanie", url = "https://example.org/1" } },
+                round = new
+                {
+                    number = 1,
+                    boxes = new[] { new { id = "b1", taskId = "t1", opened = false } },
+                },
+            },
+            session = new
+            {
+                mode = "single",
+                drawn = Array.Empty<string>(),
+                queue = Array.Empty<string>(),
+                current = "",
+                served = Array.Empty<string>(),
+                roundId = "b1",
+                rosterKey,
+                students = Array.Empty<object>(),
+            },
+        };
+
+        var baseRecords = Records();
+        baseRecords[4] = new
+        {
+            target = new { kind = "quick", tool = "ocenomat" },
+            value = new { groupId = oldGroup },
+        };
+        var oldRecords = QuickGroupRecords(oldGroup, oldParticipant, "Stara");
+        object[] records =
+        [
+            .. baseRecords,
+            .. oldRecords,
+            new
+            {
+                target = new { kind = "cabinet", cabinetId },
+                value = Cabinet("class:" + oldGroup.ToString("D")),
+            },
+        ];
+        var start = await SaveAsync(client, Replace, new
+        {
+            workspaceId = id,
+            generation = Guid.Empty,
+            batchId = Guid.NewGuid(),
+            cursor = 0,
+            records,
+        });
+
+        var newRecords = QuickGroupRecords(newGroup, newParticipant, "Nowa");
+        var changes = new List<object>();
+        foreach (var record in oldRecords)
+        {
+            changes.Add(Change("remove", record["target"]!, start.BatchId.ToString("D")));
+        }
+        foreach (var record in newRecords)
+        {
+            changes.Add(Change("put", record["target"]!, "absent", record["value"]!));
+        }
+        changes.Add(Change("put", new { kind = "quick", tool = "ocenomat" },
+            start.BatchId.ToString("D"), new { groupId = newGroup }));
+        object Batch(Guid rosterGroup) => new
+        {
+            workspaceId = id,
+            start.Generation,
+            batchId = Guid.NewGuid(),
+            guards = Array.Empty<object>(),
+            changes = changes.Append(Change("put", new { kind = "cabinet", cabinetId },
+                start.BatchId.ToString("D"), Cabinet("class:" + rosterGroup.ToString("D")))).ToArray(),
+        };
+
+        using var bad = await client.PostAsJsonAsync(Write, Batch(oldGroup), Token);
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        var saved = await SaveAsync(client, Write, Batch(newGroup));
+        Assert.Equal(start.Cursor + 1, saved.Cursor);
+
+        var pull = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/sync/pull?workspaceId={id}&generation={start.Generation}&cursor={start.Cursor}",
+            Token);
+        var rows = pull.GetProperty("records").EnumerateArray().ToArray();
+        var cabinet = rows.Single(row =>
+            row.GetProperty("target").GetProperty("kind").GetString() == "cabinet");
+        Assert.Equal("class:" + newGroup.ToString("D"),
+            cabinet.GetProperty("value").GetProperty("session").GetProperty("rosterKey").GetString());
+        var quick = rows.Single(row =>
+            row.GetProperty("target").GetProperty("kind").GetString() == "quick" &&
+            row.GetProperty("target").GetProperty("tool").GetString() == "ocenomat");
+        Assert.Equal(newGroup.ToString("D"),
+            quick.GetProperty("value").GetProperty("groupId").GetString());
     }
 
     [Fact]

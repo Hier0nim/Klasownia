@@ -2,13 +2,11 @@ export {
   GenerationMismatchError,
   GuardConflictError,
   PendingBatchConflictError,
-  RecoveryConflictError,
   StoreClosedError,
   StoreFenceError,
   TransactionAbortedError,
   ValidationError,
   type GuardIssue,
-  type RecoveryConflict,
 } from "./errors.ts";
 export { openClassroomStore } from "./store.ts";
 export { GROUP_RECORD_KINDS, TOOL_OWNERS, type ToolOwner } from "./types.ts";
@@ -48,7 +46,6 @@ export {
   type GroupSnapshot,
   type ObservedValue,
   type QuickSlotSnapshot,
-  type JsonValue,
   type LifecycleRecord,
   type LifecycleState,
   type MembershipRecord,
@@ -73,8 +70,6 @@ export {
   type RecordRemove,
   type RemovableRecordKind,
   type RecordsListener,
-  type RecoveriesListener,
-  type RecoveryChange,
   type RefOf,
   type ScheduleRecord,
   type ScopeRecord,
@@ -88,7 +83,6 @@ export {
   type StoredPending,
   type StoredRecord,
   type StoredRecordFor,
-  type StoredRecovery,
   type SubscriptionOptions,
   type TimerMode,
   type TimerPhase,

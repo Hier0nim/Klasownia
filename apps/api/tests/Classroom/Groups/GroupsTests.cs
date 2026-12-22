@@ -46,6 +46,102 @@ public sealed class GroupsTests
 
     private static Target Arrangement(Guid id) => new("arrangement", id.ToString("D"));
 
+    private static string CabinetJson(string? rosterKey, string cabinetId = "lockers")
+    {
+        var value = new Dictionary<string, object>
+        {
+            ["machine"] = new
+            {
+                id = cabinetId,
+                name = "Skrytki",
+                color = 0,
+                tasks = new[] { new { id = "t1", title = "Zadanie", url = "https://example.org/1" } },
+                round = new
+                {
+                    number = 1,
+                    boxes = new[] { new { id = "b1", taskId = "t1", opened = false } },
+                },
+            },
+        };
+        if (rosterKey is not null)
+        {
+            value["session"] = new
+            {
+                mode = "single",
+                drawn = Array.Empty<string>(),
+                queue = Array.Empty<string>(),
+                current = "",
+                served = Array.Empty<string>(),
+                roundId = "b1",
+                rosterKey,
+                students = Array.Empty<object>(),
+            };
+        }
+        return JsonSerializer.Serialize(value);
+    }
+
+    private static string GameJson(string gameId, string? rosterClassId, string stage = "setup")
+    {
+        var value = new Dictionary<string, object>
+        {
+            ["header"] = new { id = gameId, name = "Gra" },
+            ["data"] = new
+            {
+                teams = Array.Empty<object>(),
+                matches = Array.Empty<object>(),
+                courts = 1,
+                duration = 30,
+                minutes = 4,
+                change = 1,
+                score = true,
+                stage,
+            },
+        };
+        if (rosterClassId is not null)
+        {
+            value["roster"] = new
+            {
+                classId = rosterClassId,
+                label = "Szybka lista",
+                students = Array.Empty<object>(),
+                excluded = Array.Empty<string>(),
+            };
+        }
+        return JsonSerializer.Serialize(value);
+    }
+
+    private static IEnumerable<Mutation> ReplaceQuickGroup(Guid oldGroup, Guid oldParticipant,
+        Guid newGroup, Guid newParticipant, string tool, params Mutation[] extra)
+    {
+        foreach (var kind in new[]
+        {
+            GroupTargets.Scope, GroupTargets.Lifecycle, GroupTargets.Name,
+            GroupTargets.Membership, GroupTargets.Order, GroupTargets.Session,
+            GroupTargets.Draw, GroupTargets.Division,
+        })
+        {
+            yield return Remove(Group(kind, oldGroup), "present");
+        }
+        yield return Remove(Profile(oldGroup, oldParticipant), "present");
+        yield return Put(Quick(tool), "present", JsonSerializer.Serialize(new { groupId = newGroup }));
+        foreach (var change in CreateGroup(newGroup, [newParticipant], [], scope: "quick", tool: tool))
+        {
+            yield return change;
+        }
+        foreach (var change in extra)
+        {
+            yield return change;
+        }
+    }
+
+    private static async Task CreateQuickGroupAsync(Fixture fixture, Guid groupId,
+        Guid participantId, string tool)
+    {
+        var create = CreateGroup(groupId, [participantId], [], scope: "quick", tool: tool)
+            .Append(Put(Quick(tool), "present", JsonSerializer.Serialize(new { groupId })));
+        await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, create));
+    }
+
     private static string[] Ids(IEnumerable<Guid> ids) => ids.Select(id => id.ToString("D")).ToArray();
 
     private static IEnumerable<Mutation> CreateGroup(Guid groupId, IReadOnlyList<Guid> members,
@@ -267,6 +363,132 @@ public sealed class GroupsTests
     }
 
     [Fact]
+    public async Task GuestRemovalPreservesTurnsAndTeammatesWhileAttendanceChangesAsync()
+    {
+        await using var fixture = new Fixture();
+        var group = Guid.NewGuid();
+        var leaving = Guid.NewGuid();
+        var staying = Guid.NewGuid();
+        var returning = Guid.NewGuid();
+        var guest = Guid.NewGuid();
+        var left = Guid.NewGuid();
+        var right = Guid.NewGuid();
+        var draw = Group("draw", group);
+        var division = Group("division", group);
+        var session = Group("session", group);
+        await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId,
+            CreateGroup(group, [leaving, staying, returning], [guest])));
+
+        var capture = new { participantId = guest, displayName = "Gość 1", label = 4 };
+        Mutation Teams(Guid[] first, Guid[] second, bool removed = true)
+        {
+            var value = new Dictionary<string, object>
+            {
+                ["status"] = "realized",
+                ["mode"] = "count",
+                ["value"] = 2,
+                ["teams"] = new[]
+                {
+                    new { teamId = left, participantIds = first },
+                    new { teamId = right, participantIds = second },
+                },
+                ["pins"] = Ids([staying]),
+            };
+            if (removed)
+            {
+                value["captured"] = new[] { new { capture.participantId, capture.displayName, capture.label, guest = true } };
+            }
+            return Put(division, "present", JsonSerializer.Serialize(value));
+        }
+        await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId,
+        [
+            Put(session, "present", JsonSerializer.Serialize(new { absentIds = Ids([returning]), guestIds = Ids([guest]) })),
+            Put(draw, "present", JsonSerializer.Serialize(new
+            {
+                status = "realized", winnerId = guest, queue = Ids([leaving, staying]), noRepeat = 1,
+            })),
+            Teams([leaving, guest], [staying], removed: false),
+        ], GuardRefs(group)));
+
+        Edit Change(Guid[] queue, Mutation teams) => MakeEdit(fixture.WorkspaceId,
+        [
+            Put(session, "present", JsonSerializer.Serialize(new { absentIds = Ids([leaving]), guestIds = Ids([]) })),
+            Remove(Profile(group, guest), "present"),
+            Put(draw, "present", JsonSerializer.Serialize(new
+            {
+                status = "realized", winnerId = guest, queue, noRepeat = 1, captured = new[] { capture },
+            })),
+            teams,
+        ], GuardRefs(group));
+        var valid = Teams([guest, returning], [staying]);
+        await Assert.ThrowsAsync<InvalidEditException>(() =>
+            fixture.NewGroups().ApplyAsync(Change([returning, staying], valid), Token));
+        await Assert.ThrowsAsync<InvalidEditException>(() =>
+            fixture.NewGroups().ApplyAsync(Change([staying, returning], Teams([guest, staying], [returning])), Token));
+        await fixture.ApplyAsync(Change([staying, returning], valid));
+        var result = await fixture.ReadAsync(draw);
+        Assert.Equal(guest, result.GetProperty("winnerId").GetGuid());
+        Assert.Equal(returning, result.GetProperty("queue")[1].GetGuid());
+        var teams = (await fixture.ReadAsync(division)).GetProperty("teams");
+        Assert.Equal(returning, teams[0].GetProperty("participantIds")[1].GetGuid());
+        Assert.Equal(staying, teams[1].GetProperty("participantIds")[0].GetGuid());
+    }
+
+    [Fact]
+    public async Task ListRefreshKeepsTeamPositionsAndCannotRewriteClassHistoryAsync()
+    {
+        foreach (var list in new[] { true, false })
+        {
+            await using var fixture = new Fixture();
+            var groupId = Guid.NewGuid();
+            var target = Group("division", groupId);
+            var removed = Guid.NewGuid();
+            var kept = Guid.NewGuid();
+            var other = Guid.NewGuid();
+            var added = Guid.NewGuid();
+            var left = Guid.NewGuid();
+            var right = Guid.NewGuid();
+            await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, CreateGroup(groupId,
+                [removed, kept, other], [], scope: list ? "named" : "class", tool: list ? "sklady" : null)));
+            Mutation Teams(Guid first, Guid second) => Put(target, "present", JsonSerializer.Serialize(new
+            {
+                status = "realized",
+                mode = "count",
+                value = 2,
+                teams = new[]
+                {
+                    new { teamId = left, participantIds = Ids([first, second]) },
+                    new { teamId = right, participantIds = Ids([other]) },
+                },
+                pins = Ids([kept]),
+            }));
+            await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, [Teams(removed, kept)], GuardRefs(groupId)));
+            var next = JsonSerializer.Serialize(new { participantIds = Ids([kept, other, added]) });
+            Edit Change(Mutation division) => MakeEdit(fixture.WorkspaceId,
+            [
+                Remove(Profile(groupId, removed), "present"),
+                Put(Profile(groupId, added), "absent", """{"displayName":"Ada","label":4,"guest":false}"""),
+                Put(Group("order", groupId), "present", next),
+                Put(Group("membership", groupId), "present", next),
+                division,
+            ], GuardRefs(groupId));
+            await Assert.ThrowsAsync<InvalidEditException>(() =>
+                fixture.NewGroups().ApplyAsync(Change(Teams(added, kept)), Token));
+            if (list)
+            {
+                await fixture.ApplyAsync(Change(Teams(kept, added)));
+                var saved = await fixture.ReadAsync(target);
+                Assert.Equal(added, saved.GetProperty("teams")[0].GetProperty("participantIds")[1].GetGuid());
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidEditException>(() =>
+                    fixture.NewGroups().ApplyAsync(Change(Teams(kept, added)), Token));
+            }
+        }
+    }
+
+    [Fact]
     public async Task QuickSlotLinksFollowScopeTransitions()
     {
         await using var fixture = new Fixture();
@@ -305,6 +527,128 @@ public sealed class GroupsTests
         var named = await fixture.ReadAsync(Group("scope", groupId));
         Assert.Equal("named", named.GetProperty("scope").GetString());
         Assert.Equal(JsonValueKind.Null, (await fixture.ReadAsync(quickTarget)).GetProperty("groupId").ValueKind);
+    }
+
+    [Fact]
+    public async Task QuickTransitionsAcceptOneRelatedCabinetPutAsync()
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedQuicksAsync();
+        var groupId = Guid.NewGuid();
+        var participant = Guid.NewGuid();
+        var create = CreateGroup(groupId, [participant], [], scope: "quick", tool: "ocenomat")
+            .Append(Put(Quick("ocenomat"), "present",
+                JsonSerializer.Serialize(new { groupId })))
+            .Append(Put(new Target("cabinet", "lockers"), "present",
+                CabinetJson("class:" + groupId.ToString("D"))));
+        await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, create));
+        Assert.Equal(groupId.ToString("D"),
+            (await fixture.ReadAsync(Quick("ocenomat"))).GetProperty("groupId").GetString());
+
+        var nextGroup = Guid.NewGuid();
+        var nextParticipant = Guid.NewGuid();
+        var replace = ReplaceQuickGroup(groupId, participant, nextGroup, nextParticipant, "ocenomat",
+            Put(new Target("cabinet", "lockers"), "present",
+                CabinetJson("class:" + nextGroup.ToString("D"))));
+        await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, replace));
+        Assert.Equal(nextGroup.ToString("D"),
+            (await fixture.ReadAsync(Quick("ocenomat"))).GetProperty("groupId").GetString());
+        await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId,
+        [
+            Put(Group("scope", nextGroup), "present", """{"scope":"named","tool":"ocenomat"}"""),
+            Put(Group("name", nextGroup), "present", """{"name":"Kółko"}"""),
+            Put(Quick("ocenomat"), "present", """{"groupId":null}"""),
+            Put(new Target("cabinet", "lockers"), "present", CabinetJson("class:" + nextGroup.ToString("D"))),
+        ], GuardRefs(nextGroup)));
+        Assert.Equal("Kółko", (await fixture.ReadAsync(Group("name", nextGroup))).GetProperty("name").GetString());
+    }
+
+    [Theory]
+    [InlineData("old-key")]
+    [InlineData("other-key")]
+    [InlineData("non-class-key")]
+    [InlineData("missing-session")]
+    [InlineData("two-cabinets")]
+    [InlineData("wrong-tool")]
+    [InlineData("creation-wrong-key")]
+    public async Task CombinedQuickTransitionsRejectUnrelatedCabinetPutsAsync(string name)
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedQuicksAsync();
+        if (name == "creation-wrong-key")
+        {
+            var groupId = Guid.NewGuid();
+            var create = CreateGroup(groupId, [Guid.NewGuid()], [], scope: "quick", tool: "ocenomat")
+                .Append(Put(Quick("ocenomat"), "present",
+                    JsonSerializer.Serialize(new { groupId })))
+                .Append(Put(new Target("cabinet", "lockers"), "present",
+                    CabinetJson("class:" + Guid.NewGuid().ToString("D"))));
+            await Assert.ThrowsAsync<InvalidEditException>(() =>
+                fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, create)));
+            return;
+        }
+        var tool = name == "wrong-tool" ? "gramy" : "ocenomat";
+        var oldGroup = Guid.NewGuid();
+        var oldParticipant = Guid.NewGuid();
+        await CreateQuickGroupAsync(fixture, oldGroup, oldParticipant, tool);
+        var newGroup = Guid.NewGuid();
+        var newParticipant = Guid.NewGuid();
+        var lockers = new Target("cabinet", "lockers");
+        Mutation[] extra = name switch
+        {
+            "old-key" => [Put(lockers, "present", CabinetJson("class:" + oldGroup.ToString("D")))],
+            "other-key" => [Put(lockers, "present",
+                CabinetJson("class:" + Guid.NewGuid().ToString("D")))],
+            "non-class-key" => [Put(lockers, "present", CabinetJson("losik"))],
+            "missing-session" => [Put(lockers, "present", CabinetJson(null))],
+            "two-cabinets" => [
+                Put(lockers, "present", CabinetJson("class:" + newGroup.ToString("D"))),
+                Put(new Target("cabinet", "other-lockers"), "present",
+                    CabinetJson("class:" + newGroup.ToString("D"), "other-lockers")),
+            ],
+            "wrong-tool" => [Put(lockers, "present",
+                CabinetJson("class:" + newGroup.ToString("D")))],
+            _ => throw new InvalidOperationException(),
+        };
+        var replace = ReplaceQuickGroup(oldGroup, oldParticipant, newGroup, newParticipant, tool, extra);
+        await Assert.ThrowsAsync<InvalidEditException>(() =>
+            fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, replace)));
+    }
+
+    [Theory]
+    [InlineData("attached")]
+    [InlineData("wrong-class")]
+    [InlineData("live-stage")]
+    [InlineData("no-roster")]
+    public async Task QuickReplacementRequiresAttachedSetupGameAsync(string name)
+    {
+        await using var fixture = new Fixture();
+        await fixture.SeedQuicksAsync();
+        var oldGroup = Guid.NewGuid();
+        var oldParticipant = Guid.NewGuid();
+        await CreateQuickGroupAsync(fixture, oldGroup, oldParticipant, "gramy");
+        var newGroup = Guid.NewGuid();
+        var newParticipant = Guid.NewGuid();
+        var gameTarget = new Target("game", "draft");
+        var game = name switch
+        {
+            "attached" => GameJson("draft", newGroup.ToString("D")),
+            "wrong-class" => GameJson("draft", oldGroup.ToString("D")),
+            "live-stage" => GameJson("draft", newGroup.ToString("D"), "live"),
+            "no-roster" => GameJson("draft", null),
+            _ => throw new InvalidOperationException(),
+        };
+        var replace = ReplaceQuickGroup(oldGroup, oldParticipant, newGroup, newParticipant,
+            "gramy", Put(gameTarget, "present", game));
+        if (name == "attached")
+        {
+            await fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, replace));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidEditException>(() =>
+                fixture.ApplyAsync(MakeEdit(fixture.WorkspaceId, replace)));
+        }
     }
 
     [Fact]

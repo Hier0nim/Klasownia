@@ -11,6 +11,7 @@ export {
   parseGroupName,
   parsePastedNames,
   parseParticipantName,
+  requiredGuardsForChanges,
   updateDivisionForRemovedProfiles,
   updateDrawForRemovedProfiles,
   type GroupCreationResult,
